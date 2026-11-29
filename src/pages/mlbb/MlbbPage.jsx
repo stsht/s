@@ -50,7 +50,7 @@ function matchesTierFilter(rank = '', filter = 'ALL') {
   if (filter === 'BELOW') return !['mythic', 'honor', 'glory', 'immortal', 'legend', 'epic'].some((x) => r.includes(x));
   return true;
 }
-function RankCombobox({ id, label, value, onChange, placeholder }) {
+function RankCombobox({ id, label, value, onChange, placeholder, required = false }) {
   const [open, setOpen] = useState(false);
   const query = value || '';
   const options = RANK_PRESETS.filter((rank) => rank.toLowerCase().includes(query.trim().toLowerCase()));
@@ -70,7 +70,7 @@ function RankCombobox({ id, label, value, onChange, placeholder }) {
         onFocus={() => setOpen(true)}
         onChange={(e) => { onChange(e.target.value); setOpen(true); }}
         onBlur={() => setOpen(false)}
-        required
+        required={required}
       />
       {open && (
         <div id={`${id}-options`} className="mlbb-rank-options" role="listbox">
@@ -321,7 +321,7 @@ export function MlbbPage() {
             {formError&&<div className="mlbb-banner is-error" role="alert">{formError}</div>}
             <div className="mlbb-field"><label htmlFor="mlbb-email">Email</label><input id="mlbb-email" type="email" className="mlbb-input" placeholder="name@example.com" value={form.email} onChange={(e)=>setForm((f)=>({...f,email:e.target.value}))} required /></div>
             <div className="mlbb-form-row">
-              <RankCombobox id="mlbb-current" label="Current Rank" value={form.current_rank} placeholder="Search or type rank (e.g. Mythic 13)" onChange={(value)=>setForm((f)=>({...f,current_rank:value}))} />
+              <RankCombobox id="mlbb-current" label="Current Rank" required value={form.current_rank} placeholder="Search or type rank (e.g. Mythic 13)" onChange={(value)=>setForm((f)=>({...f,current_rank:value}))} />
               <RankCombobox id="mlbb-highest" label="Highest Rank" value={form.highest_rank} placeholder="Search or type highest rank" onChange={(value)=>setForm((f)=>({...f,highest_rank:value}))} />
             </div>
             <div className="mlbb-form-row">
