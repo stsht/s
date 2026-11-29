@@ -23,7 +23,7 @@ import { isDpPaid, shouldShowBankDetails } from './invoiceState.js';
 // up the parent .toolbar-icon-btn's currentColor for hover/disabled
 // palettes without per-icon overrides.
 
-export function PreviewPanel({ mode, clientName, title, contact, venue, eventDate, issuedDate, eventTime, sessions, items, totals, depositPayments, depositAskOpen, balanceDue, requestedDue, paymentMethod, paidConfirmed, paidAtDate, paidAtTime, status, documentRef, downloadJpg, saveInvoice, deleteInvoice, deletingInvoice, confirmDeleteInvoice, saving, savedId, hydrating, invoiceType }) {
+export function PreviewPanel({ mode, clientName, title, contact, venue, eventDate, issuedDate, eventTime, sessions, items, totals, depositPayments, depositAskOpen, balanceDue, requestedDue, paymentMethod, paidConfirmed, paidAtDate, paidAtTime, paidMethod = 'transfer', status, documentRef, downloadJpg, saveInvoice, deleteInvoice, deletingInvoice, confirmDeleteInvoice, saving, savedId, hydrating, invoiceType }) {
   // Deposit instalments actually marked paid — these are what the
   // Deposit Invoice JPG itemises in the totals area.
   const paidDeposits = (mode === 'deposit' || mode === 'paid')
@@ -267,13 +267,13 @@ export function PreviewPanel({ mode, clientName, title, contact, venue, eventDat
               ) : null}
               {paidDeposits.map((payment) => (
                 <p className="deposit-paid" key={payment.id}>
-                  <span>Deposit Paid on {prettyDateTime(payment.paidAtDate, payment.paidAtTime)}</span>
+                  <span>Deposit Paid{String(payment.method || '').toLowerCase() === 'cash' ? ' (Cash)' : ''} on {prettyDateTime(payment.paidAtDate, payment.paidAtTime)}</span>
                   <strong>{rupiah(payment.amount)}</strong>
                 </p>
               ))}
               <p className="grand"><span>Grand Total</span><strong>{rupiah(totals.grandTotal)}</strong></p>
               {mode === 'paid' && paidConfirmed ? (
-                <p className="paid-in-full-row"><span>{paidDeposits.length ? 'Full Payment on' : 'Fully Paid on'} {prettyDateTime(paidAtDate, paidAtTime)}</span><strong>{rupiah(paidDeposits.length ? balanceDue : totals.grandTotal)}</strong></p>
+                <p className="paid-in-full-row"><span>{paidDeposits.length ? 'Full Payment' : 'Fully Paid'}{paidMethod === 'cash' ? ' (Cash)' : ''} on {prettyDateTime(paidAtDate, paidAtTime)}</span><strong>{rupiah(paidDeposits.length ? balanceDue : totals.grandTotal)}</strong></p>
               ) : null}
               {mode === 'deposit' ? (
                 <p className="balance-due"><span>Balance Due</span><strong>{rupiah(balanceDue)}</strong></p>
