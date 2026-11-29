@@ -107,7 +107,7 @@ export function LockedDetails({ mode, title, clientName, contact, venue, eventDa
 // is settled in full, paid_amount = grand total, and balance_due = 0.
 // The single editable timestamp feeds both the operator recap and the
 // JPG summary line.
-export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidAtDate, setPaidAtDate, paidAtTime, setPaidAtTime }) {
+export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidAtDate, setPaidAtDate, paidAtTime, setPaidAtTime, paidMethod = 'transfer', setPaidMethod }) {
   return (
     <Fieldset title="Mark as Paid">
       <div className="dp-row paid-row">
@@ -129,12 +129,23 @@ export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidAtDat
             ariaLabel="Fully paid date and time"
           />
         </label>
+        {typeof setPaidMethod === 'function' ? (
+          <label className="dp-field">Method
+            <select
+              value={paidMethod === 'cash' ? 'cash' : 'transfer'}
+              onChange={(event) => setPaidMethod(event.target.value)}
+            >
+              <option value="transfer">Bank Transfer</option>
+              <option value="cash">Cash</option>
+            </select>
+          </label>
+        ) : null}
       </div>
       <div className="dp-totals">
         <div className="dp-total-row"><span>Grand Total</span><strong>{rupiah(totals.grandTotal)}</strong></div>
         {paidConfirmed ? (
           <div className="dp-total-row paid-in-full-row">
-            <span>Fully Paid on {prettyDateTime(paidAtDate, paidAtTime)}</span>
+            <span>Fully Paid{paidMethod === 'cash' ? ' (Cash)' : ''} on {prettyDateTime(paidAtDate, paidAtTime)}</span>
             <strong>{rupiah(totals.grandTotal)}</strong>
           </div>
         ) : null}
@@ -405,7 +416,7 @@ export function DepositLedger({ mode, payments, addPayment, updatePayment, remov
                 ariaLabel="Deposit paid date and time"
               />
             </label>
-            <div className="dp-amount-row">
+            <div className="dp-amount-row dp-amount-row--method">
               <label className="dp-field">Amount
                 <input
                   type="number"
@@ -415,6 +426,15 @@ export function DepositLedger({ mode, payments, addPayment, updatePayment, remov
                   onChange={(event) => updatePayment(payment.id, { amount: event.target.value })}
                   placeholder="0"
                 />
+              </label>
+              <label className="dp-field">Method
+                <select
+                  value={String(payment.method || '').toLowerCase() === 'cash' ? 'cash' : 'transfer'}
+                  onChange={(event) => updatePayment(payment.id, { method: event.target.value })}
+                >
+                  <option value="transfer">Transfer</option>
+                  <option value="cash">Cash</option>
+                </select>
               </label>
               <button className="remove" type="button" onClick={() => removePayment(payment.id)}>Remove</button>
             </div>
@@ -435,7 +455,7 @@ export function DepositLedger({ mode, payments, addPayment, updatePayment, remov
           <p className="dp-context-label">{paidRows.length > 1 ? 'Deposits paid' : 'Deposit paid'}</p>
           {paidRows.map((payment) => (
             <div className="dp-readonly-row" key={payment.id}>
-              <span>Deposit Paid on {prettyDateTime(payment.paidAtDate, payment.paidAtTime)}</span>
+              <span>Deposit Paid{String(payment.method || '').toLowerCase() === 'cash' ? ' (Cash)' : ''} on {prettyDateTime(payment.paidAtDate, payment.paidAtTime)}</span>
               <strong>{rupiah(payment.amount)}</strong>
             </div>
           ))}
