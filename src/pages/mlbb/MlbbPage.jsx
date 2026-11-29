@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 const RANK_PRESETS = [
-  'Mythical Immortal', 'Mythical Glory', 'Mythical Honor', 'Mythic',
-  'Legend I', 'Legend II', 'Legend III', 'Legend IV', 'Legend V',
-  'Epic I', 'Epic II', 'Epic III', 'Epic IV', 'Epic V',
-  'Grandmaster I', 'Grandmaster II', 'Grandmaster III', 'Grandmaster IV', 'Grandmaster V',
-  'Master I', 'Master II', 'Master III', 'Master IV',
-  'Elite I', 'Elite II', 'Elite III', 'Warrior I', 'Warrior II', 'Warrior III',
+  'Grandmaster',
+  'Epic V', 'Epic IV', 'Epic III', 'Epic II', 'Epic I',
+  'Legend V', 'Legend IV', 'Legend III', 'Legend II', 'Legend I',
+  'Mythic Placement', 'Mythic', 'Mythical Honor', 'Mythical Glory', 'Mythical Immortal',
 ];
 const LOCAL_FALLBACK_KEY = 'starshots_mlbb_accounts_fallback_v1';
 const INITIAL_SEED = [{
   id: 'seed-shiny-sip', email: 'shiny-sip-unmixed@duck.com', ign: '',
-  current_rank: 'Legend III', highest_rank: 'Legend III', season: '',
+  current_rank: 'Mythic 13', highest_rank: 'Mythic', season: 'S42',
   status: 'ACTIVE', note: '', updated_at: new Date().toISOString(),
 }];
 
@@ -28,11 +26,11 @@ function rankTierClass(rank = '') {
 function rankScore(rank = '') {
   const r = String(rank).toLowerCase();
   const starMatch = r.match(/(\d+)\s*\*|★\s*(\d+)|(\d+)\s*star/);
-  const stars = starMatch ? Number(starMatch[1] || starMatch[2] || starMatch[3] || 0) : 0;
+  const bareCount = r.match(/\bmythic\s+(\d+)\b/);\n  const stars = starMatch ? Number(starMatch[1] || starMatch[2] || starMatch[3] || 0) : (bareCount ? Number(bareCount[1]) : 0);
   if (r.includes('immortal')) return 900 + stars;
   if (r.includes('glory')) return 800 + stars;
   if (r.includes('honor')) return 700 + stars;
-  if (r.includes('mythic')) return 600 + stars;
+  if (r.includes('mythic placement')) return 550;\n  if (r.includes('mythic')) return 600 + stars;
   const roman = { ' i': 5, ' ii': 4, ' iii': 3, ' iv': 2, ' v': 1 };
   const sub = Object.entries(roman).find(([suffix]) => r.endsWith(suffix))?.[1] || 0;
   if (r.includes('legend')) return 500 + sub;
@@ -52,6 +50,47 @@ function matchesTierFilter(rank = '', filter = 'ALL') {
   if (filter === 'BELOW') return !['mythic', 'honor', 'glory', 'immortal', 'legend', 'epic'].some((x) => r.includes(x));
   return true;
 }
+function RankCombobox({ id, label, value, onChange, placeholder }) {
+  const [open, setOpen] = useState(false);
+  const query = value || '';
+  const options = RANK_PRESETS.filter((rank) => rank.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div className="mlbb-field mlbb-rank-combobox">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={`${id}-options`}
+        className="mlbb-input"
+        placeholder={placeholder}
+        value={query}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
+        onBlur={() => setOpen(false)}
+        required
+      />
+      {open && (
+        <div id={`${id}-options`} className="mlbb-rank-options" role="listbox">
+          {options.length ? options.map((rank) => (
+            <button
+              key={rank}
+              type="button"
+              role="option"
+              aria-selected={query === rank}
+              className="mlbb-rank-option"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { onChange(rank); setOpen(false); }}
+            >{rank}</button>
+          )) : <div className="mlbb-rank-no-options">No preset match — keep custom value</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function formatDateShort(value) {
   if (!value) return '—';
   const d = new Date(value);
@@ -80,8 +119,8 @@ function saveLocalFallback(rows) {
   try { localStorage.setItem(LOCAL_FALLBACK_KEY, JSON.stringify(rows)); } catch { /* ignore */ }
 }
 const EMPTY_FORM = {
-  id: '', email: '', ign: '', current_rank: 'Legend III', highest_rank: '',
-  season: '', status: 'ACTIVE', note: '',
+  id: '', email: '', ign: '', current_rank: 'Grandmaster', highest_rank: 'Grandmaster',
+  season: 'S42', status: 'ACTIVE', note: '',
 };
 async function requestJson(path, options = {}) {
   const res = await fetch(path, { credentials: 'same-origin', ...options });
@@ -163,9 +202,9 @@ export function MlbbPage() {
     setSaving(true); setFormError('');
     const payload = {
       id: form.id || undefined, email, ign: form.ign.trim(),
-      current_rank: form.current_rank.trim() || 'Legend III',
-      highest_rank: form.highest_rank.trim() || form.current_rank.trim() || 'Legend III',
-      season: form.season.trim(), status: form.status === 'DELETED' ? 'DELETED' : 'ACTIVE', note: form.note.trim(),
+      current_rank: form.current_rank.trim() || 'Grandmaster',
+      highest_rank: form.highest_rank.trim() || form.current_rank.trim() || 'Grandmaster',
+      season: form.season.trim() || 'S42', status: form.status === 'DELETED' ? 'DELETED' : 'ACTIVE', note: form.note.trim(),
     };
     if (needsMigration) {
       const now = new Date().toISOString();
@@ -282,10 +321,9 @@ export function MlbbPage() {
             {formError&&<div className="mlbb-banner is-error" role="alert">{formError}</div>}
             <div className="mlbb-field"><label htmlFor="mlbb-email">Email</label><input id="mlbb-email" type="email" className="mlbb-input" placeholder="name@example.com" value={form.email} onChange={(e)=>setForm((f)=>({...f,email:e.target.value}))} required /></div>
             <div className="mlbb-form-row">
-              <div className="mlbb-field"><label htmlFor="mlbb-current">Current Rank</label><input id="mlbb-current" list="mlbb-rank-presets" className="mlbb-input" placeholder="e.g. Legend III or Mythic ★25" value={form.current_rank} onChange={(e)=>setForm((f)=>({...f,current_rank:e.target.value}))} required /></div>
-              <div className="mlbb-field"><label htmlFor="mlbb-highest">Highest Rank</label><input id="mlbb-highest" list="mlbb-rank-presets" className="mlbb-input" placeholder="e.g. Mythical Glory ★62" value={form.highest_rank} onChange={(e)=>setForm((f)=>({...f,highest_rank:e.target.value}))} /></div>
+              <RankCombobox id="mlbb-current" label="Current Rank" value={form.current_rank} placeholder="Search or type rank (e.g. Mythic 13)" onChange={(value)=>setForm((f)=>({...f,current_rank:value}))} />
+              <RankCombobox id="mlbb-highest" label="Highest Rank" value={form.highest_rank} placeholder="Search or type highest rank" onChange={(value)=>setForm((f)=>({...f,highest_rank:value}))} />
             </div>
-            <datalist id="mlbb-rank-presets">{RANK_PRESETS.map((r)=><option key={r} value={r} />)}</datalist>
             <div className="mlbb-form-row">
               <div className="mlbb-field"><label htmlFor="mlbb-season">Season</label><input id="mlbb-season" className="mlbb-input" placeholder="e.g. S38" value={form.season} onChange={(e)=>setForm((f)=>({...f,season:e.target.value}))} /></div>
               <div className="mlbb-field"><label htmlFor="mlbb-status">Status</label><select id="mlbb-status" className="mlbb-select" value={form.status} onChange={(e)=>setForm((f)=>({...f,status:e.target.value}))}><option value="ACTIVE">ACTIVE</option><option value="DELETED">DELETED</option></select></div>
