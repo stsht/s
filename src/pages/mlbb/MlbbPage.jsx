@@ -26,11 +26,13 @@ function rankTierClass(rank = '') {
 function rankScore(rank = '') {
   const r = String(rank).toLowerCase();
   const starMatch = r.match(/(\d+)\s*\*|★\s*(\d+)|(\d+)\s*star/);
-  const bareCount = r.match(/\bmythic\s+(\d+)\b/);\n  const stars = starMatch ? Number(starMatch[1] || starMatch[2] || starMatch[3] || 0) : (bareCount ? Number(bareCount[1]) : 0);
+  const bareCount = r.match(/\bmythic\s+(\d+)\b/);
+  const stars = starMatch ? Number(starMatch[1] || starMatch[2] || starMatch[3] || 0) : (bareCount ? Number(bareCount[1]) : 0);
   if (r.includes('immortal')) return 900 + stars;
   if (r.includes('glory')) return 800 + stars;
   if (r.includes('honor')) return 700 + stars;
-  if (r.includes('mythic placement')) return 550;\n  if (r.includes('mythic')) return 600 + stars;
+  if (r.includes('mythic placement')) return 550;
+  if (r.includes('mythic')) return 600 + stars;
   const roman = { ' i': 5, ' ii': 4, ' iii': 3, ' iv': 2, ' v': 1 };
   const sub = Object.entries(roman).find(([suffix]) => r.endsWith(suffix))?.[1] || 0;
   if (r.includes('legend')) return 500 + sub;
