@@ -4376,16 +4376,43 @@ async function handlePackageDelete(request, env) {
 }
 
 
+function cleanIsoDate(value) {
+  const s = String(value || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+function addIsoDays(isoDate, days) {
+  if (!isoDate || !Number.isFinite(days) || days <= 0) return null;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + Math.round(days));
+  return dt.toISOString().slice(0, 10);
+}
+
 function normalizeMlbbAccountPayload(raw = {}) {
   const rawStatus = String(raw.status || 'ACTIVE').trim().toUpperCase();
-  const status = rawStatus === 'DELETED' ? 'DELETED' : 'ACTIVE';
+  const status = (rawStatus === 'BANNED' || rawStatus === 'BAN' || rawStatus === 'DELETED') ? 'BANNED' : 'ACTIVE';
+  let banStartedAt = null;
+  let banDays = null;
+  let banUntil = null;
+  if (status === 'BANNED') {
+    banStartedAt = cleanIsoDate(raw.ban_started_at) || new Date().toISOString().slice(0, 10);
+    const parsedDays = raw.ban_days === null || raw.ban_days === '' || raw.ban_days === undefined
+      ? null
+      : Math.round(Number(raw.ban_days));
+    banDays = Number.isFinite(parsedDays) && parsedDays > 0 && parsedDays <= 36500 ? parsedDays : null;
+    banUntil = cleanIsoDate(raw.ban_until) || (banDays ? addIsoDays(banStartedAt, banDays) : null);
+  }
   return {
     email: String(raw.email || '').trim().slice(0, 180),
     ign: String(raw.ign || '').trim().slice(0, 120),
-    current_rank: String(raw.current_rank || '').trim().slice(0, 80) || 'Legend III',
+    current_rank: String(raw.current_rank || '').trim().slice(0, 80) || 'Grandmaster',
     highest_rank: String(raw.highest_rank || '').trim().slice(0, 80),
     season: String(raw.season || '').trim().slice(0, 40),
     status,
+    ban_started_at: banStartedAt,
+    ban_days: banDays,
+    ban_until: banUntil,
     note: String(raw.note || '').trim().slice(0, 500),
     updated_at: new Date().toISOString()
   };

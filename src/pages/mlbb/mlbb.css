@@ -1,6 +1,4 @@
 :root {
-  --mlbb-bg:#0f1115; --mlbb-surface:#171a21; --mlbb-surface-2:#1e232d; --mlbb-surface-3:#252b38;
-  --mlbb-border:rgba(255,255,255,.08); --mlbb-border-strong:rgba(255,255,255,.16);
   --mlbb-text:#f3f5f8; --mlbb-text-muted:#98a2b3; --mlbb-text-dim:#667085;
   --mlbb-accent:#6366f1; --mlbb-accent-hover:#7c7ff5; --mlbb-radius:14px; --mlbb-radius-sm:10px;
 }
