@@ -454,6 +454,8 @@ export function EditorPanel(props) {
                 setPaidAtDate={props.setPaidAtDate}
                 paidAtTime={props.paidAtTime}
                 setPaidAtTime={props.setPaidAtTime}
+                paidMethod={props.paidMethod}
+                setPaidMethod={props.setPaidMethod}
               />
             ) : null}
           </>
