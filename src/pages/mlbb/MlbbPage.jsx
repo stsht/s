@@ -18,6 +18,18 @@ const BAN_DAY_PRESETS = [
 ];
 
 const LOCAL_FALLBACK_KEY = 'starshots_mlbb_accounts_fallback_v1';
+const THEME_STORAGE_KEY = 'starshots_mlbb_theme';
+
+function getInitialTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch { /* ignore */ }
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+    return 'light';
+  }
+  return 'dark';
+}
 const INITIAL_SEED = [{
   id: 'seed-shiny-sip', email: 'shiny-sip-unmixed@duck.com', ign: '',
   current_rank: 'Mythic 13', highest_rank: 'Mythic', season: 'S42',
@@ -203,7 +215,13 @@ function makeEmptyForm() {
 }
 
 export function MlbbPage() {
+  const [theme, setTheme] = useState(getInitialTheme);
   const [accounts, setAccounts] = useState([]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore */ }
+  }, [theme]);
   const [loading, setLoading] = useState(true);
   const [needsMigration, setNeedsMigration] = useState(false);
   const [error, setError] = useState('');
@@ -428,6 +446,14 @@ export function MlbbPage() {
       <header className="mlbb-header">
         <h1 className="mlbb-title">MLBB Vault</h1>
         <div className="mlbb-header-actions">
+          <button
+            type="button"
+            className="mlbb-btn"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label="Toggle color theme"
+          >
+            {theme === 'dark' ? 'Light' : 'Dark'}
+          </button>
           <button type="button" className="mlbb-btn" onClick={handleExportJson} disabled={!accounts.length}>
             Export
           </button>
