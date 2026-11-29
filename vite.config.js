@@ -15,7 +15,6 @@ export default defineConfig({
         l: page('l/index.html'),
         inv: page('inv/index.html'),
         t: page('t/index.html'),
-        mlbb: page('mlbb/index.html'),
       },
     },
   },

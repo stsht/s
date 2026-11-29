@@ -4375,87 +4375,6 @@ async function handlePackageDelete(request, env) {
   return json({ ok: true });
 }
 
-
-function normalizeMlbbAccountPayload(raw = {}) {
-  const rawStatus = String(raw.status || 'ACTIVE').trim().toUpperCase();
-  const status = rawStatus === 'DELETED' ? 'DELETED' : 'ACTIVE';
-  return {
-    email: String(raw.email || '').trim().slice(0, 180),
-    ign: String(raw.ign || '').trim().slice(0, 120),
-    current_rank: String(raw.current_rank || '').trim().slice(0, 80) || 'Legend III',
-    highest_rank: String(raw.highest_rank || '').trim().slice(0, 80),
-    season: String(raw.season || '').trim().slice(0, 40),
-    status,
-    note: String(raw.note || '').trim().slice(0, 500),
-    updated_at: new Date().toISOString()
-  };
-}
-
-async function handleMlbbAccountsGet(request, env) {
-  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
-  try {
-    const rows = await supabaseFetch(
-      env,
-      '/rest/v1/mlbb_accounts?select=*&order=status.asc,updated_at.desc'
-    );
-    return json({ ok: true, accounts: Array.isArray(rows) ? rows : [] });
-  } catch (error) {
-    if (isSchemaError(error)) return json({ ok: true, accounts: [], needsMigration: true });
-    throw error;
-  }
-}
-
-async function handleMlbbAccountSave(request, env) {
-  const body = await request.json().catch(() => ({}));
-  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
-
-  const incoming = body.account || body;
-  const payload = normalizeMlbbAccountPayload(incoming);
-  if (!payload.email) return json({ error: 'Email is required.' }, 400);
-
-  const id = String(incoming.id || '').trim();
-  let existing = null;
-  if (id) {
-    existing = await supabaseFetch(
-      env,
-      `/rest/v1/mlbb_accounts?select=id&id=eq.${encodeURIComponent(id)}&limit=1`
-    ).then((rows) => (Array.isArray(rows) ? rows[0] : rows)).catch(() => null);
-  }
-
-  if (id && existing) {
-    const rows = await supabaseFetch(env, `/rest/v1/mlbb_accounts?id=eq.${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify(payload)
-    });
-    return json({ ok: true, account: Array.isArray(rows) ? rows[0] : rows });
-  }
-
-  const rows = await supabaseFetch(env, '/rest/v1/mlbb_accounts', {
-    method: 'POST',
-    headers: { Prefer: 'return=representation' },
-    body: JSON.stringify(payload)
-  });
-  return json({ ok: true, account: Array.isArray(rows) ? rows[0] : rows });
-}
-
-async function handleMlbbAccountDelete(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const id = String(body.id || '').trim();
-  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
-  if (!id) return json({ error: 'Missing account id.' }, 400);
-  const existing = await supabaseFetch(
-    env,
-    `/rest/v1/mlbb_accounts?select=id&id=eq.${encodeURIComponent(id)}&limit=1`
-  ).then((rows) => Array.isArray(rows) ? rows[0] : rows);
-  if (!existing) return json({ error: 'Account not found.' }, 404);
-  await supabaseFetch(env, `/rest/v1/mlbb_accounts?id=eq.${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: { Prefer: 'return=minimal' }
-  });
-  return json({ ok: true });
-}
-
 function rootHomepage() {
   return `<!DOCTYPE html>
 <html class="ss-force-motion" lang="en">
@@ -4709,11 +4628,6 @@ export default {
           { securityHeaders: false, varyCookie: false }
         );
       }
-      if (request.method === 'GET' && ['/mlbb', '/mlbb/', '/mlbb/index.html'].includes(url.pathname)) {
-        const assetUrl = new URL(request.url);
-        assetUrl.pathname = '/mlbb/';
-        return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
-      }
       if (request.method === 'GET' && ['/db', '/db/', '/db/index.html'].includes(url.pathname)) {
         const assetUrl = new URL(request.url);
         assetUrl.pathname = '/db/';
@@ -4735,9 +4649,6 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-delete') return await handlePackageDelete(request, env);
-      if (request.method === 'GET' && url.pathname === '/api/mlbb-accounts') return await handleMlbbAccountsGet(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/mlbb-accounts-save') return await handleMlbbAccountSave(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/mlbb-accounts-delete') return await handleMlbbAccountDelete(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/admin-open-delivery') return await handleAdminOpenDelivery(request, env);
       if (request.method === 'POST' && url.pathname === '/api/unlock') return await handleUnlock(request, env);
