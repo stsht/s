@@ -187,6 +187,7 @@ export function InvoiceComposer() {
   const [{ date: initialPaidDate, time: initialPaidTime }] = useState(() => nowDateParts());
   const [paidAtDate, setPaidAtDate] = useState(initialPaidDate);
   const [paidAtTime, setPaidAtTime] = useState(initialPaidTime);
+  const [paidMethod, setPaidMethod] = useState('transfer');
   // Deposit-mode payment ledger. Lives ONLY inside invoice_data —
   // no new DB columns. Each entry is a recorded deposit instalment
   // { id, paid, paidAtDate, paidAtTime, amount }. The Deposit tab is
@@ -446,6 +447,7 @@ export function InvoiceComposer() {
               paidAtDate: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '',
               paidAtTime: timeMatch ? timeMatch[1] : '',
               amount: Math.max(0, Math.round(Number(payment?.amount) || 0)),
+              method: String(payment?.method || '').toLowerCase() === 'cash' ? 'cash' : 'transfer',
             };
           }));
         } else if (row.status === 'deposit' && Math.round(Number(row.paid_amount) || 0) > 0) {
@@ -484,6 +486,7 @@ export function InvoiceComposer() {
           const paidTimeMatch = /^(\d{2}:\d{2})/.exec(rawPaidTime);
           if (/^\d{4}-\d{2}-\d{2}$/.test(rawPaidDate)) setPaidAtDate(rawPaidDate);
           if (paidTimeMatch) setPaidAtTime(paidTimeMatch[1]);
+          setPaidMethod(String(data.paidReceipt.method || '').toLowerCase() === 'cash' ? 'cash' : 'transfer');
         } else if (row.status === 'paid' && row.invoice_date) {
           setPaidAtDate(String(row.invoice_date || '').slice(0, 10));
         }
@@ -756,12 +759,14 @@ export function InvoiceComposer() {
             paidAtDate: String(payment.paidAtDate || ''),
             paidAtTime: String(payment.paidAtTime || ''),
             amount: Math.max(0, Math.round(Number(payment.amount) || 0)),
+            method: String(payment.method || '').toLowerCase() === 'cash' ? 'cash' : 'transfer',
           })),
           paidReceipt: {
             paid: !!paidConfirmed,
             paidAtDate: String(paidAtDate || ''),
             paidAtTime: String(paidAtTime || ''),
             amount: grandTotal,
+            method: paidMethod === 'cash' ? 'cash' : 'transfer',
           },
           requestBalanceDue: !!requestBalanceDue,
         },
@@ -994,6 +999,8 @@ export function InvoiceComposer() {
           setPaidAtDate={setPaidAtDate}
           paidAtTime={paidAtTime}
           setPaidAtTime={setPaidAtTime}
+          paidMethod={paidMethod}
+          setPaidMethod={setPaidMethod}
                                                   hydrating={hydrating}
         />
         <PreviewPanel
@@ -1017,6 +1024,7 @@ export function InvoiceComposer() {
           paidConfirmed={paidConfirmed}
           paidAtDate={paidAtDate}
           paidAtTime={paidAtTime}
+          paidMethod={paidMethod}
           status={status}
           documentRef={documentRef}
           downloadJpg={downloadJpg}
