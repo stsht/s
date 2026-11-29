@@ -54,3 +54,9 @@ html,body{margin:0;padding:0;background:var(--mlbb-bg);color:var(--mlbb-text);fo
 @media(max-width:680px){.mlbb-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.mlbb-form-row{grid-template-columns:1fr}}
 @media(max-width:400px){.mlbb-grid{grid-template-columns:1fr}}
+
+.mlbb-rank-combobox{position:relative;min-width:0}
+.mlbb-rank-options{position:absolute;top:100%;left:0;right:0;z-index:20;max-height:220px;overflow-y:auto;margin-top:5px;padding:5px;background:var(--mlbb-surface-2);border:1px solid var(--mlbb-border-strong);border-radius:10px;box-shadow:0 12px 28px rgba(0,0,0,.4)}
+.mlbb-rank-option{display:block;width:100%;padding:9px 10px;border:0;border-radius:7px;background:transparent;color:var(--mlbb-text);font:inherit;font-size:.84rem;text-align:left;cursor:pointer}
+.mlbb-rank-option:hover,.mlbb-rank-option[aria-selected="true"]{background:var(--mlbb-surface-3);color:#c4b5fd}
+.mlbb-rank-no-options{padding:9px 10px;color:var(--mlbb-text-dim);font-size:.78rem}
