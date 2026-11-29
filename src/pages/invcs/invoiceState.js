@@ -59,6 +59,7 @@ export function makeDepositPayment(amountDefault) {
     paidAtDate: date,
     paidAtTime: time,
     amount: Math.max(0, Math.round(Number(amountDefault) || 0)),
+    method: 'transfer',
   };
 }
 
