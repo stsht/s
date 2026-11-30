@@ -412,6 +412,35 @@ export function MlbbPage() {
     } finally { setBusyId(''); }
   };
 
+  const handleQuickBan = async (acc) => {
+    if (acc.status === 'BANNED') return;
+    setBusyId(acc.id);
+    const startedAt = todayLocalIso();
+    const until = addDaysToIso(startedAt, 30);
+    const updated = {
+      ...acc,
+      status: 'BANNED',
+      ban_started_at: startedAt,
+      ban_days: 30,
+      ban_until: until,
+    };
+    if (needsMigration) {
+      const next = accounts.map((a) => (a.id === acc.id ? { ...updated, updated_at: new Date().toISOString() } : a));
+      setAccounts(next); saveLocalFallback(next); setBusyId(''); return;
+    }
+    try {
+      const data = await requestJson('/api/mlbb-accounts-save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account: updated }),
+      });
+      const saved = { ...data.account, status: normalizeStatus(data.account.status) };
+      setAccounts((prev) => prev.map((a) => (a.id === acc.id ? saved : a)));
+    } catch (err) {
+      setError(err.message || 'Failed to ban account.');
+    } finally { setBusyId(''); }
+  };
+
   const handleDelete = async (acc) => {
     setBusyId(acc.id);
     if (needsMigration) {
@@ -654,6 +683,17 @@ export function MlbbPage() {
                       </>
                     ) : (
                       <>
+                        {!banned && (
+                          <button
+                            type="button"
+                            className="mlbb-btn mlbb-btn-sm mlbb-btn-danger"
+                            onClick={() => handleQuickBan(acc)}
+                            disabled={busy}
+                            title="Immediately set a 30-day ban"
+                          >
+                            Ban 30d
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="mlbb-btn mlbb-btn-sm"
