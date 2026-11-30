@@ -20,6 +20,48 @@ const BAN_DAY_PRESETS = [
 const LOCAL_FALLBACK_KEY = 'starshots_mlbb_accounts_fallback_v1';
 const THEME_STORAGE_KEY = 'starshots_mlbb_theme';
 
+function Icon({ name, size = 15 }) {
+  const props = {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': 'true',
+  };
+  switch (name) {
+    case 'sun':
+      return <svg {...props}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>;
+    case 'moon':
+      return <svg {...props}><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>;
+    case 'download':
+      return <svg {...props}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>;
+    case 'plus':
+      return <svg {...props}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>;
+    case 'search':
+      return <svg {...props}><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>;
+    case 'copy':
+      return <svg {...props}><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>;
+    case 'check':
+      return <svg {...props}><polyline points="20 6 9 17 4 12" /></svg>;
+    case 'trophy':
+      return <svg {...props}><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" /><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" /><path d="M4 22h16" /><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" /><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" /><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" /></svg>;
+    case 'ban':
+      return <svg {...props}><circle cx="12" cy="12" r="9" /><line x1="5.6" y1="5.6" x2="18.4" y2="18.4" /></svg>;
+    case 'edit':
+      return <svg {...props}><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>;
+    case 'trash':
+      return <svg {...props}><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>;
+    case 'x':
+      return <svg {...props}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>;
+    default:
+      return null;
+  }
+}
+
 function getInitialTheme() {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -30,6 +72,7 @@ function getInitialTheme() {
   }
   return 'dark';
 }
+
 const INITIAL_SEED = [{
   id: 'seed-shiny-sip', email: 'shiny-sip-unmixed@duck.com', ign: '',
   current_rank: 'Mythic 13', highest_rank: 'Mythic', season: 'S42',
@@ -169,7 +212,7 @@ function RankCombobox({ id, label, value, onChange, placeholder, required = fals
               <span>{rank}</span>
               {query === rank && <span className="mlbb-rank-option-check" aria-hidden="true">✓</span>}
             </button>
-          )) : <div className="mlbb-rank-no-options">No preset match. You can keep “{query}” as a custom rank.</div>}
+          )) : <div className="mlbb-rank-no-options">No preset match. Keep “{query}” as custom rank.</div>}
         </div>
       )}
     </div>
@@ -217,7 +260,7 @@ function makeEmptyForm() {
     highest_rank: 'Grandmaster',
     season: 'S42',
     status: 'ACTIVE',
-    ban_mode: 'start', // 'start' | 'left'
+    ban_mode: 'start',
     ban_started_at: todayLocalIso(),
     ban_days: '',
     ban_days_left: '',
@@ -233,6 +276,7 @@ export function MlbbPage() {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore */ }
   }, [theme]);
+
   const [loading, setLoading] = useState(true);
   const [needsMigration, setNeedsMigration] = useState(false);
   const [error, setError] = useState('');
@@ -324,7 +368,7 @@ export function MlbbPage() {
   const handleCopy = async (acc) => {
     if (await copyToClipboard(acc.email)) {
       setCopiedId(acc.id);
-      window.setTimeout(() => setCopiedId((v) => (v === acc.id ? '' : v)), 1800);
+      window.setTimeout(() => setCopiedId((v) => (v === acc.id ? '' : v)), 1600);
     }
   };
 
@@ -487,6 +531,11 @@ export function MlbbPage() {
     URL.revokeObjectURL(url);
   };
 
+  const isTotalSelected = statusFilter === 'ALL' && tierFilter === 'ALL';
+  const isActiveSelected = statusFilter === 'ACTIVE' && tierFilter === 'ALL';
+  const isBannedSelected = statusFilter === 'BANNED' && tierFilter === 'ALL';
+  const isMythicSelected = statusFilter === 'ACTIVE' && tierFilter === 'MYTHIC';
+
   return (
     <div className="mlbb-shell">
       <header className="mlbb-header">
@@ -494,35 +543,64 @@ export function MlbbPage() {
         <div className="mlbb-header-actions">
           <button
             type="button"
-            className="mlbb-btn"
+            className="mlbb-icon-btn"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            aria-label="Toggle color theme"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
           >
-            {theme === 'dark' ? 'Light' : 'Dark'}
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
           </button>
-          <button type="button" className="mlbb-btn" onClick={handleExportJson} disabled={!accounts.length}>
-            Export
+          <button
+            type="button"
+            className="mlbb-icon-btn"
+            onClick={handleExportJson}
+            disabled={!accounts.length}
+            aria-label="Export JSON backup"
+            title="Export JSON"
+          >
+            <Icon name="download" size={16} />
           </button>
           <button type="button" className="mlbb-btn mlbb-btn-primary" onClick={openAddModal}>
-            + Add
+            <Icon name="plus" size={15} />
+            <span>Add</span>
           </button>
         </div>
       </header>
 
-      <section className="mlbb-stats" aria-label="Account summary">
-        <button type="button" className="mlbb-stat-card" onClick={() => { setStatusFilter('ALL'); setTierFilter('ALL'); }}>
-          <span className="mlbb-stat-label">Total</span>
+      <section className="mlbb-stats" aria-label="Account filters">
+        <button
+          type="button"
+          className={`mlbb-stat-card ${isTotalSelected ? 'is-selected' : ''}`}
+          aria-pressed={isTotalSelected}
+          onClick={() => { setStatusFilter('ALL'); setTierFilter('ALL'); }}
+        >
+          <span className="mlbb-stat-label">All</span>
           <span className="mlbb-stat-value">{stats.total}</span>
         </button>
-        <button type="button" className="mlbb-stat-card" onClick={() => { setStatusFilter('ACTIVE'); setTierFilter('ALL'); }}>
+        <button
+          type="button"
+          className={`mlbb-stat-card ${isActiveSelected ? 'is-selected' : ''}`}
+          aria-pressed={isActiveSelected}
+          onClick={() => { setStatusFilter('ACTIVE'); setTierFilter('ALL'); }}
+        >
           <span className="mlbb-stat-label">Active</span>
           <span className="mlbb-stat-value is-active">{stats.active}</span>
         </button>
-        <button type="button" className="mlbb-stat-card" onClick={() => { setStatusFilter('BANNED'); setTierFilter('ALL'); }}>
+        <button
+          type="button"
+          className={`mlbb-stat-card ${isBannedSelected ? 'is-selected' : ''}`}
+          aria-pressed={isBannedSelected}
+          onClick={() => { setStatusFilter('BANNED'); setTierFilter('ALL'); }}
+        >
           <span className="mlbb-stat-label">Banned</span>
           <span className="mlbb-stat-value is-banned">{stats.banned}</span>
         </button>
-        <button type="button" className="mlbb-stat-card" onClick={() => { setStatusFilter('ACTIVE'); setTierFilter('MYTHIC'); }}>
+        <button
+          type="button"
+          className={`mlbb-stat-card ${isMythicSelected ? 'is-selected' : ''}`}
+          aria-pressed={isMythicSelected}
+          onClick={() => { setStatusFilter('ACTIVE'); setTierFilter('MYTHIC'); }}
+        >
           <span className="mlbb-stat-label">Mythic+</span>
           <span className="mlbb-stat-value is-mythic">{stats.mythicPlus}</span>
         </button>
@@ -543,27 +621,14 @@ export function MlbbPage() {
 
       <div className="mlbb-toolbar">
         <div className="mlbb-search-wrap">
+          <span className="mlbb-search-icon"><Icon name="search" size={15} /></span>
           <input
             type="search"
-            className="mlbb-input"
+            className="mlbb-input mlbb-input-search"
             placeholder="Search email, label, rank, season..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-        </div>
-        <div className="mlbb-segmented" role="tablist" aria-label="Status filter">
-          {['ACTIVE', 'BANNED', 'ALL'].map((s) => (
-            <button
-              key={s}
-              type="button"
-              role="tab"
-              aria-selected={statusFilter === s}
-              className={`mlbb-seg-btn ${statusFilter === s ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter(s)}
-            >
-              {s === 'ALL' ? 'All' : s === 'ACTIVE' ? 'Active' : 'Banned'}
-            </button>
-          ))}
         </div>
         <select
           className="mlbb-select mlbb-select-compact"
@@ -596,7 +661,10 @@ export function MlbbPage() {
         <div className="mlbb-empty">
           <h3>No accounts</h3>
           <p>Adjust filters or add a new account.</p>
-          <button type="button" className="mlbb-btn mlbb-btn-primary" onClick={openAddModal}>+ Add Account</button>
+          <button type="button" className="mlbb-btn mlbb-btn-primary" onClick={openAddModal}>
+            <Icon name="plus" size={15} />
+            <span>Add Account</span>
+          </button>
         </div>
       ) : (
         <main className="mlbb-grid">
@@ -610,131 +678,140 @@ export function MlbbPage() {
 
             return (
               <React.Fragment key={acc.id}>
-              {firstBanned && index > 0 && <div className="mlbb-grid-separator" aria-hidden="true" />}
-              <article key={acc.id} className={`mlbb-card ${banned ? 'is-banned' : ''}`}>
-                <div className="mlbb-card-top">
-                  <div className="mlbb-rank-group">
-                    <span className={`mlbb-rank-pill ${rankTierClass(acc.current_rank)}`}>
-                      {acc.current_rank || 'Unranked'}
-                    </span>
-                    {acc.season && <span className="mlbb-season-pill">{acc.season}</span>}
-                  </div>
-                  <span className={`mlbb-status-pill ${banned ? 'is-banned' : 'is-active'}`}>
-                    <span className="mlbb-status-dot" />
-                    {banned ? 'BANNED' : 'ACTIVE'}
-                  </span>
-                </div>
-
-                <div className="mlbb-email-box">
-                  <span className="mlbb-email-text" title={acc.email}>{acc.email}</span>
-                  <button
-                    type="button"
-                    className={`mlbb-copy-btn ${copiedId === acc.id ? 'is-copied' : ''}`}
-                    onClick={() => handleCopy(acc)}
-                  >
-                    {copiedId === acc.id ? 'Copied ✓' : 'Copy'}
-                  </button>
-                </div>
-
-                {banned && (
-                  <div className={`mlbb-ban-strip ${banExpired ? 'is-expired' : ''}`}>
-                    <div className="mlbb-ban-strip-text">
-                      <strong>
-                        {banExpired
-                          ? 'Ban expired · Ready to play'
-                          : daysLeft !== null
-                            ? `${daysLeft}d left · Unbans ${formatDateShort(acc.ban_until)}`
-                            : 'Permanent ban'}
-                      </strong>
-                      {acc.ban_started_at && (
-                        <span className="mlbb-ban-strip-sub">
-                          Since {formatDateShort(acc.ban_started_at)}
-                          {acc.ban_days ? ` (${acc.ban_days}d)` : ''}
-                        </span>
-                      )}
-                    </div>
-                    {banExpired && (
-                      <button
-                        type="button"
-                        className="mlbb-btn mlbb-btn-sm mlbb-btn-success"
-                        onClick={() => handleQuickUnban(acc)}
-                        disabled={busy}
-                      >
-                        Set Active
-                      </button>
-                    )}
+                {firstBanned && index > 0 && (
+                  <div className="mlbb-grid-separator" aria-label="Banned accounts">
+                    <span>Banned</span>
                   </div>
                 )}
-
-                <div className="mlbb-meta-grid">
-                  <div className="mlbb-meta-item">
-                    <span className="mlbb-meta-label">Highest</span>
-                    <span className="mlbb-meta-val">{acc.highest_rank || '—'}</span>
+                <article className={`mlbb-card ${banned ? 'is-banned' : ''}`}>
+                  <div className="mlbb-card-top">
+                    <div className="mlbb-rank-group">
+                      <span className={`mlbb-rank-pill ${rankTierClass(acc.current_rank)}`}>
+                        {acc.current_rank || 'Unranked'}
+                      </span>
+                      {acc.season && <span className="mlbb-season-tag">{acc.season}</span>}
+                    </div>
+                    <span className={`mlbb-status-dot-label ${banned ? 'is-banned' : 'is-active'}`}>
+                      <span className="mlbb-status-dot" />
+                      {banned ? 'Banned' : 'Active'}
+                    </span>
                   </div>
-                  <div className="mlbb-meta-item">
-                    <span className="mlbb-meta-label">Label</span>
-                    <span className="mlbb-meta-val">{acc.ign || '—'}</span>
+
+                  <div className="mlbb-email-box">
+                    <span className="mlbb-email-text" title={acc.email}>{acc.email}</span>
+                    <button
+                      type="button"
+                      className={`mlbb-copy-icon-btn ${copiedId === acc.id ? 'is-copied' : ''}`}
+                      onClick={() => handleCopy(acc)}
+                      aria-label={copiedId === acc.id ? 'Copied email' : 'Copy email'}
+                      title={copiedId === acc.id ? 'Copied' : 'Copy email'}
+                    >
+                      <Icon name={copiedId === acc.id ? 'check' : 'copy'} size={14} />
+                    </button>
                   </div>
-                </div>
 
-                {acc.note && <p className="mlbb-note">{acc.note}</p>}
-
-                <div className="mlbb-card-footer">
-                  <span className="mlbb-updated">{formatDateShort(acc.updated_at)}</span>
-                  <div className="mlbb-card-actions">
-                    {confirming ? (
-                      <>
+                  {banned && (
+                    <div className={`mlbb-ban-strip ${banExpired ? 'is-expired' : ''}`}>
+                      <div className="mlbb-ban-strip-text">
+                        <strong>
+                          {banExpired
+                            ? 'Ban expired · Ready'
+                            : daysLeft !== null
+                              ? `${daysLeft}d left · Unbans ${formatDateShort(acc.ban_until)}`
+                              : 'Permanent ban'}
+                        </strong>
+                        {acc.ban_started_at && (
+                          <span className="mlbb-ban-strip-sub">
+                            Since {formatDateShort(acc.ban_started_at)}
+                            {acc.ban_days ? ` (${acc.ban_days}d)` : ''}
+                          </span>
+                        )}
+                      </div>
+                      {banExpired && (
                         <button
                           type="button"
-                          className="mlbb-btn mlbb-btn-sm mlbb-btn-ghost"
-                          onClick={() => setConfirmDeleteId('')}
+                          className="mlbb-btn mlbb-btn-sm mlbb-btn-success"
+                          onClick={() => handleQuickUnban(acc)}
                           disabled={busy}
                         >
-                          Cancel
+                          Unban
                         </button>
-                        <button
-                          type="button"
-                          className="mlbb-btn mlbb-btn-sm mlbb-btn-danger"
-                          onClick={() => handleDelete(acc)}
-                          disabled={busy}
-                        >
-                          Confirm
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        {!banned && (
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mlbb-meta-inline">
+                    <span className="mlbb-meta-peak" title="Highest rank">
+                      <Icon name="trophy" size={13} />
+                      <span>Peak <strong>{acc.highest_rank || '—'}</strong></span>
+                    </span>
+                    {acc.ign && <span className="mlbb-label-chip">{acc.ign}</span>}
+                  </div>
+
+                  {acc.note && <p className="mlbb-note">{acc.note}</p>}
+
+                  <div className="mlbb-card-footer">
+                    <span className="mlbb-updated">{formatDateShort(acc.updated_at)}</span>
+                    <div className="mlbb-card-actions">
+                      {confirming ? (
+                        <>
+                          <button
+                            type="button"
+                            className="mlbb-btn mlbb-btn-sm mlbb-btn-ghost"
+                            onClick={() => setConfirmDeleteId('')}
+                            disabled={busy}
+                          >
+                            Cancel
+                          </button>
                           <button
                             type="button"
                             className="mlbb-btn mlbb-btn-sm mlbb-btn-danger"
-                            onClick={() => handleQuickBan(acc)}
+                            onClick={() => handleDelete(acc)}
                             disabled={busy}
-                            title="Immediately set a 30-day ban"
                           >
-                            Ban 30d
+                            Delete
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="mlbb-btn mlbb-btn-sm"
-                          onClick={() => openEditModal(acc)}
-                          disabled={busy}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="mlbb-btn mlbb-btn-sm mlbb-btn-danger"
-                          onClick={() => setConfirmDeleteId(acc.id)}
-                          disabled={busy}
-                        >
-                          Delete
-                        </button>
-                      </>
-                    )}
+                        </>
+                      ) : (
+                        <>
+                          {!banned && (
+                            <button
+                              type="button"
+                              className="mlbb-btn mlbb-btn-sm mlbb-btn-amber"
+                              onClick={() => handleQuickBan(acc)}
+                              disabled={busy}
+                              title="Set 30-day ban"
+                              aria-label="Ban for 30 days"
+                            >
+                              <Icon name="ban" size={13} />
+                              <span>30d</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="mlbb-icon-btn mlbb-icon-btn-sm"
+                            onClick={() => openEditModal(acc)}
+                            disabled={busy}
+                            title="Edit account"
+                            aria-label="Edit account"
+                          >
+                            <Icon name="edit" size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="mlbb-icon-btn mlbb-icon-btn-sm mlbb-icon-btn-danger"
+                            onClick={() => setConfirmDeleteId(acc.id)}
+                            disabled={busy}
+                            title="Delete account"
+                            aria-label="Delete account"
+                          >
+                            <Icon name="trash" size={14} />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </article>
+                </article>
               </React.Fragment>
             );
           })}
@@ -754,11 +831,12 @@ export function MlbbPage() {
               <h2 id="mlbb-modal-title">{form.id ? 'Edit Account' : 'Add Account'}</h2>
               <button
                 type="button"
-                className="mlbb-btn mlbb-btn-sm mlbb-btn-ghost"
+                className="mlbb-icon-btn mlbb-icon-btn-sm"
                 onClick={() => setModalOpen(false)}
                 disabled={saving}
+                aria-label="Close modal"
               >
-                Close
+                <Icon name="x" size={16} />
               </button>
             </div>
 
