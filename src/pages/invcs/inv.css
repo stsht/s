@@ -1784,3 +1784,15 @@ input.no-spinner::-webkit-inner-spin-button{
     grid-column: 1 / -1;
   }
 }
+
+.composer-page .dp-amount-row--method {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr) auto;
+}
+@media (max-width: 520px) {
+  .composer-page .dp-amount-row--method {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .composer-page .dp-amount-row--method .remove {
+    grid-column: 1 / -1;
+  }
+}
