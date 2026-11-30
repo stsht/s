@@ -165,6 +165,7 @@ html, body {
 }
 
 .mlbb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+.mlbb-grid-separator { grid-column: 1 / -1; min-height: 18px; }
 .mlbb-card {
   background: var(--mlbb-surface); border: 1px solid var(--mlbb-border);
   border-radius: var(--mlbb-radius); padding: 14px;
@@ -342,13 +343,21 @@ html, body {
   background: var(--mlbb-surface); border: 1px solid var(--mlbb-border-strong);
   border-radius: 10px; box-shadow: var(--mlbb-modal-shadow);
 }
+.mlbb-rank-options-heading {
+  padding: 7px 10px 8px; color: var(--mlbb-text-dim);
+  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; border-bottom: 1px solid var(--mlbb-border);
+  margin-bottom: 4px;
+}
 .mlbb-rank-option {
-  display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 7px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; padding: 9px 10px; border: 0; border-radius: 7px;
   background: transparent; color: var(--mlbb-text); font: inherit; font-size: 0.84rem;
   text-align: left; cursor: pointer;
 }
 .mlbb-rank-option:hover, .mlbb-rank-option[aria-selected="true"] { background: var(--mlbb-surface-2); color: var(--mlbb-accent); }
-.mlbb-rank-no-options { padding: 9px 10px; color: var(--mlbb-text-dim); font-size: 0.78rem; }
+.mlbb-rank-option-check { color: var(--mlbb-accent); font-weight: 800; }
+.mlbb-rank-no-options { padding: 9px 10px; color: var(--mlbb-text-dim); font-size: 0.78rem; line-height: 1.45; }
 
 @media (max-width: 680px) { .mlbb-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .mlbb-form-row { grid-template-columns: 1fr; } }
