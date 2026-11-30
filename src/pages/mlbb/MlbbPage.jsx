@@ -124,8 +124,12 @@ function normalizeStatus(raw) {
 
 function RankCombobox({ id, label, value, onChange, placeholder, required = false }) {
   const [open, setOpen] = useState(false);
+  const [hasTyped, setHasTyped] = useState(false);
   const query = value || '';
-  const options = RANK_PRESETS.filter((rank) => rank.toLowerCase().includes(query.trim().toLowerCase()));
+  const normalizedQuery = query.trim().toLowerCase();
+  const options = hasTyped && normalizedQuery
+    ? RANK_PRESETS.filter((rank) => rank.toLowerCase().includes(normalizedQuery))
+    : RANK_PRESETS;
   return (
     <div className="mlbb-field mlbb-rank-combobox">
       <label htmlFor={id}>{label}</label>
@@ -136,29 +140,36 @@ function RankCombobox({ id, label, value, onChange, placeholder, required = fals
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={`${id}-options`}
+        aria-activedescendant={open && options.includes(query) ? `${id}-option-${RANK_PRESETS.indexOf(query)}` : undefined}
         className="mlbb-input"
         placeholder={placeholder}
         value={query}
-        onFocus={() => setOpen(true)}
-        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
+        onFocus={() => { setHasTyped(false); setOpen(true); }}
+        onChange={(e) => { onChange(e.target.value); setHasTyped(true); setOpen(true); }}
+        onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}
         onBlur={() => setOpen(false)}
         required={required}
       />
       {open && (
-        <div id={`${id}-options`} className="mlbb-rank-options" role="listbox">
+        <div id={`${id}-options`} className="mlbb-rank-options" role="listbox" aria-label={`${label} options`}>
+          <div className="mlbb-rank-options-heading">
+            {hasTyped && normalizedQuery ? `Matching ranks · ${options.length}` : 'All rank options'}
+          </div>
           {options.length ? options.map((rank) => (
             <button
+              id={`${id}-option-${RANK_PRESETS.indexOf(rank)}`}
               key={rank}
               type="button"
               role="option"
               aria-selected={query === rank}
               className="mlbb-rank-option"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { onChange(rank); setOpen(false); }}
+              onClick={() => { onChange(rank); setHasTyped(false); setOpen(false); }}
             >
-              {rank}
+              <span>{rank}</span>
+              {query === rank && <span className="mlbb-rank-option-check" aria-hidden="true">✓</span>}
             </button>
-          )) : <div className="mlbb-rank-no-options">Custom rank value</div>}
+          )) : <div className="mlbb-rank-no-options">No preset match. You can keep “{query}” as a custom rank.</div>}
         </div>
       )}
     </div>
