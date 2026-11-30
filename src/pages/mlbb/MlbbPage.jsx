@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 const RANK_PRESETS = [
   'Grandmaster',
@@ -292,6 +292,12 @@ export function MlbbPage() {
       return new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime();
     });
   }, [accounts, search, statusFilter, tierFilter, sortBy]);
+
+  const groupedFilteredAccounts = useMemo(() => {
+    const active = filteredAccounts.filter((account) => account.status !== 'BANNED');
+    const banned = filteredAccounts.filter((account) => account.status === 'BANNED');
+    return [...active, ...banned];
+  }, [filteredAccounts]);
 
   const computedBanPreview = useMemo(() => {
     if (form.status !== 'BANNED') return null;
@@ -594,14 +600,17 @@ export function MlbbPage() {
         </div>
       ) : (
         <main className="mlbb-grid">
-          {filteredAccounts.map((acc) => {
+          {groupedFilteredAccounts.map((acc, index) => {
             const banned = acc.status === 'BANNED';
             const busy = busyId === acc.id;
             const confirming = confirmDeleteId === acc.id;
             const daysLeft = banned && acc.ban_until ? daysUntilIso(acc.ban_until) : null;
             const banExpired = banned && daysLeft !== null && daysLeft <= 0;
+            const firstBanned = banned && (index === 0 || groupedFilteredAccounts[index - 1]?.status !== 'BANNED');
 
             return (
+              <React.Fragment key={acc.id}>
+              {firstBanned && index > 0 && <div className="mlbb-grid-separator" aria-hidden="true" />}
               <article key={acc.id} className={`mlbb-card ${banned ? 'is-banned' : ''}`}>
                 <div className="mlbb-card-top">
                   <div className="mlbb-rank-group">
@@ -726,6 +735,7 @@ export function MlbbPage() {
                   </div>
                 </div>
               </article>
+              </React.Fragment>
             );
           })}
         </main>
