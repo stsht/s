@@ -70,6 +70,11 @@ export function toTitleCase(value) {
         return `${lead}${lowerCore}${trail}`;
       }
 
+      // Keep English ordinal suffixes lowercase (1st, 2nd, 3rd, 50th).
+      if (/^\d+(?:st|nd|rd|th)$/.test(lowerCore)) {
+        return `${lead}${lowerCore}${trail}`;
+      }
+
       // Capitalise the first letter of the core; lowercase the rest.
       const firstLetterIndex = core.search(/[A-Za-z]/);
       if (firstLetterIndex === -1) return part; // pure number / punct
