@@ -1374,9 +1374,9 @@ function GalleryLinks({ payload }) {
                   className="public-invoice-fullscreen-btn public-invoice-fullscreen-btn--ghost"
                   onClick={handleShareInvoice}
                   aria-label={`Share ${invoiceDocTitle}`}
+                  title={`Share ${invoiceDocTitle}`}
                 >
                   <IconShare />
-                  <span className="public-invoice-fullscreen-btn-label">Share</span>
                 </button>
               ) : null}
               {invoiceImage ? (
@@ -1384,10 +1384,11 @@ function GalleryLinks({ payload }) {
                   className="public-invoice-fullscreen-btn public-invoice-fullscreen-btn--primary"
                   href={invoiceImage}
                   download={invoiceDownloadFileName}
+                  aria-label={invoiceSaveLabel}
+                  title={invoiceSaveLabel}
                   onClick={() => track('invoice', 'invoice_download')}
                 >
                   <IconDownload />
-                  <span>Save</span>
                 </a>
               ) : null}
             </div>

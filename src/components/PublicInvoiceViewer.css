@@ -473,24 +473,24 @@
   z-index:9999;
   display:flex !important;
   flex-direction:column;
-  background:#111216;
-  color:#f6f8ff;
+  background:#f3f4f6;
+  color:#18181b;
 }
 .public-invoice-fullscreen-header{
-  display:grid;
-  grid-template-columns:1fr auto 1fr;
+  position:relative;
+  display:flex;
   align-items:center;
+  justify-content:space-between;
   gap:12px;
   padding:12px 16px;
   padding-top:calc(12px + env(safe-area-inset-top));
-  border-bottom:1px solid rgba(255,255,255,.08);
-  /* Near-opaque neutral charcoal bar without backdrop-filter to avoid
-   * per-frame compositing readback while the sheet is panned/zoomed. */
-  background:rgba(17,18,22,.94);
+  border-bottom:1px solid rgba(15,23,42,.08);
+  /* Near-opaque header without backdrop-filter to avoid per-frame
+   * compositing readback while the sheet is panned/zoomed. */
+  background:rgba(255,255,255,.94);
   flex:none;
 }
 .public-invoice-fullscreen-close{
-  justify-self:start;
   display:grid;
   place-items:center;
   width:38px;
@@ -499,16 +499,16 @@
   border:0;
   border-radius:10px;
   background:transparent;
-  color:rgba(246,248,255,.84);
+  color:#3f3f46;
   cursor:pointer;
   transition:background .16s ease,color .16s ease;
 }
 .public-invoice-fullscreen-close:hover{
-  background:rgba(255,255,255,.08);
-  color:#fff;
+  background:rgba(24,24,27,.06);
+  color:#18181b;
 }
 .public-invoice-fullscreen-close:focus-visible{
-  outline:2px solid rgba(255,255,255,.65);
+  outline:2px solid rgba(24,24,27,.45);
   outline-offset:2px;
 }
 .public-invoice-fullscreen-close svg{
@@ -517,77 +517,65 @@
   margin:0 !important;
 }
 .public-invoice-fullscreen-title{
-  justify-self:center;
+  position:absolute;
+  left:50%;
+  transform:translateX(-50%);
   font-size:0.9375rem;
   font-weight:600;
   letter-spacing:-.01em;
-  color:#f6f8ff;
+  color:#18181b;
   white-space:nowrap;
+  pointer-events:none;
 }
 .public-invoice-fullscreen-actions{
-  justify-self:end;
   display:inline-flex;
   align-items:center;
   gap:8px;
 }
 .public-invoice-fullscreen-btn{
-  height:36px;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  gap:6px;
-  padding:0 14px;
-  border:1px solid rgba(255,255,255,.12);
+  width:38px;
+  height:38px;
+  display:inline-grid;
+  place-items:center;
+  padding:0;
+  border:1px solid rgba(24,24,27,.1);
   border-radius:10px;
-  background:rgba(255,255,255,.08);
-  color:#f6f8ff;
+  background:#f4f4f5;
+  color:#18181b;
   font:inherit;
-  font-size:0.8125rem;
-  font-weight:600;
-  letter-spacing:-.005em;
   text-decoration:none;
-  white-space:nowrap;
   cursor:pointer;
   transition:background .16s ease,border-color .16s ease,color .16s ease;
 }
 .public-invoice-fullscreen-btn:hover{
-  background:rgba(255,255,255,.14);
+  background:#e4e4e7;
 }
 .public-invoice-fullscreen-btn:focus-visible{
-  outline:2px solid rgba(255,255,255,.65);
+  outline:2px solid rgba(24,24,27,.45);
   outline-offset:2px;
 }
 .public-invoice-fullscreen-btn--primary{
   border-color:transparent;
-  background:#f6f8ff;
-  color:#111216;
+  background:#18181b;
+  color:#fff;
 }
 .public-invoice-fullscreen-btn--primary:hover{
-  background:#e5e7eb;
-  color:#111216;
+  background:#27272a;
+  color:#fff;
 }
 .public-invoice-fullscreen-btn--ghost{
-  border-color:rgba(255,255,255,.12);
-  background:rgba(255,255,255,.07);
-  color:#f6f8ff;
+  border-color:rgba(24,24,27,.1);
+  background:#f4f4f5;
+  color:#18181b;
 }
 .public-invoice-fullscreen-btn--ghost:hover{
-  background:rgba(255,255,255,.14);
+  background:#e4e4e7;
 }
 .public-invoice-fullscreen-btn svg{
-  width:15px;
-  height:15px;
+  width:17px;
+  height:17px;
   color:currentColor;
   margin:0 !important;
-}
-@media (max-width:480px){
-  .public-invoice-fullscreen-btn--ghost{
-    width:36px;
-    padding:0;
-  }
-  .public-invoice-fullscreen-btn--ghost .public-invoice-fullscreen-btn-label{
-    display:none;
-  }
 }
 .public-invoice-fullscreen-body{
   position:relative;
@@ -598,7 +586,7 @@
   justify-content:center;
   overflow:hidden;
   padding:20px 16px;
-  background:#111216;
+  background:#f3f4f6;
   touch-action:none;
   user-select:none;
 }
@@ -619,21 +607,20 @@
   z-index:2;
   height:34px;
   padding:0 14px;
-  border:1px solid rgba(255,255,255,.14);
+  border:1px solid rgba(24,24,27,.12);
   border-radius:10px;
-  background:rgba(27,29,34,.92);
-  color:#f6f8ff;
+  background:rgba(24,24,27,.88);
+  color:#fff;
   font:inherit;
   font-size:0.78rem;
   font-weight:600;
   letter-spacing:-.005em;
   cursor:pointer;
-  box-shadow:0 8px 24px rgba(0,0,0,.44);
+  box-shadow:0 8px 24px rgba(15,23,42,.2);
   transition:background .16s ease,border-color .16s ease;
 }
 .public-invoice-reset-zoom:hover{
-  background:rgba(38,40,48,.96);
-  border-color:rgba(255,255,255,.22);
+  background:#18181b;
 }
 .public-invoice-fullscreen-img{
   display:block;
@@ -642,8 +629,67 @@
   max-height:100%;
   height:auto;
   object-fit:contain;
+  border:1px solid rgba(15,23,42,.06);
   border-radius:16px;
-  box-shadow:0 20px 56px rgba(0,0,0,.52);
+  box-shadow:0 14px 40px rgba(15,23,42,.1);
+}
+@media (prefers-color-scheme:dark){
+  .public-invoice-fullscreen,
+  .public-invoice-fullscreen-body{
+    background:#111216;
+    color:#f6f8ff;
+  }
+  .public-invoice-fullscreen-header{
+    background:rgba(17,18,22,.94);
+    border-bottom-color:rgba(255,255,255,.08);
+  }
+  .public-invoice-fullscreen-close{
+    color:rgba(246,248,255,.84);
+  }
+  .public-invoice-fullscreen-close:hover{
+    background:rgba(255,255,255,.08);
+    color:#fff;
+  }
+  .public-invoice-fullscreen-close:focus-visible,
+  .public-invoice-fullscreen-btn:focus-visible{
+    outline-color:rgba(255,255,255,.65);
+  }
+  .public-invoice-fullscreen-title{
+    color:#f6f8ff;
+  }
+  .public-invoice-fullscreen-btn--ghost{
+    border-color:rgba(255,255,255,.12);
+    background:rgba(255,255,255,.08);
+    color:#f6f8ff;
+  }
+  .public-invoice-fullscreen-btn--ghost:hover{
+    background:rgba(255,255,255,.15);
+  }
+  .public-invoice-fullscreen-btn--primary{
+    border-color:transparent;
+    background:#f6f8ff;
+    color:#111216;
+  }
+  .public-invoice-fullscreen-btn--primary:hover{
+    background:#e5e7eb;
+    color:#111216;
+  }
+  .public-invoice-reset-zoom{
+    border-color:rgba(255,255,255,.14);
+    background:rgba(27,29,34,.92);
+    color:#f6f8ff;
+    box-shadow:0 8px 24px rgba(0,0,0,.44);
+  }
+  .public-invoice-reset-zoom:hover{
+    background:rgba(38,40,48,.96);
+    border-color:rgba(255,255,255,.22);
+  }
+  .public-invoice-fullscreen-img{
+    border-color:transparent;
+    box-shadow:0 20px 56px rgba(0,0,0,.52);
+  }
+}
+.public-invoice-fullscreen-img{
   transform:translate3d(var(--pan-x,0),var(--pan-y,0),0) scale(var(--scale,1));
   transform-origin:center center;
   /* Preview sharpness: intentionally NO will-change:transform here.
@@ -971,83 +1017,4 @@
     color: var(--ink);
   }
 
-  /* Fullscreen Mobile Zoomable Preview Modal */
-  .public-invoice-fullscreen {
-    display: flex !important;
-    position: fixed;
-    inset: 0;
-    z-index: 9999;
-    background: #000;
-    flex-direction: column;
-  }
-  .public-invoice-fullscreen-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    padding-top: calc(16px + env(safe-area-inset-top));
-    /* Near-opaque dark bar (see base rule): blur dropped to avoid a
-     * per-frame repaint over the panned/zoomed image; bar looks the same. */
-    background: rgba(0, 0, 0, 0.85);
-    z-index: 52;
-    flex-shrink: 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .public-invoice-fullscreen-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 38px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.15);
-    color: #fff;
-    font-size:0.75rem;
-    font-weight: 900;
-    text-decoration: none;
-    cursor: pointer;
-    outline: none;
-    transition: background 0.15s ease;
-    gap: 6px;
-  }
-  .public-invoice-fullscreen-btn:active {
-    background: rgba(255, 255, 255, 0.3);
-  }
-  .public-invoice-fullscreen-btn svg {
-    width: 16px;
-    height: 16px;
-    color: #fff;
-    margin: 0 !important;
-  }
-  .public-invoice-fullscreen-body {
-    flex: 1;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #000;
-    padding: 20px;
-    touch-action: none;
-    user-select: none;
-  }
-  .public-invoice-fullscreen-img {
-    display: block;
-    width: 100%;
-    max-width: 100%;
-    max-height: 100%;
-    height: auto;
-    object-fit: contain;
-    border-radius: 12px;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-    transform: translate3d(var(--pan-x, 0), var(--pan-y, 0), 0) scale(var(--scale, 1));
-    transform-origin: center center;
-    /* Preview sharpness: no will-change:transform (see desktop rule).
-     * Lets the zoomed sheet re-rasterize from the ~4K source instead of
-     * upscaling a base-size cached layer. Download/export JPG untouched. */
-  }
-  .public-invoice-fullscreen-img.is-zoomed {
-    border-radius: 0;
-    cursor: grab;
-  }
 }
