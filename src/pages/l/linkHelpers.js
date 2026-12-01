@@ -7,6 +7,8 @@
 // LinkGeneratorPage.jsx; this module is imported one-directionally so
 // there is no circular dependency.
 
+import { toTitleCase } from '../../utils/titleCase.js';
+
 // Small string helpers used by /l so the client preview matches the
 // payload sent to the worker.
 export function cleanLinkText(value) {
@@ -64,7 +66,13 @@ export function compactEventDateLabel(eventDate) {
 }
 
 export function normalizeFolderName(value) {
-  return cleanLinkText(String(value || '').replace(/\s*\(/g, ' ( ').replace(/\s*\)/g, ' ) '));
+  const spaced = cleanLinkText(
+    String(value || '')
+      .replace(/\s*\(\s*/g, ' ( ')
+      .replace(/\s*\)\s*/g, ' ) '),
+  );
+  if (!spaced) return '';
+  return toTitleCase(spaced);
 }
 
 export function stripBracketed(value) {

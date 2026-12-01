@@ -18,6 +18,7 @@ import { DeliveryMessageBox } from './DeliveryMessageBox.jsx';
 import { DeliveryAccessLogs } from './DeliveryAccessLogs.jsx';
 import { buildDeliveryMessage, buildPaymentMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { readUseLastNamePref, writeUseLastNamePref } from '../../../utils/salutationPrefs.js';
+import { normalizeFolderName } from '../../l/linkHelpers.js';
 
 function findLinkedClientInvoice(delivery = {}, invoices = []) {
   if (!Array.isArray(invoices) || !invoices.length) return null;
@@ -375,7 +376,7 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
     setSavingLinks(true);
     setRepairStatus('');
     try {
-      const trimmedFolder = String(linkDraft.folderName || '').trim();
+      const trimmedFolder = normalizeFolderName(linkDraft.folderName);
       const draftEventDate = String(linkDraft.eventDate || '').trim();
       const trimmedVendorName = String(linkDraft.clientName || '').trim();
       const response = await fetch('/api/db-update-delivery', {
