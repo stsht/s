@@ -16,6 +16,18 @@
  */
 
 @media(prefers-color-scheme:dark){
+  .public-invoice-viewer,
+  .public-invoice-viewer-card,
+  .public-invoice-viewer-body{
+    background:#111216 !important;
+    color:#f6f8ff;
+  }
+  .public-invoice-viewer-toolbar,
+  .public-invoice-viewer-header-mobile{
+    background:#111216 !important;
+    border-bottom-color:rgba(255,255,255,.08);
+    color:#f6f8ff;
+  }
   .public-delivery-logo{
     filter:brightness(0) invert(1) sepia(.08) saturate(.7);
     opacity:.92;

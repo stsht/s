@@ -1409,22 +1409,22 @@ function GalleryLinks({ payload }) {
             ) : (
               <p>{invoiceStatus || 'Rendering invoice...'}</p>
             )}
-            {scale > 1.05 ? (
-              <button
-                type="button"
-                className="public-invoice-reset-zoom"
-                onClick={() => {
-                  resetTransform();
-                  if (previewContainerRef.current) {
-                    previewContainerRef.current.scrollTop = 0;
-                    previewContainerRef.current.scrollLeft = 0;
-                  }
-                }}
-              >
-                Reset zoom
-              </button>
-            ) : null}
           </div>
+          {scale > 1.05 ? (
+            <button
+              type="button"
+              className="public-invoice-reset-zoom"
+              onClick={() => {
+                resetTransform();
+                if (previewContainerRef.current) {
+                  previewContainerRef.current.scrollTop = 0;
+                  previewContainerRef.current.scrollLeft = 0;
+                }
+              }}
+            >
+              Reset zoom
+            </button>
+          ) : null}
         </div>
       ) : null}
     </main>
