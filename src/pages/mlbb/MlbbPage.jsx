@@ -488,6 +488,12 @@ export function MlbbPage() {
     setModalOpen(true);
   };
 
+  const handleCardClick = (e, acc) => {
+    if (e.target.closest('button, a, input, select, textarea')) return;
+    if (window.getSelection?.()?.toString()) return;
+    openEditModal(acc);
+  };
+
   const openEditModal = (a) => {
     const status = normalizeStatus(a.status);
     const remaining = a.ban_until ? Math.max(0, daysUntilIso(a.ban_until) ?? 0) : '';
@@ -801,7 +807,10 @@ export function MlbbPage() {
                       <span>Banned</span>
                     </div>
                   )}
-                  <article className={`mlbb-row ${banned ? 'is-banned' : ''} ${isLastUsed ? 'is-last-used' : ''}`}>
+                  <article
+                    className={`mlbb-row is-clickable ${banned ? 'is-banned' : ''} ${isLastUsed ? 'is-last-used' : ''}`}
+                    onClick={(e) => handleCardClick(e, acc)}
+                  >
                     <div className="mlbb-row-left">
                       <button
                         type="button"
@@ -815,12 +824,6 @@ export function MlbbPage() {
                       <span className={`mlbb-rank-pill ${rankTierClass(acc.current_rank)}`}>
                         {acc.current_rank || 'Unranked'}
                       </span>
-                      {mythicStars !== null && (
-                        <span className="mlbb-stepper" aria-label="Adjust Mythic stars">
-                          <button type="button" className="mlbb-step-btn" disabled={busy || mythicStars <= 0} onClick={() => handleStepStars(acc, -1)} aria-label="Decrease star">−</button>
-                          <button type="button" className="mlbb-step-btn" disabled={busy} onClick={() => handleStepStars(acc, 1)} aria-label="Increase star">+</button>
-                        </span>
-                      )}
                       <span className="mlbb-row-email" title={acc.email}>{acc.email}</span>
                       {acc.ign && <span className="mlbb-label-chip">{acc.ign}</span>}
                       {isLastUsed && <span className="mlbb-last-used-tag">Last used</span>}
@@ -829,6 +832,12 @@ export function MlbbPage() {
                       {banned && (
                         <span className="mlbb-season-tag">
                           {banExpired ? 'Ready' : daysLeft !== null ? `${daysLeft}d left` : 'Perm'}
+                        </span>
+                      )}
+                      {mythicStars !== null && (
+                        <span className="mlbb-stepper" aria-label="Adjust Mythic stars">
+                          <button type="button" className="mlbb-step-btn" disabled={busy || mythicStars <= 0} onClick={() => handleStepStars(acc, -1)} aria-label="Decrease star">−</button>
+                          <button type="button" className="mlbb-step-btn" disabled={busy} onClick={() => handleStepStars(acc, 1)} aria-label="Increase star">+</button>
                         </span>
                       )}
                       <button
@@ -855,7 +864,6 @@ export function MlbbPage() {
                           {banExpired && (
                             <button type="button" className="mlbb-btn mlbb-btn-sm mlbb-btn-success" onClick={() => handleQuickUnban(acc)} disabled={busy}>Unban</button>
                           )}
-                          <button type="button" className="mlbb-icon-btn mlbb-icon-btn-sm" onClick={() => openEditModal(acc)} disabled={busy} title="Edit"><Icon name="edit" size={14} /></button>
                           <button type="button" className="mlbb-icon-btn mlbb-icon-btn-sm mlbb-icon-btn-danger" onClick={() => setConfirmDeleteId(acc.id)} disabled={busy} title="Delete"><Icon name="trash" size={14} /></button>
                         </>
                       )}
@@ -872,18 +880,15 @@ export function MlbbPage() {
                     <span>Banned</span>
                   </div>
                 )}
-                <article className={`mlbb-card ${banned ? 'is-banned' : ''} ${isLastUsed ? 'is-last-used' : ''}`}>
+                <article
+                  className={`mlbb-card is-clickable ${banned ? 'is-banned' : ''} ${isLastUsed ? 'is-last-used' : ''}`}
+                  onClick={(e) => handleCardClick(e, acc)}
+                >
                   <div className="mlbb-card-top">
                     <div className="mlbb-rank-group">
                       <span className={`mlbb-rank-pill ${rankTierClass(acc.current_rank)}`}>
                         {acc.current_rank || 'Unranked'}
                       </span>
-                      {mythicStars !== null && (
-                        <span className="mlbb-stepper" aria-label="Adjust Mythic stars">
-                          <button type="button" className="mlbb-step-btn" disabled={busy || mythicStars <= 0} onClick={() => handleStepStars(acc, -1)} aria-label="Decrease star">−</button>
-                          <button type="button" className="mlbb-step-btn" disabled={busy} onClick={() => handleStepStars(acc, 1)} aria-label="Increase star">+</button>
-                        </span>
-                      )}
                       {acc.season && <span className="mlbb-season-tag">{acc.season}</span>}
                     </div>
                     <div className="mlbb-card-top-right">
@@ -896,10 +901,11 @@ export function MlbbPage() {
                       >
                         <Icon name="star" size={14} filled={pinned} />
                       </button>
-                      <span className={`mlbb-status-dot-label ${banned ? 'is-banned' : 'is-active'}`}>
-                        <span className="mlbb-status-dot" />
-                        {banned ? 'Banned' : 'Active'}
-                      </span>
+                      <span
+                        className={`mlbb-status-dot-only ${banned ? 'is-banned' : 'is-active'}`}
+                        title={banned ? 'Banned' : 'Active'}
+                        aria-label={banned ? 'Banned' : 'Active'}
+                      />
                     </div>
                   </div>
 
@@ -981,6 +987,12 @@ export function MlbbPage() {
                         </>
                       ) : (
                         <>
+                          {mythicStars !== null && (
+                            <span className="mlbb-stepper" aria-label="Adjust Mythic stars">
+                              <button type="button" className="mlbb-step-btn" disabled={busy || mythicStars <= 0} onClick={() => handleStepStars(acc, -1)} aria-label="Decrease star">−</button>
+                              <button type="button" className="mlbb-step-btn" disabled={busy} onClick={() => handleStepStars(acc, 1)} aria-label="Increase star">+</button>
+                            </span>
+                          )}
                           {!banned && (
                             <button
                               type="button"
@@ -994,16 +1006,6 @@ export function MlbbPage() {
                               <span>30d</span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="mlbb-icon-btn mlbb-icon-btn-sm"
-                            onClick={() => openEditModal(acc)}
-                            disabled={busy}
-                            title="Edit account"
-                            aria-label="Edit account"
-                          >
-                            <Icon name="edit" size={14} />
-                          </button>
                           <button
                             type="button"
                             className="mlbb-icon-btn mlbb-icon-btn-sm mlbb-icon-btn-danger"
