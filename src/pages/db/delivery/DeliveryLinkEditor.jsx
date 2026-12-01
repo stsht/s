@@ -1,5 +1,6 @@
 import { DateTimeField } from '../../../components/ui/index.js';
 import { SERVICE_LABELS } from './deliveryHelpers.js';
+import { normalizeFolderName } from '../../l/linkHelpers.js';
 
 export function DeliveryLinkEditor({
   linkDraft,
@@ -31,6 +32,12 @@ export function DeliveryLinkEditor({
                     type="text"
                     value={linkDraft.folderName || ''}
                     onChange={(event) => setLinkDraft((draft) => ({ ...draft, folderName: event.target.value }))}
+                    onBlur={(event) => {
+                      const next = normalizeFolderName(event.target.value);
+                      if (next !== (linkDraft.folderName || '')) {
+                        setLinkDraft((draft) => ({ ...draft, folderName: next }));
+                      }
+                    }}
                     placeholder="e.g. 260524 Sahputra, Mr. ( Birthday )"
                   />
                 </label>
