@@ -276,6 +276,12 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
     flashTarget('msg');
   }
 
+  async function handleCopyFolder() {
+    if (!folder) return;
+    await copyToClipboard(folder);
+    flashTarget('folder');
+  }
+
   async function handleRefresh() {
     if (refreshing || !currentDelivery?.id) return;
     setRefreshing(true);
@@ -561,7 +567,9 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
             onMessageModeChange={setMessageMode}
             hasPaymentMessage={hasPaymentMessage}
             messageText={messageText}
+            folderName={folder}
             flash={flash}
+            handleCopyFolder={handleCopyFolder}
             handleCopyMessage={handleCopyMessage}
           />
           <DeliveryAccessLogs
