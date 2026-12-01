@@ -193,6 +193,14 @@ function IconEye() {
     </svg>
   );
 }
+function IconShare() {
+  return (
+    <svg className="public-invoice-action-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 16V4m0 0-4 4m4-4 4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 function rupiah(value) {
   return new Intl.NumberFormat('id-ID', {
@@ -1052,6 +1060,32 @@ function GalleryLinks({ payload }) {
   const paymentActionLabel = paymentMethod === 'qr' ? 'Download QR' : (bankCopied ? 'Copied' : 'Copy Bank Account');
   const PaymentActionIcon = paymentMethod === 'qr' ? IconDownload : IconCopy;
   const downloadSafeName = String(delivery.clientName || 'client').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') || 'client';
+  const isPaidInvoice = invoiceStatusValue === 'paid';
+  const invoiceDocTitle = isPaidInvoice ? 'Receipt' : 'Invoice';
+  const invoiceSaveLabel = isPaidInvoice ? 'Save Receipt' : 'Save Invoice';
+  const invoiceDownloadFileName = `${downloadSafeName}-${isPaidInvoice ? 'receipt' : 'invoice'}.jpg`;
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  async function handleShareInvoice() {
+    if (!canNativeShare) return;
+    const shareTitle = `StarShots ${invoiceDocTitle}`;
+    try {
+      if (invoiceImage) {
+        const res = await fetch(invoiceImage);
+        const blob = await res.blob();
+        const file = new File([blob], invoiceDownloadFileName, { type: blob.type || 'image/jpeg' });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: shareTitle, files: [file] });
+          track('invoice', 'invoice_share');
+          return;
+        }
+      }
+      await navigator.share({ title: shareTitle, url: window.location.href });
+      track('invoice', 'invoice_share');
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
   const handlePaymentAction = paymentMethod === 'qr'
     ? () => {
         track('payment_qr', 'payment_qr_download');
@@ -1182,7 +1216,7 @@ function GalleryLinks({ payload }) {
                 >
                   <IconClose />
                 </button>
-                <strong>Invoice</strong>
+                <strong>{invoiceDocTitle}</strong>
               </header>
               <header className="public-invoice-viewer-header-mobile mobile-only-header">
                 <button
@@ -1193,7 +1227,7 @@ function GalleryLinks({ payload }) {
                 >
                   <IconClose />
                 </button>
-                <strong>Invoice</strong>
+                <strong>{invoiceDocTitle}</strong>
               </header>
               <div className="public-invoice-viewer-body">
                 <p style={{ padding: '28px 4px', textAlign: 'center', opacity: 0.7 }}>
@@ -1213,7 +1247,7 @@ function GalleryLinks({ payload }) {
                 >
                   <IconClose />
                 </button>
-                <strong>Invoice</strong>
+                <strong>{invoiceDocTitle}</strong>
               </header>
 
             {/* Mobile Header (hidden on desktop) */}
@@ -1226,7 +1260,7 @@ function GalleryLinks({ payload }) {
                 >
                   <IconClose />
                 </button>
-                <strong>Invoice</strong>
+                <strong>{invoiceDocTitle}</strong>
               </header>
 
             {/* Scrollable Body container for mobile, standard flow for desktop */}
@@ -1246,7 +1280,7 @@ function GalleryLinks({ payload }) {
                     )}
                   </div>
                   <div className="public-invoice-mobile-preview-info">
-                    <strong>Preview Invoice</strong>
+                    <strong>Preview {invoiceDocTitle}</strong>
                     <span>Open to view, zoom, and pan the full sheet</span>
                   </div>
                   <div className="public-invoice-mobile-preview-arrow">
@@ -1271,11 +1305,11 @@ function GalleryLinks({ payload }) {
                     <a
                       className="public-invoice-action public-invoice-action--small"
                       href={invoiceImage}
-                      download={`${downloadSafeName}-invoice.jpg`}
+                      download={invoiceDownloadFileName}
                       onClick={() => track('invoice', 'invoice_download')}
                     >
                       <IconDownload />
-                      <span>Download 4K</span>
+                      <span>{invoiceSaveLabel}</span>
                     </a>
                   ) : null}
                 </div>
@@ -1325,39 +1359,44 @@ function GalleryLinks({ payload }) {
         </div>
       ) : null}
 
-      {/* Mobile Fullscreen Zoomable Invoice Preview Modal */}
+      {/* Fullscreen Zoomable Invoice / Receipt Preview Modal */}
       {fullScreenPreviewOpen ? (
-        <div className="public-invoice-fullscreen" role="dialog" aria-modal="true" aria-label="Fullscreen invoice preview">
+        <div className="public-invoice-fullscreen" role="dialog" aria-modal="true" aria-label={`Fullscreen ${invoiceDocTitle.toLowerCase()} preview`}>
           <header className="public-invoice-fullscreen-header">
-            <button type="button" className="public-invoice-fullscreen-btn" onClick={closeFullPreview} aria-label="Close invoice preview">
+            <button type="button" className="public-invoice-fullscreen-close" onClick={closeFullPreview} aria-label={`Close ${invoiceDocTitle.toLowerCase()} preview`}>
               <IconClose />
             </button>
-            <button type="button" className="public-invoice-fullscreen-btn" onClick={() => {
-              resetTransform();
-              if (previewContainerRef.current) {
-                previewContainerRef.current.scrollTop = 0;
-                previewContainerRef.current.scrollLeft = 0;
-              }
-            }}>
-              Fit
-            </button>
-            {invoiceImage ? (
-              <a
-                className="public-invoice-fullscreen-btn"
-                href={invoiceImage}
-                download={`${String(delivery.clientName || 'client').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') || 'client'}-invoice.jpg`}
-                onClick={() => track('invoice', 'invoice_download')}
-              >
-                <IconDownload />
-                <span>Download 4K</span>
-              </a>
-            ) : null}
+            <strong className="public-invoice-fullscreen-title">{invoiceDocTitle}</strong>
+            <div className="public-invoice-fullscreen-actions">
+              {canNativeShare && invoiceImage ? (
+                <button
+                  type="button"
+                  className="public-invoice-fullscreen-btn public-invoice-fullscreen-btn--ghost"
+                  onClick={handleShareInvoice}
+                  aria-label={`Share ${invoiceDocTitle}`}
+                >
+                  <IconShare />
+                  <span className="public-invoice-fullscreen-btn-label">Share</span>
+                </button>
+              ) : null}
+              {invoiceImage ? (
+                <a
+                  className="public-invoice-fullscreen-btn public-invoice-fullscreen-btn--primary"
+                  href={invoiceImage}
+                  download={invoiceDownloadFileName}
+                  onClick={() => track('invoice', 'invoice_download')}
+                >
+                  <IconDownload />
+                  <span>Save</span>
+                </a>
+              ) : null}
+            </div>
           </header>
           <div className="public-invoice-fullscreen-body" ref={previewContainerRef}>
             {invoiceImage ? (
               <img
                 src={invoiceImage}
-                alt="Invoice Preview"
+                alt={`${invoiceDocTitle} Preview`}
                 ref={fullscreenImgRef}
                 onLoad={reclampTransform}
                 className={`public-invoice-fullscreen-img${scale > 1 ? ' is-zoomed' : ''}`}
@@ -1370,6 +1409,21 @@ function GalleryLinks({ payload }) {
             ) : (
               <p>{invoiceStatus || 'Rendering invoice...'}</p>
             )}
+            {scale > 1.05 ? (
+              <button
+                type="button"
+                className="public-invoice-reset-zoom"
+                onClick={() => {
+                  resetTransform();
+                  if (previewContainerRef.current) {
+                    previewContainerRef.current.scrollTop = 0;
+                    previewContainerRef.current.scrollLeft = 0;
+                  }
+                }}
+              >
+                Reset zoom
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

@@ -450,25 +450,6 @@ button.public-delivery-row{background:#f5f5f4}
 .public-invoice-viewer-header-mobile > strong{
   order:1;
 }
-.public-invoice-fullscreen-header > .public-invoice-fullscreen-btn:first-child{
-  min-width:36px;
-  width:36px;
-  min-height:36px;
-  height:36px;
-  padding:0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-  box-shadow:none;
-}
-.public-invoice-fullscreen-header > .public-invoice-fullscreen-btn:first-child:hover,
-.public-invoice-fullscreen-header > .public-invoice-fullscreen-btn:first-child:active{
-  background:transparent;
-}
-.public-invoice-fullscreen-header > .public-invoice-fullscreen-btn:first-child:focus-visible{
-  outline:2px solid rgba(255,255,255,.7);
-  outline-offset:3px;
-}
 
 .public-invoice-viewer-card .public-invoice-mobile-preview-trigger{
   min-height:88px;
@@ -564,7 +545,6 @@ button.public-delivery-row{background:#f5f5f4}
   .public-invoice-viewer-header-mobile .public-invoice-close-btn{color:#f1f1f2}
   .public-invoice-viewer-toolbar .public-invoice-close-btn:hover,
   .public-invoice-viewer-header-mobile .public-invoice-close-btn:hover{color:#b5b5bb}
-  .public-invoice-fullscreen-header > .public-invoice-fullscreen-btn:first-child{background:transparent}
   .public-invoice-viewer-card .public-invoice-mobile-preview-trigger{
     background:#25262b;color:#f1f1f2;
   }

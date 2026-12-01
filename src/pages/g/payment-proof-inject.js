@@ -243,8 +243,17 @@ function ensureStyle() {
     .public-payment-proof-times dt{font-size:10px;font-weight:600;letter-spacing:.1em}
     .public-payment-proof-times dd{font-size:13px;font-weight:600}
     @media(prefers-color-scheme:dark){
-      .public-payment-proof-entry{background:#222329}
+      .public-payment-proof-overlay{background:rgba(8,9,12,.72)}
+      .public-payment-proof-sheet{background:#1b1d22;border-color:rgba(255,255,255,.08)}
+      .public-payment-proof-head{border-bottom-color:rgba(255,255,255,.08)}
+      .public-payment-proof-confirm{background:rgba(8,9,12,.74)}
+      .public-payment-proof-confirm-card{background:#1b1d22;border:1px solid rgba(255,255,255,.08)}
+      .public-payment-proof-lightbox{background:rgba(12,13,17,.96)}
+      .public-payment-proof-entry{background:#222329;border-color:rgba(255,255,255,.08)}
       .public-payment-proof-thumb{background:#33343a}
+      .public-payment-proof-button{background:#24262d;border-color:rgba(255,255,255,.1);color:#f4f4f5}
+      .public-payment-proof-button.is-primary{background:#f4f4f5;border-color:transparent;color:#111216}
+      .public-payment-proof-button.is-danger{border-color:rgba(248,113,113,.3);color:#f87171}
     }
     @media(max-width:600px){
       .public-payment-proof-body{padding:10px 18px 20px}

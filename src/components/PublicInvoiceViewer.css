@@ -473,58 +473,167 @@
   z-index:9999;
   display:flex !important;
   flex-direction:column;
-  background:#000;
-  color:#fff;
+  background:#111216;
+  color:#f6f8ff;
 }
 .public-invoice-fullscreen-header{
-  display:flex;
+  display:grid;
+  grid-template-columns:1fr auto 1fr;
   align-items:center;
-  justify-content:space-between;
   gap:12px;
-  padding:16px 20px;
-  padding-top:calc(16px + env(safe-area-inset-top));
-  border-bottom:1px solid rgba(255,255,255,.12);
-  /* Near-opaque dark bar: at 88% black the backdrop blur was visually
-   * negligible but still forced a per-frame readback/repaint while the
-   * invoice image is panned/zoomed beneath it — dropped to cut that
-   * compositing cost while the bar looks unchanged. */
-  background:rgba(0,0,0,.88);
+  padding:12px 16px;
+  padding-top:calc(12px + env(safe-area-inset-top));
+  border-bottom:1px solid rgba(255,255,255,.08);
+  /* Near-opaque neutral charcoal bar without backdrop-filter to avoid
+   * per-frame compositing readback while the sheet is panned/zoomed. */
+  background:rgba(17,18,22,.94);
   flex:none;
 }
+.public-invoice-fullscreen-close{
+  justify-self:start;
+  display:grid;
+  place-items:center;
+  width:38px;
+  height:38px;
+  padding:0;
+  border:0;
+  border-radius:10px;
+  background:transparent;
+  color:rgba(246,248,255,.84);
+  cursor:pointer;
+  transition:background .16s ease,color .16s ease;
+}
+.public-invoice-fullscreen-close:hover{
+  background:rgba(255,255,255,.08);
+  color:#fff;
+}
+.public-invoice-fullscreen-close:focus-visible{
+  outline:2px solid rgba(255,255,255,.65);
+  outline-offset:2px;
+}
+.public-invoice-fullscreen-close svg{
+  width:18px;
+  height:18px;
+  margin:0 !important;
+}
+.public-invoice-fullscreen-title{
+  justify-self:center;
+  font-size:0.9375rem;
+  font-weight:600;
+  letter-spacing:-.01em;
+  color:#f6f8ff;
+  white-space:nowrap;
+}
+.public-invoice-fullscreen-actions{
+  justify-self:end;
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+}
 .public-invoice-fullscreen-btn{
-  min-height:42px;
+  height:36px;
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  gap:7px;
-  padding:0 17px;
-  border:0;
-  border-radius:999px;
-  background:rgba(255,255,255,.15);
-  color:#fff;
+  gap:6px;
+  padding:0 14px;
+  border:1px solid rgba(255,255,255,.12);
+  border-radius:10px;
+  background:rgba(255,255,255,.08);
+  color:#f6f8ff;
   font:inherit;
   font-size:0.8125rem;
-  font-weight:900;
+  font-weight:600;
+  letter-spacing:-.005em;
   text-decoration:none;
+  white-space:nowrap;
   cursor:pointer;
+  transition:background .16s ease,border-color .16s ease,color .16s ease;
+}
+.public-invoice-fullscreen-btn:hover{
+  background:rgba(255,255,255,.14);
+}
+.public-invoice-fullscreen-btn:focus-visible{
+  outline:2px solid rgba(255,255,255,.65);
+  outline-offset:2px;
+}
+.public-invoice-fullscreen-btn--primary{
+  border-color:transparent;
+  background:#f6f8ff;
+  color:#111216;
+}
+.public-invoice-fullscreen-btn--primary:hover{
+  background:#e5e7eb;
+  color:#111216;
+}
+.public-invoice-fullscreen-btn--ghost{
+  border-color:rgba(255,255,255,.12);
+  background:rgba(255,255,255,.07);
+  color:#f6f8ff;
+}
+.public-invoice-fullscreen-btn--ghost:hover{
+  background:rgba(255,255,255,.14);
 }
 .public-invoice-fullscreen-btn svg{
-  width:16px;
-  height:16px;
-  color:#fff;
+  width:15px;
+  height:15px;
+  color:currentColor;
   margin:0 !important;
 }
+@media (max-width:480px){
+  .public-invoice-fullscreen-btn--ghost{
+    width:36px;
+    padding:0;
+  }
+  .public-invoice-fullscreen-btn--ghost .public-invoice-fullscreen-btn-label{
+    display:none;
+  }
+}
 .public-invoice-fullscreen-body{
+  position:relative;
   flex:1;
   min-height:0;
   display:flex;
   align-items:center;
   justify-content:center;
   overflow:hidden;
-  padding:32px;
-  background:#000;
+  padding:20px 16px;
+  background:#111216;
   touch-action:none;
   user-select:none;
+}
+@media (min-width:641px){
+  .public-invoice-fullscreen-header{
+    padding:12px 24px;
+    padding-top:calc(12px + env(safe-area-inset-top));
+  }
+  .public-invoice-fullscreen-body{
+    padding:32px;
+  }
+}
+.public-invoice-reset-zoom{
+  position:absolute;
+  left:50%;
+  bottom:calc(20px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  z-index:2;
+  height:34px;
+  padding:0 14px;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:10px;
+  background:rgba(27,29,34,.92);
+  color:#f6f8ff;
+  font:inherit;
+  font-size:0.78rem;
+  font-weight:600;
+  letter-spacing:-.005em;
+  cursor:pointer;
+  box-shadow:0 8px 24px rgba(0,0,0,.44);
+  transition:background .16s ease,border-color .16s ease;
+}
+.public-invoice-reset-zoom:hover{
+  background:rgba(38,40,48,.96);
+  border-color:rgba(255,255,255,.22);
 }
 .public-invoice-fullscreen-img{
   display:block;
@@ -533,8 +642,8 @@
   max-height:100%;
   height:auto;
   object-fit:contain;
-  border-radius:14px;
-  box-shadow:0 14px 44px rgba(0,0,0,.55);
+  border-radius:16px;
+  box-shadow:0 20px 56px rgba(0,0,0,.52);
   transform:translate3d(var(--pan-x,0),var(--pan-y,0),0) scale(var(--scale,1));
   transform-origin:center center;
   /* Preview sharpness: intentionally NO will-change:transform here.
