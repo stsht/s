@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const RANK_PRESETS = [
   'Grandmaster',
@@ -19,13 +19,16 @@ const BAN_DAY_PRESETS = [
 
 const LOCAL_FALLBACK_KEY = 'starshots_mlbb_accounts_fallback_v1';
 const THEME_STORAGE_KEY = 'starshots_mlbb_theme';
+const PINNED_STORAGE_KEY = 'starshots_mlbb_pinned_ids';
+const VIEW_STORAGE_KEY = 'starshots_mlbb_view_mode';
+const LAST_COPIED_STORAGE_KEY = 'starshots_mlbb_last_copied';
 
-function Icon({ name, size = 15 }) {
+function Icon({ name, size = 15, filled = false }) {
   const props = {
     width: size,
     height: size,
     viewBox: '0 0 24 24',
-    fill: 'none',
+    fill: filled ? 'currentColor' : 'none',
     stroke: 'currentColor',
     strokeWidth: 2,
     strokeLinecap: 'round',
@@ -55,6 +58,14 @@ function Icon({ name, size = 15 }) {
       return <svg {...props}><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>;
     case 'trash':
       return <svg {...props}><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>;
+    case 'star':
+      return <svg {...props}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>;
+    case 'grid':
+      return <svg {...props}><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>;
+    case 'list':
+      return <svg {...props}><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" /></svg>;
+    case 'undo':
+      return <svg {...props}><path d="M3 7v6h6" /><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" /></svg>;
     case 'x':
       return <svg {...props}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>;
     default:
@@ -73,9 +84,20 @@ function getInitialTheme() {
   return 'dark';
 }
 
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch { return fallback; }
+}
+
+function saveJsonStorage(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch { /* ignore */ }
+}
+
 const INITIAL_SEED = [{
   id: 'seed-shiny-sip', email: 'shiny-sip-unmixed@duck.com', ign: '',
-  current_rank: 'Mythic 13', highest_rank: 'Mythic', season: 'S42',
+  current_rank: 'Mythic ★13', highest_rank: 'Mythic ★13', season: 'S42',
   status: 'ACTIVE', ban_started_at: null, ban_days: null, ban_until: null,
   note: '', updated_at: new Date().toISOString(),
 }];
@@ -116,11 +138,41 @@ function formatDateShort(value) {
     : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' });
 }
 
+/* Official MLBB Mythic Star Tiers: 0–24 Mythic, 25–49 Honor, 50–99 Glory, 100+ Immortal */
+function isMythicStarRank(rank = '') {
+  const r = String(rank).toLowerCase().trim();
+  if (!r || r.includes('placement')) return false;
+  return r.includes('mythic') || r.includes('honor') || r.includes('glory') || r.includes('immortal');
+}
+
+function parseMythicStars(rank = '') {
+  if (!isMythicStarRank(rank)) return null;
+  const r = String(rank).toLowerCase();
+  const m = r.match(/(?:★|\*)\s*(\d+)|(\d+)\s*(?:★|\*|star)|\b(?:mythic|honor|glory|immortal)\s+(\d+)\b/);
+  if (m) return Math.max(0, Number(m[1] || m[2] || m[3] || 0));
+  if (r.includes('immortal')) return 100;
+  if (r.includes('glory')) return 50;
+  if (r.includes('honor')) return 25;
+  return 0;
+}
+
+function formatMythicRank(stars) {
+  const n = Math.max(0, Math.round(Number(stars) || 0));
+  if (n >= 100) return `Mythical Immortal ★${n}`;
+  if (n >= 50) return `Mythical Glory ★${n}`;
+  if (n >= 25) return `Mythical Honor ★${n}`;
+  return `Mythic ★${n}`;
+}
+
 function rankTierClass(rank = '') {
   const r = String(rank).toLowerCase();
-  if (r.includes('immortal')) return 'tier-immortal';
-  if (r.includes('glory')) return 'tier-glory';
-  if (r.includes('honor')) return 'tier-honor';
+  const stars = parseMythicStars(rank);
+  if (stars !== null) {
+    if (stars >= 100 || r.includes('immortal')) return 'tier-immortal';
+    if (stars >= 50 || r.includes('glory')) return 'tier-glory';
+    if (stars >= 25 || r.includes('honor')) return 'tier-honor';
+    return 'tier-mythic';
+  }
   if (r.includes('mythic')) return 'tier-mythic';
   if (r.includes('legend')) return 'tier-legend';
   if (r.includes('epic')) return 'tier-epic';
@@ -129,16 +181,9 @@ function rankTierClass(rank = '') {
 
 function rankScore(rank = '') {
   const r = String(rank).toLowerCase();
-  const starMatch = r.match(/(\d+)\s*\*|★\s*(\d+)|(\d+)\s*star/);
-  const bareCount = r.match(/\bmythic\s+(\d+)\b/);
-  const stars = starMatch
-    ? Number(starMatch[1] || starMatch[2] || starMatch[3] || 0)
-    : (bareCount ? Number(bareCount[1]) : 0);
-  if (r.includes('immortal')) return 900 + stars;
-  if (r.includes('glory')) return 800 + stars;
-  if (r.includes('honor')) return 700 + stars;
   if (r.includes('mythic placement')) return 550;
-  if (r.includes('mythic')) return 600 + stars;
+  const stars = parseMythicStars(rank);
+  if (stars !== null) return 600 + stars;
   const roman = { ' i': 5, ' ii': 4, ' iii': 3, ' iv': 2, ' v': 1 };
   const sub = Object.entries(roman).find(([suffix]) => r.endsWith(suffix))?.[1] || 0;
   if (r.includes('legend')) return 500 + sub;
@@ -232,16 +277,8 @@ async function copyToClipboard(value) {
 }
 
 function loadLocalFallback() {
-  try {
-    const raw = localStorage.getItem(LOCAL_FALLBACK_KEY);
-    if (!raw) return INITIAL_SEED;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length ? parsed : INITIAL_SEED;
-  } catch { return INITIAL_SEED; }
-}
-
-function saveLocalFallback(rows) {
-  try { localStorage.setItem(LOCAL_FALLBACK_KEY, JSON.stringify(rows)); } catch { /* ignore */ }
+  const parsed = loadJsonStorage(LOCAL_FALLBACK_KEY, INITIAL_SEED);
+  return Array.isArray(parsed) && parsed.length ? parsed : INITIAL_SEED;
 }
 
 async function requestJson(path, options = {}) {
@@ -270,13 +307,19 @@ function makeEmptyForm() {
 
 export function MlbbPage() {
   const [theme, setTheme] = useState(getInitialTheme);
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem(VIEW_STORAGE_KEY) === 'compact' ? 'compact' : 'grid'; } catch { return 'grid'; }
+  });
+  const [pinnedIds, setPinnedIds] = useState(() => {
+    const arr = loadJsonStorage(PINNED_STORAGE_KEY, []);
+    return Array.isArray(arr) ? arr : [];
+  });
+  const [lastCopiedId, setLastCopiedId] = useState(() => {
+    const obj = loadJsonStorage(LAST_COPIED_STORAGE_KEY, null);
+    return obj?.id || '';
+  });
+
   const [accounts, setAccounts] = useState([]);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore */ }
-  }, [theme]);
-
   const [loading, setLoading] = useState(true);
   const [needsMigration, setNeedsMigration] = useState(false);
   const [error, setError] = useState('');
@@ -290,10 +333,40 @@ export function MlbbPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [busyId, setBusyId] = useState('');
 
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(makeEmptyForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* ignore */ }
+  }, [theme]);
+
+  useEffect(() => {
+    try { localStorage.setItem(VIEW_STORAGE_KEY, viewMode); } catch { /* ignore */ }
+  }, [viewMode]);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const showToast = useCallback((message, undoAction = null) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ message, undoAction });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  const togglePin = useCallback((id) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev];
+      saveJsonStorage(PINNED_STORAGE_KEY, next);
+      return next;
+    });
+  }, []);
 
   const fetchAccounts = useCallback(async () => {
     setLoading(true); setError('');
@@ -314,6 +387,27 @@ export function MlbbPage() {
 
   useEffect(() => { fetchAccounts(); }, [fetchAccounts]);
 
+  const persistAccount = useCallback(async (updatedAcc) => {
+    if (needsMigration) {
+      const now = new Date().toISOString();
+      const saved = { ...updatedAcc, updated_at: now };
+      setAccounts((prev) => {
+        const next = prev.map((a) => (a.id === saved.id ? saved : a));
+        saveJsonStorage(LOCAL_FALLBACK_KEY, next);
+        return next;
+      });
+      return saved;
+    }
+    const data = await requestJson('/api/mlbb-accounts-save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account: updatedAcc }),
+    });
+    const saved = { ...data.account, status: normalizeStatus(data.account.status) };
+    setAccounts((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
+    return saved;
+  }, [needsMigration]);
+
   const stats = useMemo(() => ({
     total: accounts.length,
     active: accounts.filter((a) => a.status === 'ACTIVE').length,
@@ -321,27 +415,27 @@ export function MlbbPage() {
     mythicPlus: accounts.filter((a) => a.status === 'ACTIVE' && matchesTierFilter(a.current_rank, 'MYTHIC')).length,
   }), [accounts]);
 
-  const filteredAccounts = useMemo(() => {
+  const groupedFilteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const pinSet = new Set(pinnedIds);
     const list = accounts.filter((a) => {
       if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
       if (!matchesTierFilter(a.current_rank, tierFilter)) return false;
       return !q || [a.email, a.ign, a.current_rank, a.highest_rank, a.season, a.note]
         .join(' ').toLowerCase().includes(q);
     });
-    return [...list].sort((a, b) => {
+    const sortFn = (a, b) => {
+      const pinDiff = (pinSet.has(b.id) ? 1 : 0) - (pinSet.has(a.id) ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
       if (sortBy === 'current') return rankScore(b.current_rank) - rankScore(a.current_rank);
       if (sortBy === 'highest') return rankScore(b.highest_rank) - rankScore(a.highest_rank);
       if (sortBy === 'email') return String(a.email).localeCompare(String(b.email));
       return new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime();
-    });
-  }, [accounts, search, statusFilter, tierFilter, sortBy]);
-
-  const groupedFilteredAccounts = useMemo(() => {
-    const active = filteredAccounts.filter((account) => account.status !== 'BANNED');
-    const banned = filteredAccounts.filter((account) => account.status === 'BANNED');
+    };
+    const active = list.filter((a) => a.status !== 'BANNED').sort(sortFn);
+    const banned = list.filter((a) => a.status === 'BANNED').sort(sortFn);
     return [...active, ...banned];
-  }, [filteredAccounts]);
+  }, [accounts, pinnedIds, search, statusFilter, tierFilter, sortBy]);
 
   const computedBanPreview = useMemo(() => {
     if (form.status !== 'BANNED') return null;
@@ -368,8 +462,24 @@ export function MlbbPage() {
   const handleCopy = async (acc) => {
     if (await copyToClipboard(acc.email)) {
       setCopiedId(acc.id);
+      setLastCopiedId(acc.id);
+      saveJsonStorage(LAST_COPIED_STORAGE_KEY, { id: acc.id, at: Date.now() });
       window.setTimeout(() => setCopiedId((v) => (v === acc.id ? '' : v)), 1600);
     }
+  };
+
+  const handleStepStars = async (acc, delta) => {
+    const currentStars = parseMythicStars(acc.current_rank);
+    if (currentStars === null) return;
+    const nextStars = Math.max(0, currentStars + delta);
+    const nextRank = formatMythicRank(nextStars);
+    const nextHighest = rankScore(nextRank) > rankScore(acc.highest_rank) ? nextRank : acc.highest_rank;
+    setBusyId(acc.id);
+    try {
+      await persistAccount({ ...acc, current_rank: nextRank, highest_rank: nextHighest });
+    } catch (err) {
+      setError(err.message || 'Failed to update stars.');
+    } finally { setBusyId(''); }
   };
 
   const openAddModal = () => {
@@ -414,12 +524,16 @@ export function MlbbPage() {
     setSaving(true); setFormError('');
 
     const isBanned = form.status === 'BANNED';
+    const currentRank = form.current_rank.trim() || 'Grandmaster';
+    const rawHighest = form.highest_rank.trim() || currentRank;
+    const highestRank = rankScore(currentRank) > rankScore(rawHighest) ? currentRank : rawHighest;
+
     const payload = {
       id: form.id || undefined,
       email,
       ign: form.ign.trim(),
-      current_rank: form.current_rank.trim() || 'Grandmaster',
-      highest_rank: form.highest_rank.trim() || form.current_rank.trim() || 'Grandmaster',
+      current_rank: currentRank,
+      highest_rank: highestRank,
       season: form.season.trim() || 'S42',
       status: isBanned ? 'BANNED' : 'ACTIVE',
       ban_started_at: isBanned ? (computedBanPreview?.startedAt || todayLocalIso()) : null,
@@ -433,7 +547,7 @@ export function MlbbPage() {
       const next = form.id
         ? accounts.map((a) => (a.id === form.id ? { ...a, ...payload, updated_at: now } : a))
         : [{ ...payload, id: `local-${Date.now()}`, created_at: now, updated_at: now }, ...accounts];
-      setAccounts(next); saveLocalFallback(next); setSaving(false); setModalOpen(false); return;
+      setAccounts(next); saveJsonStorage(LOCAL_FALLBACK_KEY, next); setSaving(false); setModalOpen(false); return;
     }
 
     try {
@@ -454,20 +568,14 @@ export function MlbbPage() {
   };
 
   const handleQuickUnban = async (acc) => {
+    const previous = { ...acc };
     setBusyId(acc.id);
-    const updated = { ...acc, status: 'ACTIVE', ban_started_at: null, ban_days: null, ban_until: null };
-    if (needsMigration) {
-      const next = accounts.map((a) => (a.id === acc.id ? { ...updated, updated_at: new Date().toISOString() } : a));
-      setAccounts(next); saveLocalFallback(next); setBusyId(''); return;
-    }
     try {
-      const data = await requestJson('/api/mlbb-accounts-save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: updated }),
+      await persistAccount({ ...acc, status: 'ACTIVE', ban_started_at: null, ban_days: null, ban_until: null });
+      showToast(`Restored ${acc.email} to Active`, async () => {
+        setBusyId(previous.id);
+        try { await persistAccount(previous); } finally { setBusyId(''); }
       });
-      const saved = { ...data.account, status: normalizeStatus(data.account.status) };
-      setAccounts((prev) => prev.map((a) => (a.id === acc.id ? saved : a)));
     } catch (err) {
       setError(err.message || 'Failed to unban account.');
     } finally { setBusyId(''); }
@@ -475,28 +583,22 @@ export function MlbbPage() {
 
   const handleQuickBan = async (acc) => {
     if (acc.status === 'BANNED') return;
+    const previous = { ...acc };
     setBusyId(acc.id);
     const startedAt = todayLocalIso();
     const until = addDaysToIso(startedAt, 30);
-    const updated = {
-      ...acc,
-      status: 'BANNED',
-      ban_started_at: startedAt,
-      ban_days: 30,
-      ban_until: until,
-    };
-    if (needsMigration) {
-      const next = accounts.map((a) => (a.id === acc.id ? { ...updated, updated_at: new Date().toISOString() } : a));
-      setAccounts(next); saveLocalFallback(next); setBusyId(''); return;
-    }
     try {
-      const data = await requestJson('/api/mlbb-accounts-save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: updated }),
+      await persistAccount({
+        ...acc,
+        status: 'BANNED',
+        ban_started_at: startedAt,
+        ban_days: 30,
+        ban_until: until,
       });
-      const saved = { ...data.account, status: normalizeStatus(data.account.status) };
-      setAccounts((prev) => prev.map((a) => (a.id === acc.id ? saved : a)));
+      showToast(`Banned ${acc.email} (30d)`, async () => {
+        setBusyId(previous.id);
+        try { await persistAccount(previous); } finally { setBusyId(''); }
+      });
     } catch (err) {
       setError(err.message || 'Failed to ban account.');
     } finally { setBusyId(''); }
@@ -506,7 +608,7 @@ export function MlbbPage() {
     setBusyId(acc.id);
     if (needsMigration) {
       const next = accounts.filter((a) => a.id !== acc.id);
-      setAccounts(next); saveLocalFallback(next); setConfirmDeleteId(''); setBusyId(''); return;
+      setAccounts(next); saveJsonStorage(LOCAL_FALLBACK_KEY, next); setConfirmDeleteId(''); setBusyId(''); return;
     }
     try {
       await requestJson('/api/mlbb-accounts-delete', {
@@ -536,11 +638,23 @@ export function MlbbPage() {
   const isBannedSelected = statusFilter === 'BANNED' && tierFilter === 'ALL';
   const isMythicSelected = statusFilter === 'ACTIVE' && tierFilter === 'MYTHIC';
 
+  const currentModalStars = parseMythicStars(form.current_rank);
+  const highestModalStars = parseMythicStars(form.highest_rank);
+
   return (
     <div className="mlbb-shell">
       <header className="mlbb-header">
         <h1 className="mlbb-title">MLBB Vault</h1>
         <div className="mlbb-header-actions">
+          <button
+            type="button"
+            className="mlbb-icon-btn"
+            onClick={() => setViewMode((m) => (m === 'grid' ? 'compact' : 'grid'))}
+            aria-label={viewMode === 'grid' ? 'Switch to compact list' : 'Switch to card grid'}
+            title={viewMode === 'grid' ? 'Compact view' : 'Grid view'}
+          >
+            <Icon name={viewMode === 'grid' ? 'list' : 'grid'} size={16} />
+          </button>
           <button
             type="button"
             className="mlbb-icon-btn"
@@ -657,7 +771,7 @@ export function MlbbPage() {
 
       {loading ? (
         <div className="mlbb-empty"><h3>Loading...</h3></div>
-      ) : filteredAccounts.length === 0 ? (
+      ) : groupedFilteredAccounts.length === 0 ? (
         <div className="mlbb-empty">
           <h3>No accounts</h3>
           <p>Adjust filters or add a new account.</p>
@@ -667,14 +781,89 @@ export function MlbbPage() {
           </button>
         </div>
       ) : (
-        <main className="mlbb-grid">
+        <main className={viewMode === 'compact' ? 'mlbb-list' : 'mlbb-grid'}>
           {groupedFilteredAccounts.map((acc, index) => {
             const banned = acc.status === 'BANNED';
             const busy = busyId === acc.id;
             const confirming = confirmDeleteId === acc.id;
+            const pinned = pinnedIds.includes(acc.id);
+            const isLastUsed = lastCopiedId === acc.id;
+            const mythicStars = !banned ? parseMythicStars(acc.current_rank) : null;
             const daysLeft = banned && acc.ban_until ? daysUntilIso(acc.ban_until) : null;
             const banExpired = banned && daysLeft !== null && daysLeft <= 0;
             const firstBanned = banned && (index === 0 || groupedFilteredAccounts[index - 1]?.status !== 'BANNED');
+
+            if (viewMode === 'compact') {
+              return (
+                <React.Fragment key={acc.id}>
+                  {firstBanned && index > 0 && (
+                    <div className="mlbb-grid-separator" aria-label="Banned accounts">
+                      <span>Banned</span>
+                    </div>
+                  )}
+                  <article className={`mlbb-row ${banned ? 'is-banned' : ''} ${isLastUsed ? 'is-last-used' : ''}`}>
+                    <div className="mlbb-row-left">
+                      <button
+                        type="button"
+                        className={`mlbb-icon-btn mlbb-icon-btn-sm mlbb-icon-btn-pin ${pinned ? 'is-pinned' : ''}`}
+                        onClick={() => togglePin(acc.id)}
+                        aria-label={pinned ? 'Unpin account' : 'Pin account'}
+                        title={pinned ? 'Unpin' : 'Pin to top'}
+                      >
+                        <Icon name="star" size={14} filled={pinned} />
+                      </button>
+                      <span className={`mlbb-rank-pill ${rankTierClass(acc.current_rank)}`}>
+                        {acc.current_rank || 'Unranked'}
+                      </span>
+                      {mythicStars !== null && (
+                        <span className="mlbb-stepper" aria-label="Adjust Mythic stars">
+                          <button type="button" className="mlbb-step-btn" disabled={busy || mythicStars <= 0} onClick={() => handleStepStars(acc, -1)} aria-label="Decrease star">−</button>
+                          <button type="button" className="mlbb-step-btn" disabled={busy} onClick={() => handleStepStars(acc, 1)} aria-label="Increase star">+</button>
+                        </span>
+                      )}
+                      <span className="mlbb-row-email" title={acc.email}>{acc.email}</span>
+                      {acc.ign && <span className="mlbb-label-chip">{acc.ign}</span>}
+                      {isLastUsed && <span className="mlbb-last-used-tag">Last used</span>}
+                    </div>
+                    <div className="mlbb-row-right">
+                      {banned && (
+                        <span className="mlbb-season-tag">
+                          {banExpired ? 'Ready' : daysLeft !== null ? `${daysLeft}d left` : 'Perm'}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className={`mlbb-copy-icon-btn ${copiedId === acc.id ? 'is-copied' : ''}`}
+                        onClick={() => handleCopy(acc)}
+                        aria-label="Copy email"
+                        title="Copy email"
+                      >
+                        <Icon name={copiedId === acc.id ? 'check' : 'copy'} size={14} />
+                      </button>
+                      {confirming ? (
+                        <>
+                          <button type="button" className="mlbb-btn mlbb-btn-sm mlbb-btn-ghost" onClick={() => setConfirmDeleteId('')} disabled={busy}>Cancel</button>
+                          <button type="button" className="mlbb-btn mlbb-btn-sm mlbb-btn-danger" onClick={() => handleDelete(acc)} disabled={busy}>Delete</button>
+                        </>
+                      ) : (
+                        <>
+                          {!banned && (
+                            <button type="button" className="mlbb-btn mlbb-btn-sm mlbb-btn-amber" onClick={() => handleQuickBan(acc)} disabled={busy} title="Set 30-day ban">
+                              <Icon name="ban" size={13} /><span>30d</span>
+                            </button>
+                          )}
+                          {banExpired && (
+                            <button type="button" className="mlbb-btn mlbb-btn-sm mlbb-btn-success" onClick={() => handleQuickUnban(acc)} disabled={busy}>Unban</button>
+                          )}
+                          <button type="button" className="mlbb-icon-btn mlbb-icon-btn-sm" onClick={() => openEditModal(acc)} disabled={busy} title="Edit"><Icon name="edit" size={14} /></button>
+                          <button type="button" className="mlbb-icon-btn mlbb-icon-btn-sm mlbb-icon-btn-danger" onClick={() => setConfirmDeleteId(acc.id)} disabled={busy} title="Delete"><Icon name="trash" size={14} /></button>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                </React.Fragment>
+              );
+            }
 
             return (
               <React.Fragment key={acc.id}>
@@ -683,18 +872,35 @@ export function MlbbPage() {
                     <span>Banned</span>
                   </div>
                 )}
-                <article className={`mlbb-card ${banned ? 'is-banned' : ''}`}>
+                <article className={`mlbb-card ${banned ? 'is-banned' : ''} ${isLastUsed ? 'is-last-used' : ''}`}>
                   <div className="mlbb-card-top">
                     <div className="mlbb-rank-group">
                       <span className={`mlbb-rank-pill ${rankTierClass(acc.current_rank)}`}>
                         {acc.current_rank || 'Unranked'}
                       </span>
+                      {mythicStars !== null && (
+                        <span className="mlbb-stepper" aria-label="Adjust Mythic stars">
+                          <button type="button" className="mlbb-step-btn" disabled={busy || mythicStars <= 0} onClick={() => handleStepStars(acc, -1)} aria-label="Decrease star">−</button>
+                          <button type="button" className="mlbb-step-btn" disabled={busy} onClick={() => handleStepStars(acc, 1)} aria-label="Increase star">+</button>
+                        </span>
+                      )}
                       {acc.season && <span className="mlbb-season-tag">{acc.season}</span>}
                     </div>
-                    <span className={`mlbb-status-dot-label ${banned ? 'is-banned' : 'is-active'}`}>
-                      <span className="mlbb-status-dot" />
-                      {banned ? 'Banned' : 'Active'}
-                    </span>
+                    <div className="mlbb-card-top-right">
+                      <button
+                        type="button"
+                        className={`mlbb-icon-btn mlbb-icon-btn-sm mlbb-icon-btn-pin ${pinned ? 'is-pinned' : ''}`}
+                        onClick={() => togglePin(acc.id)}
+                        aria-label={pinned ? 'Unpin account' : 'Pin account'}
+                        title={pinned ? 'Unpin' : 'Pin to top'}
+                      >
+                        <Icon name="star" size={14} filled={pinned} />
+                      </button>
+                      <span className={`mlbb-status-dot-label ${banned ? 'is-banned' : 'is-active'}`}>
+                        <span className="mlbb-status-dot" />
+                        {banned ? 'Banned' : 'Active'}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="mlbb-email-box">
@@ -746,6 +952,7 @@ export function MlbbPage() {
                       <span>Peak <strong>{acc.highest_rank || '—'}</strong></span>
                     </span>
                     {acc.ign && <span className="mlbb-label-chip">{acc.ign}</span>}
+                    {isLastUsed && <span className="mlbb-last-used-tag">Last used</span>}
                   </div>
 
                   {acc.note && <p className="mlbb-note">{acc.note}</p>}
@@ -818,6 +1025,34 @@ export function MlbbPage() {
         </main>
       )}
 
+      {toast && (
+        <div className="mlbb-toast" role="status" aria-live="polite">
+          <span className="mlbb-toast-msg">{toast.message}</span>
+          {toast.undoAction && (
+            <button
+              type="button"
+              className="mlbb-btn mlbb-btn-sm mlbb-btn-primary"
+              onClick={async () => {
+                const fn = toast.undoAction;
+                setToast(null);
+                await fn();
+              }}
+            >
+              <Icon name="undo" size={13} />
+              <span>Undo</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="mlbb-icon-btn mlbb-icon-btn-sm"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss"
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      )}
+
       {modalOpen && (
         <div
           className="mlbb-modal-backdrop"
@@ -862,17 +1097,55 @@ export function MlbbPage() {
                   label="Current Rank"
                   required
                   value={form.current_rank}
-                  placeholder="e.g. Legend II"
+                  placeholder="e.g. Mythic ★13"
                   onChange={(value) => setForm((f) => ({ ...f, current_rank: value }))}
                 />
                 <RankCombobox
                   id="mlbb-highest"
                   label="Highest Rank"
                   value={form.highest_rank}
-                  placeholder="e.g. Mythic"
+                  placeholder="e.g. Mythical Glory ★62"
                   onChange={(value) => setForm((f) => ({ ...f, highest_rank: value }))}
                 />
               </div>
+
+              {(currentModalStars !== null || highestModalStars !== null) && (
+                <div className="mlbb-star-bar">
+                  {currentModalStars !== null && (
+                    <>
+                      <span>Current ★</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="9999"
+                        className="mlbb-input mlbb-star-input"
+                        value={currentModalStars}
+                        onChange={(e) => {
+                          const n = Math.max(0, Number(e.target.value) || 0);
+                          setForm((f) => ({ ...f, current_rank: formatMythicRank(n) }));
+                        }}
+                      />
+                    </>
+                  )}
+                  {highestModalStars !== null && (
+                    <>
+                      <span>Peak ★</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="9999"
+                        className="mlbb-input mlbb-star-input"
+                        value={highestModalStars}
+                        onChange={(e) => {
+                          const n = Math.max(0, Number(e.target.value) || 0);
+                          setForm((f) => ({ ...f, highest_rank: formatMythicRank(n) }));
+                        }}
+                      />
+                    </>
+                  )}
+                  <span className="mlbb-star-hint">Auto: 25 Honor · 50 Glory · 100 Immortal</span>
+                </div>
+              )}
 
               <div className="mlbb-form-row">
                 <div className="mlbb-field">
