@@ -5,7 +5,9 @@ export function DeliveryMessageBox({
   onMessageModeChange,
   hasPaymentMessage = false,
   messageText,
+  folderName = '',
   flash,
+  handleCopyFolder,
   handleCopyMessage,
 }) {
   const isPayment = hasPaymentMessage && messageMode === 'payment';
@@ -60,6 +62,15 @@ export function DeliveryMessageBox({
         spellCheck="false"
       />
       <div className="dd-message-actions">
+        {folderName && typeof handleCopyFolder === 'function' ? (
+          <button
+            type="button"
+            className={`ghost-button compact${flash === 'folder' ? ' is-flash' : ''}`}
+            onClick={handleCopyFolder}
+          >
+            {flash === 'folder' ? 'Copied' : 'Copy Folder Name'}
+          </button>
+        ) : null}
         <button
           type="button"
           className={`ghost-button compact${flash === 'msg' ? ' is-flash' : ''}`}
