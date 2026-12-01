@@ -71,7 +71,7 @@ html, body {
 .mlbb-shell {
   max-width: 1120px;
   margin: 0 auto;
-  padding: max(20px, env(safe-area-inset-top)) 16px max(44px, env(safe-area-inset-bottom));
+  padding: max(20px, env(safe-area-inset-top)) 16px max(64px, env(safe-area-inset-bottom));
 }
 
 /* Header */
@@ -79,9 +79,7 @@ html, body {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; margin-bottom: 18px;
 }
-.mlbb-title {
-  margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.025em;
-}
+.mlbb-title { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.025em; }
 .mlbb-header-actions { display: flex; align-items: center; gap: 8px; }
 
 /* Buttons & Icon Buttons */
@@ -110,6 +108,7 @@ html, body {
 .mlbb-icon-btn-sm { width: 30px; height: 30px; border-radius: 8px; border-color: transparent; background: transparent; }
 .mlbb-icon-btn-sm:hover { background: var(--mlbb-surface-2); border-color: var(--mlbb-border); }
 .mlbb-icon-btn-danger:hover { color: #ef4444; background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.28); }
+.mlbb-icon-btn-pin.is-pinned { color: #f59e0b; }
 
 .mlbb-btn-primary { background: var(--mlbb-accent); border-color: transparent; color: #fff; }
 .mlbb-btn-primary:hover { background: var(--mlbb-accent-hover); }
@@ -146,14 +145,8 @@ html, body {
   transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 .mlbb-stat-card:hover { border-color: var(--mlbb-border-strong); background: var(--mlbb-surface-2); }
-.mlbb-stat-card.is-selected {
-  border-color: var(--mlbb-accent);
-  background: var(--mlbb-accent-soft);
-}
-.mlbb-stat-label {
-  font-size: 0.72rem; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 0.05em; color: var(--mlbb-text-muted);
-}
+.mlbb-stat-card.is-selected { border-color: var(--mlbb-accent); background: var(--mlbb-accent-soft); }
+.mlbb-stat-label { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--mlbb-text-muted); }
 .mlbb-stat-value { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
 .mlbb-stat-value.is-active { color: #22c55e; }
 .mlbb-stat-value.is-banned { color: #ef4444; }
@@ -179,9 +172,7 @@ html, body {
 /* Single-Row Toolbar */
 .mlbb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .mlbb-search-wrap { flex: 1 1 220px; position: relative; display: flex; align-items: center; }
-.mlbb-search-icon {
-  position: absolute; left: 11px; color: var(--mlbb-text-dim); pointer-events: none; display: inline-flex;
-}
+.mlbb-search-icon { position: absolute; left: 11px; color: var(--mlbb-text-dim); pointer-events: none; display: inline-flex; }
 .mlbb-input-search { padding-left: 34px !important; }
 
 .mlbb-input, .mlbb-select, .mlbb-textarea {
@@ -191,10 +182,8 @@ html, body {
   font-size: 0.84rem; font-family: inherit; outline: none;
   transition: border-color 0.15s, background 0.15s;
 }
-.mlbb-input:focus, .mlbb-select:focus, .mlbb-textarea:focus {
-  border-color: var(--mlbb-accent);
-}
-.mlbb-select-compact { width: auto; min-width: 116px; }
+.mlbb-input:focus, .mlbb-select:focus, .mlbb-textarea:focus { border-color: var(--mlbb-accent); }
+.mlbb-select-compact { width: auto; min-width: 114px; }
 
 .mlbb-segmented {
   display: inline-flex; background: var(--mlbb-surface-2);
@@ -216,8 +205,9 @@ html, body {
   :root:not([data-theme="light"]) .mlbb-seg-btn.is-active-red { color: #fca5a5; }
 }
 
-/* Grid & Separator */
+/* Grid & Compact List */
 .mlbb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(305px, 1fr)); gap: 12px; }
+.mlbb-list { display: flex; flex-direction: column; gap: 8px; }
 .mlbb-grid-separator {
   grid-column: 1 / -1;
   display: flex; align-items: center; gap: 10px;
@@ -225,51 +215,94 @@ html, body {
   font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
   color: var(--mlbb-text-dim);
 }
-.mlbb-grid-separator::after {
-  content: ''; flex: 1; height: 1px; background: var(--mlbb-border);
-}
+.mlbb-grid-separator::after { content: ''; flex: 1; height: 1px; background: var(--mlbb-border); }
 
-/* Sleek Non-Boxy Account Card */
+/* Sleek Account Card */
 .mlbb-card {
   background: var(--mlbb-surface); border: 1px solid var(--mlbb-border);
   border-radius: var(--mlbb-radius); padding: 14px 15px 12px;
   display: flex; flex-direction: column; gap: 10px;
   box-shadow: var(--mlbb-shadow);
-  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 .mlbb-card:hover { border-color: var(--mlbb-border-strong); box-shadow: var(--mlbb-card-hover); }
 .mlbb-card.is-banned { border-color: rgba(239, 68, 68, 0.34); }
+.mlbb-card.is-last-used { border-left: 3px solid var(--mlbb-accent); }
+
+/* Compact Row */
+.mlbb-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--mlbb-surface); border: 1px solid var(--mlbb-border);
+  border-radius: 12px; padding: 9px 12px; box-shadow: var(--mlbb-shadow);
+}
+.mlbb-row:hover { border-color: var(--mlbb-border-strong); }
+.mlbb-row.is-banned { border-color: rgba(239, 68, 68, 0.34); }
+.mlbb-row.is-last-used { border-left: 3px solid var(--mlbb-accent); }
+.mlbb-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 280px; }
+.mlbb-row-email {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all;
+}
+.mlbb-row-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 .mlbb-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mlbb-rank-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mlbb-rank-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .mlbb-rank-pill {
   display: inline-flex; align-items: center; padding: 3px 9px;
   border-radius: 999px; font-size: 0.75rem; font-weight: 700; border: 1px solid transparent;
 }
 .tier-immortal { background: rgba(244, 63, 94, 0.14); color: #e11d48; border-color: rgba(244, 63, 94, 0.3); }
 .tier-glory { background: rgba(217, 70, 239, 0.14); color: #a21caf; border-color: rgba(217, 70, 239, 0.3); }
-.tier-honor, .tier-mythic { background: rgba(139, 92, 246, 0.14); color: #6d28d9; border-color: rgba(139, 92, 246, 0.3); }
+.tier-honor { background: rgba(99, 102, 241, 0.14); color: #4f46e5; border-color: rgba(99, 102, 241, 0.32); }
+.tier-mythic { background: rgba(139, 92, 246, 0.14); color: #6d28d9; border-color: rgba(139, 92, 246, 0.3); }
 .tier-legend { background: rgba(245, 158, 11, 0.15); color: #b45309; border-color: rgba(245, 158, 11, 0.32); }
 .tier-epic { background: rgba(16, 185, 129, 0.14); color: #047857; border-color: rgba(16, 185, 129, 0.3); }
 .tier-low { background: rgba(148, 163, 184, 0.15); color: #475569; border-color: rgba(148, 163, 184, 0.28); }
 
 :root[data-theme="dark"] .tier-immortal { color: #fda4af; }
 :root[data-theme="dark"] .tier-glory { color: #f0abfc; }
-:root[data-theme="dark"] .tier-honor, :root[data-theme="dark"] .tier-mythic { color: #c4b5fd; }
+:root[data-theme="dark"] .tier-honor { color: #a5b4fc; }
+:root[data-theme="dark"] .tier-mythic { color: #c4b5fd; }
 :root[data-theme="dark"] .tier-legend { color: #fcd34d; }
 :root[data-theme="dark"] .tier-epic { color: #6ee7b7; }
 :root[data-theme="dark"] .tier-low { color: #cbd5e1; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .tier-immortal { color: #fda4af; }
   :root:not([data-theme="light"]) .tier-glory { color: #f0abfc; }
-  :root:not([data-theme="light"]) .tier-honor, :root:not([data-theme="light"]) .tier-mythic { color: #c4b5fd; }
+  :root:not([data-theme="light"]) .tier-honor { color: #a5b4fc; }
+  :root:not([data-theme="light"]) .tier-mythic { color: #c4b5fd; }
   :root:not([data-theme="light"]) .tier-legend { color: #fcd34d; }
   :root:not([data-theme="light"]) .tier-epic { color: #6ee7b7; }
   :root:not([data-theme="light"]) .tier-low { color: #cbd5e1; }
 }
 
-.mlbb-season-tag { font-size: 0.72rem; font-weight: 600; color: var(--mlbb-text-dim); }
+/* Inline Mythic Star Stepper */
+.mlbb-stepper {
+  display: inline-flex; align-items: center; gap: 2px;
+  background: var(--mlbb-surface-2); border: 1px solid var(--mlbb-border);
+  border-radius: 999px; padding: 1px;
+}
+.mlbb-step-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 21px; height: 21px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--mlbb-text-muted);
+  font-size: 0.85rem; font-weight: 700; line-height: 1; cursor: pointer;
+}
+.mlbb-step-btn:hover { background: var(--mlbb-surface-3); color: var(--mlbb-text); }
+.mlbb-step-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+.mlbb-season-tag { font-size: 0.72rem; font-weight: 600; color: var(--mlbb-text-dim); }
+.mlbb-last-used-tag {
+  font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 2px 7px; border-radius: 999px;
+  background: var(--mlbb-accent-soft); color: var(--mlbb-accent);
+}
+:root[data-theme="dark"] .mlbb-last-used-tag { color: #a5b4fc; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mlbb-last-used-tag { color: #a5b4fc; }
+}
+
+.mlbb-card-top-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .mlbb-status-dot-label {
   display: inline-flex; align-items: center; gap: 5px;
   font-size: 0.7rem; font-weight: 600; letter-spacing: 0.03em; flex-shrink: 0;
@@ -310,18 +343,15 @@ html, body {
   :root:not([data-theme="light"]) .mlbb-copy-icon-btn.is-copied { color: #4ade80; }
 }
 
-/* Compact Inline Metadata (No Boxy Rectangles) */
+/* Compact Inline Metadata */
 .mlbb-meta-inline {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   font-size: 0.78rem; color: var(--mlbb-text-muted);
 }
-.mlbb-meta-peak {
-  display: inline-flex; align-items: center; gap: 5px;
-}
+.mlbb-meta-peak { display: inline-flex; align-items: center; gap: 5px; }
 .mlbb-meta-peak strong { color: var(--mlbb-text); font-weight: 600; }
 .mlbb-label-chip {
-  display: inline-flex; align-items: center;
-  padding: 2px 8px; border-radius: 999px;
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
   background: var(--mlbb-surface-2); border: 1px solid var(--mlbb-border);
   font-size: 0.72rem; font-weight: 600; color: var(--mlbb-text);
 }
@@ -364,6 +394,25 @@ html, body {
 .mlbb-empty h3 { margin: 0 0 6px; color: var(--mlbb-text); font-size: 1rem; }
 .mlbb-empty p { margin: 0 0 14px; font-size: 0.84rem; }
 
+/* Undo Toast */
+.mlbb-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 150;
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(92vw, 460px);
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+  background: var(--mlbb-surface);
+  border: 1px solid var(--mlbb-border-strong);
+  box-shadow: var(--mlbb-modal-shadow);
+  font-size: 0.82rem;
+  color: var(--mlbb-text);
+}
+.mlbb-toast-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Modal */
 .mlbb-modal-backdrop {
   position: fixed; inset: 0; background: var(--mlbb-backdrop); backdrop-filter: blur(5px);
@@ -382,6 +431,18 @@ html, body {
 .mlbb-field label { font-size: 0.71rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--mlbb-text-muted); }
 .mlbb-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .mlbb-textarea { min-height: 62px; resize: vertical; }
+
+.mlbb-star-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: 10px;
+  background: var(--mlbb-surface-2); border: 1px solid var(--mlbb-border);
+  font-size: 0.78rem; color: var(--mlbb-text-muted);
+}
+.mlbb-star-input {
+  width: 78px !important; min-height: 30px !important; padding: 4px 8px !important;
+  font-weight: 700; text-align: center;
+}
+.mlbb-star-hint { font-size: 0.72rem; color: var(--mlbb-text-dim); margin-left: auto; }
 
 .mlbb-ban-box {
   background: rgba(239, 68, 68, 0.06); border: 1px solid rgba(239, 68, 68, 0.24);
