@@ -1744,7 +1744,7 @@ export function RecordRow({
                   </button>
                 </header>
                 <div className="db-print-modal-body">
-                  <DeliveryPrintSection deliveryId={clientDeliveries[0].id} />
+                  <DeliveryPrintSection deliveryId={clientDeliveries[0].id} delivery={clientDeliveries[0]} />
                 </div>
               </div>
             </div>,

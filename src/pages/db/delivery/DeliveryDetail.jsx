@@ -121,6 +121,7 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [markingDone, setMarkingDone] = useState(false);
+  const [printMeta, setPrintMeta] = useState({ count: 0, limit: null, submittedAt: null });
   const [confirmRotatePassword, setConfirmRotatePassword] = useState(false);
   const [editingPassword, setEditingPassword] = useState(false);
   const [customPasswordValue, setCustomPasswordValue] = useState('');
@@ -209,6 +210,26 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
     setMessageMode('delivery');
   }, [currentDelivery]);
 
+  useEffect(() => {
+    if (!currentDelivery?.id || isVendorDelivery) {
+      setPrintMeta({ count: 0, limit: null, submittedAt: null });
+      return undefined;
+    }
+    let active = true;
+    fetch(`/api/print-photos?deliveryId=${encodeURIComponent(currentDelivery.id)}`, { credentials: 'same-origin' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setPrintMeta({
+          count: Array.isArray(data.photos) ? data.photos.length : 0,
+          limit: data.printLimit ?? null,
+          submittedAt: data.printSubmittedAt || null,
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentDelivery?.id, isVendorDelivery]);
+
   const deliveryDone = !!currentDelivery?.delivery_done;
   const messageInput = {
     title,
@@ -219,6 +240,8 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
     password,
     deliveryDone,
     useLastName,
+    hasPrintSelection: printMeta.count > 0 && !printMeta.submittedAt,
+    printLimit: printMeta.limit,
   };
   const linkedInvoice = useMemo(
     () => findLinkedClientInvoice(currentDelivery, invoices),
