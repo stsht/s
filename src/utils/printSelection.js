@@ -138,7 +138,7 @@ export function analyzePrintPhotoSequence(photos = []) {
 
   for (const photo of sorted) {
     const stem = stripFileExtension(photo?.filename || '');
-    const match = stem.match(/^(.+?)([\\s_-]+)(\\d+)$/);
+    const match = stem.match(/^(.+?)([\s_-]+)(\d+)$/);
     if (match) {
       const prefix = match[1].trim();
       const sep = match[2];
