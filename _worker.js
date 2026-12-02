@@ -3479,6 +3479,15 @@ async function handleAdminPrintPhotoUpload(request, env) {
     const delivery = await getDeliveryById(env, deliveryId);
     if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
 
+    const existingPhotos = await loadPrintPhotosForDelivery(env, delivery.id);
+    const normalizedTarget = filename.trim().toLowerCase();
+    const duplicate = existingPhotos.find(
+      (row) => String(row.filename || '').trim().toLowerCase() === normalizedTarget
+    );
+    if (duplicate) {
+      return json({ ok: true, skipped: true, photo: serializePrintPhoto(duplicate, '', true) });
+    }
+
     const bytes = await file.arrayBuffer();
     if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
       return json({ error: 'Compressed photo must be under 5 MB.' }, 400);
