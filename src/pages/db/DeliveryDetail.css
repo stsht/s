@@ -859,3 +859,133 @@
   .dd-access-log-row{grid-template-columns:1fr}
   .dd-message-output{min-height:180px}
 }
+
+.dd-print{
+  display:grid;
+  gap:12px;
+  padding:14px 16px;
+  border:1px solid var(--line);
+  border-radius:18px;
+  background:var(--field);
+}
+.dd-print-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+.dd-print-head .eyebrow{
+  margin:0 0 2px;
+}
+.dd-print-summary{
+  margin:0;
+  font-size:0.84rem;
+  font-weight:600;
+  color:var(--ink);
+  font-variant-numeric:tabular-nums;
+}
+.dd-print-badge{
+  display:inline-flex;
+  align-items:center;
+  min-height:24px;
+  padding:0 10px;
+  border-radius:8px;
+  background:var(--soft);
+  color:var(--muted);
+  font-size:0.72rem;
+  font-weight:650;
+}
+.dd-print-badge.is-submitted{
+  background:color-mix(in srgb,#16a34a 14%,transparent);
+  color:#16a34a;
+}
+.dd-print-controls{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.dd-print-quota{
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.dd-print-quota input{
+  width:130px;
+  min-height:36px;
+  padding:0 12px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--panel);
+  color:var(--ink);
+  font:inherit;
+  font-size:0.8125rem;
+}
+.dd-print-actions{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.dd-print .ghost-button.compact{
+  width:auto;
+  margin:0;
+  background:var(--soft);
+}
+.dd-print-note{
+  margin:0;
+  font-size:0.78rem;
+  color:var(--muted);
+}
+.dd-print-selected{
+  display:grid;
+  gap:10px;
+  padding:12px 14px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--panel);
+}
+.dd-print-selected-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.dd-print-groups{
+  display:grid;
+  gap:10px;
+  max-height:220px;
+  overflow-y:auto;
+}
+.dd-print-group-title{
+  margin:0 0 4px;
+  font-size:0.75rem;
+  font-weight:700;
+  color:var(--muted);
+}
+.dd-print-list{
+  margin:0;
+  padding-left:16px;
+  display:grid;
+  gap:3px;
+  font-size:0.8rem;
+  font-variant-numeric:tabular-nums;
+  color:var(--ink);
+}
+.dd-print-footer{
+  display:flex;
+  justify-content:flex-end;
+}
+.dd-print-confirm{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  font-size:0.78rem;
+  color:var(--muted);
+}
+.dd-print .ghost-button.compact.is-danger{
+  color:#dc2626;
+  border-color:color-mix(in srgb,#dc2626 30%,var(--line));
+}
