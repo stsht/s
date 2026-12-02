@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { copyToClipboard } from './deliveryHelpers.js';
+import { buildShortUrl, copyToClipboard, resolveDeliveryShortCode } from './deliveryHelpers.js';
+import { buildPrintMessage } from '../../../features/deliveries/deliveryMessages.js';
+import { readUseLastNamePref } from '../../../utils/salutationPrefs.js';
 import {
   analyzePrintPhotoSequence,
   compressImageToWebp,
@@ -9,7 +11,7 @@ import {
   stripFileExtension,
 } from '../../../utils/printSelection.js';
 
-export function DeliveryPrintSection({ deliveryId }) {
+export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const [photos, setPhotos] = useState([]);
   const [printLimit, setPrintLimit] = useState('');
   const [submittedAt, setSubmittedAt] = useState(null);
@@ -21,6 +23,7 @@ export function DeliveryPrintSection({ deliveryId }) {
   const [savingSettings, setSavingSettings] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const fileInputRef = useRef(null);
 
@@ -244,6 +247,23 @@ export function DeliveryPrintSection({ deliveryId }) {
     setTimeout(() => setCopied(false), 1600);
   }
 
+  async function handleCopyPrintMessage() {
+    if (!delivery) return;
+    const shortCode = resolveDeliveryShortCode(delivery);
+    const link = buildShortUrl(shortCode);
+    const text = buildPrintMessage({
+      title: delivery.title ?? 'Ms.',
+      clientName: delivery.client_name || 'Client',
+      link,
+      password: String(delivery.password || '').trim(),
+      printLimit: printLimit ? Number(printLimit) : null,
+      useLastName: readUseLastNamePref(),
+    });
+    await copyToClipboard(text);
+    setCopiedMsg(true);
+    setTimeout(() => setCopiedMsg(false), 1600);
+  }
+
   return (
     <div className="dd-print">
       <div className="dd-print-top">
@@ -423,6 +443,15 @@ export function DeliveryPrintSection({ deliveryId }) {
           ) : null}
         </div>
         <div className="dd-print-footer-right">
+          {sortedPhotos.length && delivery ? (
+            <button
+              type="button"
+              className={`dd-print-btn dd-print-btn--ghost${copiedMsg ? ' is-flash' : ''}`}
+              onClick={handleCopyPrintMessage}
+            >
+              {copiedMsg ? 'Copied' : 'Copy Print Message'}
+            </button>
+          ) : null}
           <input
             ref={fileInputRef}
             type="file"
