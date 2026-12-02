@@ -178,7 +178,7 @@ export function DeliveryPrintSection({ deliveryId }) {
           </p>
         </div>
         <span className={`dd-print-badge${submittedAt ? ' is-submitted' : ''}`}>
-          {submittedAt ? 'Submitted' : sortedPhotos.length ? 'Open' : 'Empty'}
+          {submittedAt ? 'Submitted' : sortedPhotos.length ? 'Active' : 'Empty'}
         </span>
       </div>
 
