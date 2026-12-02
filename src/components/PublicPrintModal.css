@@ -96,20 +96,34 @@
   position:absolute;
   top:50%;
   transform:translateY(-50%);
+  z-index:4;
   display:grid;
   place-items:center;
-  width:40px;
-  height:40px;
-  border:1px solid rgba(24,24,27,.1);
-  border-radius:12px;
-  background:rgba(255,255,255,.88);
-  color:#18181b;
+  width:36px;
+  height:36px;
+  padding:0;
+  border:1px solid rgba(255,255,255,.22);
+  border-radius:999px;
+  background:rgba(17,18,22,.36);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+  color:#fff;
   cursor:pointer;
+  transition:background .16s ease,opacity .16s ease,transform .16s ease;
 }
-.public-print-nav:disabled{opacity:.3;cursor:default}
-.public-print-nav--prev{left:14px}
-.public-print-nav--next{right:14px}
-.public-print-nav svg{width:18px;height:18px}
+.public-print-nav:hover{
+  background:rgba(17,18,22,.58);
+}
+.public-print-nav:active{
+  transform:translateY(-50%) scale(.94);
+}
+.public-print-nav:disabled{
+  opacity:0;
+  pointer-events:none;
+}
+.public-print-nav--prev{left:20px}
+.public-print-nav--next{right:20px}
+.public-print-nav svg{width:16px;height:16px}
 @media (max-width:640px){
   .public-print-nav{display:none}
 }
@@ -339,7 +353,6 @@
   .public-print-mode-switch{background:#1b1d22}
   .public-print-mode-switch button{color:#a1a1aa}
   .public-print-mode-switch button.is-active{background:#292b32;color:#f6f8ff}
-  .public-print-nav{background:rgba(27,29,34,.9);border-color:rgba(255,255,255,.12);color:#f6f8ff}
   .public-print-caption-bar,.public-print-tile,.public-print-confirm-card{background:#1b1d22;border-color:rgba(255,255,255,.08);color:#f6f8ff}
   .public-print-counter,.public-print-confirm-card p{color:#a1a1aa}
   .public-print-heart{background:#25272e;border-color:rgba(255,255,255,.1);color:#e4e4e7}
