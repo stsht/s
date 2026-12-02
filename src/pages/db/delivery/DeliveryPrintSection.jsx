@@ -100,20 +100,51 @@ export function DeliveryPrintSection({ deliveryId }) {
       stripFileExtension(a.name).localeCompare(stripFileExtension(b.name), 'en', { numeric: true, sensitivity: 'base' })
     );
 
+    const existingNames = new Set(
+      sortedPhotos.map((p) => String(p.filename || '').trim().toLowerCase())
+    );
+    const seenInBatch = new Set();
+    const queue = [];
+    let skippedCount = 0;
+
+    for (const file of sortedFiles) {
+      const key = String(file.name || '').trim().toLowerCase();
+      if (!key || existingNames.has(key) || seenInBatch.has(key)) {
+        skippedCount += 1;
+        continue;
+      }
+      seenInBatch.add(key);
+      queue.push(file);
+    }
+
+    if (!queue.length) {
+      setStatusNote(`All ${skippedCount} selected photo${skippedCount === 1 ? '' : 's'} already uploaded (skipped).`);
+      return;
+    }
+
     setUploading(true);
     setStatusNote('');
-    let uploadedCount = 0;
+    const totalToUpload = queue.length;
     const baseOrder = sortedPhotos.length;
+    const CONCURRENCY = 5;
+    let nextIndex = 0;
+    let completedCount = 0;
+    let uploadedCount = 0;
+    let failedCount = 0;
 
-    try {
-      for (let i = 0; i < sortedFiles.length; i += 1) {
-        const file = sortedFiles[i];
-        setUploadProgress(`Compressing & uploading ${i + 1} / ${sortedFiles.length}...`);
-        const webpBlob = await compressImageToWebp(file, 1600, 0.82);
+    const updateProgress = () => {
+      const skipPart = skippedCount ? ` · ${skippedCount} skipped` : '';
+      setUploadProgress(`Uploading ${completedCount} / ${totalToUpload}${skipPart}...`);
+    };
+    updateProgress();
+
+    async function uploadOne(file, sortOrder) {
+      const webpBlob = await compressImageToWebp(file, 1600, 0.82);
+      const send = async () => {
         const form = new FormData();
         form.append('deliveryId', String(deliveryId));
         form.append('filename', file.name);
-        form.append('sortOrder', String(baseOrder + i));
+        form.append('sortOrder', String(sortOrder));
         form.append('file', webpBlob, `${stripFileExtension(file.name)}.webp`);
 
         const res = await fetch('/api/print-photo-upload', {
@@ -123,12 +154,48 @@ export function DeliveryPrintSection({ deliveryId }) {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) throw new Error(data.error || `Failed on ${file.name}`);
-        uploadedCount += 1;
-        setPhotos((prev) => sortPrintPhotos([...prev, data.photo]));
+        return data;
+      };
+      try {
+        return await send();
+      } catch {
+        // One automatic retry for brief mobile/Wi-Fi hiccups
+        return await send();
       }
-      setStatusNote(`Uploaded ${uploadedCount} photo${uploadedCount === 1 ? '' : 's'}.`);
-    } catch (err) {
-      setStatusNote(err?.message || `Uploaded ${uploadedCount} of ${sortedFiles.length} photos.`);
+    }
+
+    async function worker() {
+      while (nextIndex < queue.length) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        const file = queue[idx];
+        try {
+          const data = await uploadOne(file, baseOrder + idx);
+          if (data.skipped) {
+            skippedCount += 1;
+          } else {
+            uploadedCount += 1;
+            setPhotos((prev) => {
+              if (prev.some((p) => p.id === data.photo.id)) return prev;
+              return sortPrintPhotos([...prev, data.photo]);
+            });
+          }
+        } catch {
+          failedCount += 1;
+        } finally {
+          completedCount += 1;
+          updateProgress();
+        }
+      }
+    }
+
+    try {
+      const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, () => worker());
+      await Promise.all(workers);
+      const parts = [`Uploaded ${uploadedCount} photo${uploadedCount === 1 ? '' : 's'}`];
+      if (skippedCount) parts.push(`${skippedCount} duplicate${skippedCount === 1 ? '' : 's'} skipped`);
+      if (failedCount) parts.push(`${failedCount} failed (re-select to retry)`);
+      setStatusNote(`${parts.join(' · ')}.`);
     } finally {
       setUploading(false);
       setUploadProgress('');
