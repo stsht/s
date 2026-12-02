@@ -86,6 +86,12 @@ export function buildDeliveryMessage(input = {}) {
   const details = lines.join('\n');
 
   if (input.deliveryDone) {
+    if (input.hasPrintSelection) {
+      const quotaNote = Number(input.printLimit) > 0
+        ? ` (${toUnicodeBold(`up to ${Number(input.printLimit)} photos`)})`
+        : '';
+      return `Dear ${toUnicodeBold(salutation)},\n\nYour StarShots files are now ready.\n\nYou may access your ${toUnicodeBold('Delivery Page')} and pick your favourite photos for print${quotaNote} here:\n${details}\n\nSimply open ${toUnicodeBold('Print Selection')} on the page, tap the heart icon on your favourites, and press ${toUnicodeBold('Submit Selection')} whenever you're ready.\n\nThank you for your patience.\nWith love, StarShots`;
+    }
     return `Dear ${toUnicodeBold(salutation)},\n\nYour StarShots files are now ready.\n\nYou may access them here:\n${details}\n\nThank you for your patience.\nWith love, StarShots`;
   }
 
@@ -131,6 +137,40 @@ export function buildPaymentMessage(input = {}) {
     accessLines
       ? `You may view your invoice, transfer details, and upload your receipt at your convenience here:\n${accessLines}`
       : '',
+    'Warm Regards,\nStarShots ID',
+  ].filter(Boolean);
+
+  return sections.join('\n\n');
+}
+
+export function buildPrintMessage(input = {}) {
+  const title = String(input.title ?? 'Ms.').trim();
+  const clientName = String(input.clientName || 'Client').trim() || 'Client';
+  const firstClientToken = clientName.split(/\s+/)[0] || '';
+  const rawSalutation = HONORIFIC_RE.test(firstClientToken)
+    ? clientName
+    : [title, clientName].filter(Boolean).join(' ');
+  const salutation = formatClientSalutation(rawSalutation, input.useLastName === true);
+  const link = String(input.link || '').trim();
+  const pass = String(input.password || '').trim();
+  const limitNum = Number(input.printLimit) > 0 ? Math.round(Number(input.printLimit)) : 0;
+
+  const accessLines = [
+    link && link !== '(link unavailable)' ? `${toUnicodeBold('Link:')} ${link}` : '',
+    pass && pass !== '(no password)' ? `${toUnicodeBold('Password:')} ${pass}` : '',
+  ].filter(Boolean).join('\n');
+
+  const pickPhrase = limitNum > 0
+    ? `up to ${toUnicodeBold(`${limitNum} favourite photos`)}`
+    : `${toUnicodeBold('your favourite photos')}`;
+
+  const sections = [
+    `Dear ${toUnicodeBold(salutation)},`,
+    `Your ${toUnicodeBold('Print Selection')} gallery is now ready.`,
+    accessLines
+      ? `You may browse and select ${pickPhrase} directly from your private page:\n${accessLines}`
+      : `You may browse and select ${pickPhrase} directly from your private page.`,
+    `Simply open ${toUnicodeBold('Print Selection')}, tap the heart icon on your favourites (your progress saves automatically), and press ${toUnicodeBold('Submit Selection')} whenever you're ready.`,
     'Warm Regards,\nStarShots ID',
   ].filter(Boolean);
 
