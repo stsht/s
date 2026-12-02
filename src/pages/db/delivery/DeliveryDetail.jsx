@@ -16,6 +16,7 @@ import { DeliveryPasswordTools } from './DeliveryPasswordTools.jsx';
 import { DeliveryLinkEditor } from './DeliveryLinkEditor.jsx';
 import { DeliveryMessageBox } from './DeliveryMessageBox.jsx';
 import { DeliveryAccessLogs } from './DeliveryAccessLogs.jsx';
+import { DeliveryPrintSection } from './DeliveryPrintSection.jsx';
 import { buildDeliveryMessage, buildPaymentMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { readUseLastNamePref, writeUseLastNamePref } from '../../../utils/salutationPrefs.js';
 import { normalizeFolderName } from '../../l/linkHelpers.js';
@@ -573,6 +574,9 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
             handleCopyFolder={handleCopyFolder}
             handleCopyMessage={handleCopyMessage}
           />
+          {!isVendorDelivery && currentDelivery?.id ? (
+            <DeliveryPrintSection deliveryId={currentDelivery.id} />
+          ) : null}
           <DeliveryAccessLogs
             accessSummaryText={accessSummaryText}
             accessVisitors={accessVisitors}

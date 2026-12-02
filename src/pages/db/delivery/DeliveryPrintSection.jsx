@@ -1,0 +1,305 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { copyToClipboard } from './deliveryHelpers.js';
+import {
+  compressImageToWebp,
+  formatPrintCopyList,
+  groupSelectedPrintPhotos,
+  sortPrintPhotos,
+  stripFileExtension,
+} from '../../../utils/printSelection.js';
+
+export function DeliveryPrintSection({ deliveryId }) {
+  const [photos, setPhotos] = useState([]);
+  const [printLimit, setPrintLimit] = useState('');
+  const [submittedAt, setSubmittedAt] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setConfirmClear(false);
+    setStatusNote('');
+    fetch(`/api/print-photos?deliveryId=${encodeURIComponent(deliveryId)}`, { credentials: 'same-origin' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setPhotos(sortPrintPhotos(data.photos || []));
+        setPrintLimit(data.printLimit ? String(data.printLimit) : '');
+        setSubmittedAt(data.printSubmittedAt || null);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [deliveryId]);
+
+  const sortedPhotos = useMemo(() => sortPrintPhotos(photos), [photos]);
+  const selectedPhotos = useMemo(() => sortedPhotos.filter((p) => p.selected), [sortedPhotos]);
+  const groupedSelected = useMemo(() => groupSelectedPrintPhotos(sortedPhotos), [sortedPhotos]);
+  const copyText = useMemo(() => formatPrintCopyList(sortedPhotos), [sortedPhotos]);
+
+  async function handleSaveQuota() {
+    if (savingSettings) return;
+    setSavingSettings(true);
+    setStatusNote('');
+    try {
+      const res = await fetch('/api/print-settings', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deliveryId,
+          printLimit: printLimit.trim() ? Number(printLimit.trim()) : null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save quota.');
+      setPrintLimit(data.printLimit ? String(data.printLimit) : '');
+      setStatusNote(data.printLimit ? `Quota saved (${data.printLimit} photos).` : 'Quota set to unlimited.');
+    } catch (err) {
+      setStatusNote(err?.message || 'Could not save quota.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleReopen() {
+    if (savingSettings) return;
+    setSavingSettings(true);
+    setStatusNote('');
+    try {
+      const res = await fetch('/api/print-settings', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deliveryId, reopen: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not reopen selection.');
+      setSubmittedAt(null);
+      setStatusNote('Selection reopened for client edits.');
+    } catch (err) {
+      setStatusNote(err?.message || 'Could not reopen selection.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleFilesChosen(event) {
+    const fileList = Array.from(event.target.files || []).filter((f) => f.type.startsWith('image/'));
+    event.target.value = '';
+    if (!fileList.length || uploading) return;
+
+    const sortedFiles = [...fileList].sort((a, b) =>
+      stripFileExtension(a.name).localeCompare(stripFileExtension(b.name), 'en', { numeric: true, sensitivity: 'base' })
+    );
+
+    setUploading(true);
+    setStatusNote('');
+    let uploadedCount = 0;
+    const baseOrder = sortedPhotos.length;
+
+    try {
+      for (let i = 0; i < sortedFiles.length; i += 1) {
+        const file = sortedFiles[i];
+        setUploadProgress(`Compressing & uploading ${i + 1} / ${sortedFiles.length}...`);
+        const webpBlob = await compressImageToWebp(file, 1600, 0.82);
+        const form = new FormData();
+        form.append('deliveryId', String(deliveryId));
+        form.append('filename', file.name);
+        form.append('sortOrder', String(baseOrder + i));
+        form.append('file', webpBlob, `${stripFileExtension(file.name)}.webp`);
+
+        const res = await fetch('/api/print-photo-upload', {
+          method: 'POST',
+          credentials: 'same-origin',
+          body: form,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || `Failed on ${file.name}`);
+        uploadedCount += 1;
+        setPhotos((prev) => sortPrintPhotos([...prev, data.photo]));
+      }
+      setStatusNote(`Uploaded ${uploadedCount} photo${uploadedCount === 1 ? '' : 's'}.`);
+    } catch (err) {
+      setStatusNote(err?.message || `Uploaded ${uploadedCount} of ${sortedFiles.length} photos.`);
+    } finally {
+      setUploading(false);
+      setUploadProgress('');
+    }
+  }
+
+  async function handleClearPhotos() {
+    if (savingSettings) return;
+    setSavingSettings(true);
+    setStatusNote('');
+    try {
+      const res = await fetch('/api/print-settings', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deliveryId, clearPhotos: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not clear photos.');
+      setPhotos([]);
+      setSubmittedAt(null);
+      setConfirmClear(false);
+      setStatusNote('Proofing photos cleared from storage.');
+    } catch (err) {
+      setStatusNote(err?.message || 'Could not clear photos.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleCopyList() {
+    if (!copyText) return;
+    await copyToClipboard(copyText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  }
+
+  return (
+    <div className="dd-print">
+      <div className="dd-print-head">
+        <div>
+          <p className="eyebrow">Print Selection</p>
+          <p className="dd-print-summary">
+            {loading
+              ? 'Loading...'
+              : `${sortedPhotos.length} photos · ${selectedPhotos.length}${printLimit ? ` / ${printLimit}` : ''} selected`}
+          </p>
+        </div>
+        <span className={`dd-print-badge${submittedAt ? ' is-submitted' : ''}`}>
+          {submittedAt ? 'Submitted' : sortedPhotos.length ? 'Open' : 'Empty'}
+        </span>
+      </div>
+
+      <div className="dd-print-controls">
+        <div className="dd-print-quota">
+          <input
+            type="number"
+            min="1"
+            max="5000"
+            value={printLimit}
+            onChange={(e) => setPrintLimit(e.target.value)}
+            placeholder="Quota (optional)"
+            aria-label="Print selection quota"
+          />
+          <button
+            type="button"
+            className="ghost-button compact"
+            onClick={handleSaveQuota}
+            disabled={savingSettings}
+          >
+            Save Quota
+          </button>
+        </div>
+        <div className="dd-print-actions">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={handleFilesChosen}
+          />
+          <button
+            type="button"
+            className="ghost-button compact"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+          >
+            {uploading ? 'Uploading...' : 'Upload Photos'}
+          </button>
+          {submittedAt ? (
+            <button
+              type="button"
+              className="ghost-button compact"
+              onClick={handleReopen}
+              disabled={savingSettings}
+            >
+              Reopen
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {uploadProgress ? <p className="dd-print-note">{uploadProgress}</p> : null}
+      {statusNote ? <p className="dd-print-note">{statusNote}</p> : null}
+
+      {selectedPhotos.length ? (
+        <div className="dd-print-selected">
+          <div className="dd-print-selected-head">
+            <span className="dd-eyebrow">Selected Filenames</span>
+            <button
+              type="button"
+              className={`ghost-button compact${copied ? ' is-flash' : ''}`}
+              onClick={handleCopyList}
+            >
+              {copied ? 'Copied' : 'Copy List'}
+            </button>
+          </div>
+          <div className="dd-print-groups">
+            {groupedSelected.map((group) => (
+              <div key={group.prefix || 'all'} className="dd-print-group">
+                {groupedSelected.length > 1 ? (
+                  <p className="dd-print-group-title">
+                    {group.prefix || 'Other'} <span>({group.items.length})</span>
+                  </p>
+                ) : null}
+                <ul className="dd-print-list">
+                  {group.items.map((item) => (
+                    <li key={item.id}>{item.displayName}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {sortedPhotos.length ? (
+        <div className="dd-print-footer">
+          {!confirmClear ? (
+            <button
+              type="button"
+              className="ghost-button compact dd-print-clear"
+              onClick={() => setConfirmClear(true)}
+              disabled={uploading || savingSettings}
+            >
+              Clear Photos
+            </button>
+          ) : (
+            <div className="dd-print-confirm">
+              <span>Remove all {sortedPhotos.length} proofing photos?</span>
+              <button
+                type="button"
+                className="ghost-button compact is-danger"
+                onClick={handleClearPhotos}
+                disabled={savingSettings}
+              >
+                Confirm Clear
+              </button>
+              <button
+                type="button"
+                className="ghost-button compact"
+                onClick={() => setConfirmClear(false)}
+                disabled={savingSettings}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

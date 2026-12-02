@@ -2568,6 +2568,7 @@ async function handleDbDelete(request, env) {
   if (!(await verifyAdminRequest(request, env, password))) return json({ error: 'Unauthorized.' }, 401);
   if (!id) return json({ error: 'Missing record id.' }, 400);
 
+  await deleteDeliveryR2Prefix(env, id).catch(() => {});
   await supabaseFetch(env, `/rest/v1/delivery_access_logs?delivery_id=eq.${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { Prefer: 'return=minimal' }
@@ -3384,6 +3385,328 @@ async function handleInvoiceGet(request, env) {
   const invoice = Array.isArray(rows) ? rows[0] : rows;
   if (!invoice) return json({ error: 'Invoice not found.' }, 404);
   return json({ ok: true, invoice });
+}
+
+function requireProofingBucket(env) {
+  if (!env.PROOFING_BUCKET) {
+    throw new Error('R2 bucket PROOFING_BUCKET is not bound.');
+  }
+  return env.PROOFING_BUCKET;
+}
+
+function cleanPrintPhotoFilename(name = '') {
+  const base = String(name || '').trim().split(/[\\/]/).pop() || 'photo.jpg';
+  return base.slice(0, 180);
+}
+
+function sanitizeR2KeySegment(name = '') {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80) || 'photo';
+}
+
+async function deleteDeliveryR2Prefix(env, deliveryId) {
+  if (!env.PROOFING_BUCKET || !deliveryId) return;
+  const prefix = `deliveries/${deliveryId}/`;
+  let cursor = undefined;
+  do {
+    const listed = await env.PROOFING_BUCKET.list({ prefix, cursor });
+    const keys = (listed?.objects || []).map((obj) => obj.key).filter(Boolean);
+    if (keys.length) await env.PROOFING_BUCKET.delete(keys);
+    cursor = listed?.truncated ? listed.cursor : undefined;
+  } while (cursor);
+}
+
+async function loadPrintPhotosForDelivery(env, deliveryId) {
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/print_photos?select=id,delivery_id,filename,r2_key,sort_order,selected,selected_at,created_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&order=sort_order.asc,filename.asc`
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+function serializePrintPhoto(row, slug = '', isAdmin = false) {
+  const imageUrl = isAdmin
+    ? `/api/print-photo-image?id=${encodeURIComponent(row.id)}`
+    : `/api/public-print-image?slug=${encodeURIComponent(slug)}&id=${encodeURIComponent(row.id)}`;
+  return {
+    id: String(row.id),
+    filename: String(row.filename || ''),
+    sort_order: Number(row.sort_order || 0),
+    selected: !!row.selected,
+    selected_at: row.selected_at || null,
+    imageUrl
+  };
+}
+
+async function handleAdminPrintPhotosGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  const url = new URL(request.url);
+  const deliveryId = String(url.searchParams.get('deliveryId') || '').trim();
+  if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+  try {
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+    const photos = await loadPrintPhotosForDelivery(env, delivery.id);
+    return json({
+      ok: true,
+      printLimit: delivery.print_limit ?? null,
+      printSubmittedAt: delivery.print_submitted_at || null,
+      photos: photos.map((row) => serializePrintPhoto(row, '', true))
+    });
+  } catch (error) {
+    if (isSchemaError(error)) {
+      return json({ ok: true, printLimit: null, printSubmittedAt: null, photos: [], migrationMissing: true });
+    }
+    return json({ error: error?.message || 'Could not load print photos.' }, 500);
+  }
+}
+
+async function handleAdminPrintPhotoUpload(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const bucket = requireProofingBucket(env);
+    const form = await request.formData();
+    const deliveryId = String(form.get('deliveryId') || '').trim();
+    const file = form.get('file');
+    const filename = cleanPrintPhotoFilename(form.get('filename') || file?.name || 'photo.jpg');
+    const sortOrder = Number(form.get('sortOrder') || 0) || 0;
+    if (!deliveryId || !file || typeof file.arrayBuffer !== 'function') {
+      return json({ error: 'Missing deliveryId or image file.' }, 400);
+    }
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    const bytes = await file.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
+      return json({ error: 'Compressed photo must be under 5 MB.' }, 400);
+    }
+    const contentType = String(file.type || 'image/webp').toLowerCase();
+    const ext = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'webp';
+    const r2Key = `deliveries/${delivery.id}/${crypto.randomUUID()}-${sanitizeR2KeySegment(filename)}.${ext}`;
+
+    await bucket.put(r2Key, bytes, {
+      httpMetadata: {
+        contentType: ext === 'jpg' ? 'image/jpeg' : 'image/webp',
+        cacheControl: 'private, max-age=2592000, immutable'
+      }
+    });
+
+    try {
+      const inserted = await supabaseFetch(env, '/rest/v1/print_photos', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          delivery_id: delivery.id,
+          filename,
+          r2_key: r2Key,
+          sort_order: sortOrder
+        })
+      });
+      const row = Array.isArray(inserted) ? inserted[0] : inserted;
+      return json({ ok: true, photo: serializePrintPhoto(row, '', true) });
+    } catch (dbErr) {
+      await bucket.delete(r2Key).catch(() => {});
+      throw dbErr;
+    }
+  } catch (error) {
+    return json({ error: error?.message || 'Could not upload photo.' }, 500);
+  }
+}
+
+async function handleAdminPrintSettings(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body.deliveryId || '').trim();
+    if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    if (body.clearPhotos) {
+      await deleteDeliveryR2Prefix(env, delivery.id);
+      await supabaseFetch(env, `/rest/v1/print_photos?delivery_id=eq.${encodeURIComponent(delivery.id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' }
+      });
+      await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(delivery.id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ print_submitted_at: null })
+      });
+      return json({ ok: true, cleared: true, printLimit: delivery.print_limit ?? null, printSubmittedAt: null });
+    }
+
+    const patch = {};
+    if (body.printLimit !== undefined) {
+      if (body.printLimit === null || body.printLimit === '') {
+        patch.print_limit = null;
+      } else {
+        const limitNum = Number(body.printLimit);
+        if (!Number.isInteger(limitNum) || limitNum < 1 || limitNum > 5000) {
+          return json({ error: 'Print quota must be a whole number.' }, 400);
+        }
+        patch.print_limit = limitNum;
+      }
+    }
+    if (body.reopen) {
+      patch.print_submitted_at = null;
+    }
+    if (Object.keys(patch).length) {
+      await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(delivery.id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify(patch)
+      });
+    }
+    return json({
+      ok: true,
+      printLimit: patch.print_limit !== undefined ? patch.print_limit : (delivery.print_limit ?? null),
+      printSubmittedAt: patch.print_submitted_at !== undefined ? patch.print_submitted_at : (delivery.print_submitted_at || null)
+    });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not update print settings.' }, 500);
+  }
+}
+
+async function handlePrintPhotoImageGet(request, env, isPublic = false) {
+  try {
+    const bucket = requireProofingBucket(env);
+    const url = new URL(request.url);
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!id) return new Response('Missing id.', { status: 400 });
+
+    let allowedDeliveryId = null;
+    if (isPublic) {
+      const slug = String(url.searchParams.get('slug') || '').trim();
+      const delivery = await getDeliveryByLookup(env, slug);
+      if (!delivery?.id) return new Response('Not found.', { status: 404 });
+      const authorized = await verifyAdminSessionCookie(request, env)
+        || await verifyGallerySessionCookie(request, env, delivery.id);
+      if (!authorized) return new Response('Unauthorized.', { status: 401 });
+      allowedDeliveryId = delivery.id;
+    } else {
+      if (!(await verifyAdminSessionCookie(request, env))) return new Response('Unauthorized.', { status: 401 });
+    }
+
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/print_photos?select=id,delivery_id,r2_key&id=eq.${encodeURIComponent(id)}&limit=1`
+    );
+    const photo = Array.isArray(rows) ? rows[0] : rows;
+    if (!photo?.r2_key || (allowedDeliveryId !== null && String(photo.delivery_id) !== String(allowedDeliveryId))) {
+      return new Response('Photo not found.', { status: 404 });
+    }
+
+    const obj = await bucket.get(photo.r2_key);
+    if (!obj) return new Response('Photo not found in storage.', { status: 404 });
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
+        'Cache-Control': 'private, max-age=2592000, immutable',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    });
+  } catch (error) {
+    return new Response(error?.message || 'Could not load photo.', { status: 500 });
+  }
+}
+
+async function handlePublicPrintPhotosGet(request, env) {
+  try {
+    const url = new URL(request.url);
+    const slug = String(url.searchParams.get('slug') || '').trim();
+    const delivery = await getDeliveryByLookup(env, slug);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+    const authorized = await verifyAdminSessionCookie(request, env)
+      || await verifyGallerySessionCookie(request, env, delivery.id);
+    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+
+    const photos = await loadPrintPhotosForDelivery(env, delivery.id);
+    return json({
+      ok: true,
+      printLimit: delivery.print_limit ?? null,
+      printSubmittedAt: delivery.print_submitted_at || null,
+      photos: photos.map((row) => serializePrintPhoto(row, slug, false))
+    });
+  } catch (error) {
+    if (isSchemaError(error)) {
+      return json({ ok: true, printLimit: null, printSubmittedAt: null, photos: [] });
+    }
+    return json({ error: error?.message || 'Could not load print selection.' }, 500);
+  }
+}
+
+async function handlePublicPrintToggle(request, env) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const slug = String(body.slug || '').trim();
+    const photoId = String(body.photoId || '').trim();
+    const nextSelected = !!body.selected;
+    if (!slug || !photoId) return json({ error: 'Missing slug or photoId.' }, 400);
+
+    const delivery = await getDeliveryByLookup(env, slug);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+    const authorized = await verifyAdminSessionCookie(request, env)
+      || await verifyGallerySessionCookie(request, env, delivery.id);
+    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    if (delivery.print_submitted_at) {
+      return json({ error: 'Print selection has already been submitted.' }, 409);
+    }
+
+    const photos = await loadPrintPhotosForDelivery(env, delivery.id);
+    const target = photos.find((row) => String(row.id) === photoId);
+    if (!target) return json({ error: 'Photo not found.' }, 404);
+
+    if (nextSelected && !target.selected && delivery.print_limit) {
+      const currentCount = photos.filter((row) => row.selected).length;
+      if (currentCount >= Number(delivery.print_limit)) {
+        return json({ error: `You can select up to ${delivery.print_limit} photos.`, limitReached: true }, 409);
+      }
+    }
+
+    const selectedAt = nextSelected ? new Date().toISOString() : null;
+    await supabaseFetch(
+      env,
+      `/rest/v1/print_photos?id=eq.${encodeURIComponent(photoId)}&delivery_id=eq.${encodeURIComponent(delivery.id)}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ selected: nextSelected, selected_at: selectedAt })
+      }
+    );
+    return json({ ok: true, photoId, selected: nextSelected, selected_at: selectedAt });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not save selection.' }, 500);
+  }
+}
+
+async function handlePublicPrintSubmit(request, env) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const slug = String(body.slug || '').trim();
+    if (!slug) return json({ error: 'Missing slug.' }, 400);
+    const delivery = await getDeliveryByLookup(env, slug);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+    const authorized = await verifyAdminSessionCookie(request, env)
+      || await verifyGallerySessionCookie(request, env, delivery.id);
+    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+
+    const submittedAt = delivery.print_submitted_at || new Date().toISOString();
+    if (!delivery.print_submitted_at) {
+      await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(delivery.id)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ print_submitted_at: submittedAt })
+      });
+    }
+    return json({ ok: true, printSubmittedAt: submittedAt });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not submit selection.' }, 500);
+  }
 }
 
 async function handlePublicInvoiceGet(request, env) {
@@ -4752,6 +5075,14 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/invoices-save') return await handleInvoiceSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/invoices-get') return await handleInvoiceGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-invoice') return await handlePublicInvoiceGet(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/print-photos') return await handleAdminPrintPhotosGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/print-photo-upload') return await handleAdminPrintPhotoUpload(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/print-settings') return await handleAdminPrintSettings(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/print-photo-image') return await handlePrintPhotoImageGet(request, env, false);
+      if (request.method === 'GET' && url.pathname === '/api/public-print-photos') return await handlePublicPrintPhotosGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-print-toggle') return await handlePublicPrintToggle(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-print-submit') return await handlePublicPrintSubmit(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/public-print-image') return await handlePrintPhotoImageGet(request, env, true);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);

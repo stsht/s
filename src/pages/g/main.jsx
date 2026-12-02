@@ -468,6 +468,25 @@ function GalleryLinks({ payload }) {
   const [invoice, setInvoice] = useState(null);
   const [invoiceImage, setInvoiceImage] = useState('');
   const [invoiceStatus, setInvoiceStatus] = useState('');
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printPhotos, setPrintPhotos] = useState([]);
+  const [printLimit, setPrintLimit] = useState(null);
+  const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
+
+  useEffect(() => {
+    if (!slug) return undefined;
+    let active = true;
+    fetch(`/api/public-print-photos?slug=${encodeURIComponent(slug)}`, { credentials: 'same-origin' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setPrintPhotos(Array.isArray(data.photos) ? data.photos : []);
+        setPrintLimit(data.printLimit ?? null);
+        setPrintSubmittedAt(data.printSubmittedAt || null);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [slug]);
   // Brief "Copied" confirmation shown on the adaptive Bank action.
   const [bankCopied, setBankCopied] = useState(false);
 
@@ -1133,6 +1152,22 @@ function GalleryLinks({ payload }) {
           </a>
         ) : null}
 
+        {printPhotos.length ? (
+          <button
+            type="button"
+            className={`public-delivery-invoice${printSubmittedAt ? ' is-paid' : ''}`}
+            onClick={() => setPrintOpen(true)}
+          >
+            <span className="public-delivery-invoice-icon" aria-hidden="true">PRT</span>
+            <span className="public-delivery-invoice-label">Print Selection</span>
+            <span className="public-delivery-invoice-cta">
+              {printSubmittedAt
+                ? 'Submitted'
+                : `${printPhotos.filter((p) => p.selected).length}${printLimit ? `/${printLimit}` : ''} Picked`}
+            </span>
+          </button>
+        ) : null}
+
         <p className="public-delivery-subcopy">Choose your preferred delivery option below</p>
         <div className="public-delivery-list">
           {resolvedServices.map(({ key, fallback, icon, link }) => {
@@ -1358,6 +1393,17 @@ function GalleryLinks({ payload }) {
           
         </div>
       ) : null}
+
+      <PublicPrintModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        slug={slug}
+        photos={printPhotos}
+        setPhotos={setPrintPhotos}
+        printLimit={printLimit}
+        submittedAt={printSubmittedAt}
+        setSubmittedAt={setPrintSubmittedAt}
+      />
 
       {/* Fullscreen Zoomable Invoice / Receipt Preview Modal */}
       {fullScreenPreviewOpen ? (
