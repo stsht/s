@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GlobalBackground } from '../../components/GlobalBackground.jsx';
+import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
 import { toTitleCase } from '../../utils/titleCase.js';
 import { normalizeInvoiceData } from '../invcs/invoiceLedger.js';
 import '../../../animate.css';
