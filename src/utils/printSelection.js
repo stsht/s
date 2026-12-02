@@ -102,3 +102,150 @@ export async function compressImageToWebp(file, maxDim = 1600, quality = 0.82) {
     if (typeof bitmap.close === 'function') bitmap.close();
   }
 }
+
+function formatCounterNumber(num, padWidth = 0) {
+  const str = String(num);
+  return padWidth > str.length ? str.padStart(padWidth, '0') : str;
+}
+
+function compactMissingRanges(numbers = [], padWidth = 0) {
+  if (!numbers.length) return [];
+  const ranges = [];
+  let start = numbers[0];
+  let prev = numbers[0];
+  for (let i = 1; i < numbers.length; i += 1) {
+    if (numbers[i] === prev + 1) {
+      prev = numbers[i];
+    } else {
+      ranges.push({ start, end: prev });
+      start = numbers[i];
+      prev = numbers[i];
+    }
+  }
+  ranges.push({ start, end: prev });
+  return ranges.map(({ start: s, end: e }) => {
+    const count = e - s + 1;
+    const label = s === e
+      ? formatCounterNumber(s, padWidth)
+      : `${formatCounterNumber(s, padWidth)}–${formatCounterNumber(e, padWidth)}`;
+    return { start: s, end: e, count, label };
+  });
+}
+
+export function analyzePrintPhotoSequence(photos = []) {
+  const sorted = sortPrintPhotos(photos);
+  const groupsMap = new Map();
+
+  for (const photo of sorted) {
+    const stem = stripFileExtension(photo?.filename || '');
+    const match = stem.match(/^(.+?)([\\s_-]+)(\\d+)$/);
+    if (match) {
+      const prefix = match[1].trim();
+      const sep = match[2];
+      const numStr = match[3];
+      const num = Number.parseInt(numStr, 10);
+      const key = `p:${prefix.toLowerCase()}`;
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          prefix,
+          sep,
+          numbered: true,
+          padWidth: numStr.length,
+          items: [],
+        });
+      }
+      const g = groupsMap.get(key);
+      if (numStr.length > g.padWidth) g.padWidth = numStr.length;
+      g.items.push({ photo, display: stem, num, numStr });
+    } else {
+      const key = 'other';
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          prefix: 'Other',
+          sep: '-',
+          numbered: false,
+          padWidth: 0,
+          items: [],
+        });
+      }
+      groupsMap.get(key).items.push({ photo, display: stem, num: null, numStr: '' });
+    }
+  }
+
+  return Array.from(groupsMap.values()).map((group) => {
+    if (!group.numbered || !group.items.length) {
+      return {
+        key: group.key,
+        prefix: group.prefix,
+        count: group.items.length,
+        rangeLabel: '',
+        missingCount: 0,
+        missingRanges: [],
+        entries: group.items.map((it) => ({ type: 'photo', id: it.photo.id, label: it.display, selected: !!it.photo.selected })),
+      };
+    }
+
+    const sortedItems = [...group.items].sort((a, b) => a.num - b.num);
+    const presentSet = new Set(sortedItems.map((it) => it.num));
+    const min = sortedItems[0].num;
+    const max = sortedItems[sortedItems.length - 1].num;
+    const startCheck = min > 1 && min <= 5 ? 1 : min;
+    const missingNums = [];
+    for (let n = startCheck; n <= max; n += 1) {
+      if (!presentSet.has(n)) missingNums.push(n);
+    }
+    const missingRanges = compactMissingRanges(missingNums, group.padWidth);
+    const rangeLabel = min === max
+      ? formatCounterNumber(min, group.padWidth)
+      : `${formatCounterNumber(min, group.padWidth)}–${formatCounterNumber(max, group.padWidth)}`;
+
+    // Build chronological entries with inline missing markers where gaps occur
+    const entries = [];
+    let expected = startCheck;
+    const pushGap = (from, to) => {
+      if (to < from) return;
+      const count = to - from + 1;
+      const pad = group.padWidth;
+      if (count <= 3) {
+        for (let n = from; n <= to; n += 1) {
+          entries.push({
+            type: 'missing',
+            id: `missing-${group.key}-${n}`,
+            label: `${group.prefix}${group.sep}${formatCounterNumber(n, pad)}`,
+          });
+        }
+      } else {
+        entries.push({
+          type: 'missing',
+          id: `missing-${group.key}-${from}-${to}`,
+          label: `${group.prefix}${group.sep}${formatCounterNumber(from, pad)}–${formatCounterNumber(to, pad)} (${count} missing)`,
+        });
+      }
+    };
+
+    for (const item of sortedItems) {
+      if (item.num > expected) {
+        pushGap(expected, item.num - 1);
+      }
+      entries.push({
+        type: 'photo',
+        id: item.photo.id,
+        label: item.display,
+        selected: !!item.photo.selected,
+      });
+      expected = Math.max(expected, item.num + 1);
+    }
+
+    return {
+      key: group.key,
+      prefix: group.prefix,
+      count: sortedItems.length,
+      rangeLabel,
+      missingCount: missingNums.length,
+      missingRanges,
+      entries,
+    };
+  });
+}

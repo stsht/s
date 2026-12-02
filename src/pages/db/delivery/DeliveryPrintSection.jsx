@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyToClipboard } from './deliveryHelpers.js';
 import {
+  analyzePrintPhotoSequence,
   compressImageToWebp,
   formatPrintCopyList,
   groupSelectedPrintPhotos,
@@ -15,6 +16,8 @@ export function DeliveryPrintSection({ deliveryId }) {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState('');
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [showFileLog, setShowFileLog] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -43,6 +46,11 @@ export function DeliveryPrintSection({ deliveryId }) {
   const selectedPhotos = useMemo(() => sortedPhotos.filter((p) => p.selected), [sortedPhotos]);
   const groupedSelected = useMemo(() => groupSelectedPrintPhotos(sortedPhotos), [sortedPhotos]);
   const copyText = useMemo(() => formatPrintCopyList(sortedPhotos), [sortedPhotos]);
+  const sequenceGroups = useMemo(() => analyzePrintPhotoSequence(sortedPhotos), [sortedPhotos]);
+  const totalMissingCount = useMemo(
+    () => sequenceGroups.reduce((sum, g) => sum + g.missingCount, 0),
+    [sequenceGroups]
+  );
 
   async function handleSaveQuota() {
     if (savingSettings) return;
@@ -133,8 +141,10 @@ export function DeliveryPrintSection({ deliveryId }) {
     let failedCount = 0;
 
     const updateProgress = () => {
+      const pct = totalToUpload ? Math.round((completedCount / totalToUpload) * 100) : 0;
       const skipPart = skippedCount ? ` · ${skippedCount} skipped` : '';
-      setUploadProgress(`Uploading ${completedCount} / ${totalToUpload}${skipPart}...`);
+      setUploadPercent(pct);
+      setUploadProgress(`Uploading ${completedCount} / ${totalToUpload} (${pct}%)${skipPart}...`);
     };
     updateProgress();
 
@@ -199,6 +209,7 @@ export function DeliveryPrintSection({ deliveryId }) {
     } finally {
       setUploading(false);
       setUploadProgress('');
+      setUploadPercent(0);
     }
   }
 
@@ -299,8 +310,76 @@ export function DeliveryPrintSection({ deliveryId }) {
         </div>
       </div>
 
-      {uploadProgress ? <p className="dd-print-note">{uploadProgress}</p> : null}
+      {uploadProgress ? (
+        <div className="dd-print-progress">
+          <div className="dd-print-progress-bar" role="progressbar" aria-valuenow={uploadPercent} aria-valuemin="0" aria-valuemax="100">
+            <span style={{ width: `${uploadPercent}%` }} />
+          </div>
+          <p className="dd-print-note">{uploadProgress}</p>
+        </div>
+      ) : null}
       {statusNote ? <p className="dd-print-note">{statusNote}</p> : null}
+
+      {sequenceGroups.length ? (
+        <div className="dd-print-audit">
+          <div className="dd-print-audit-head">
+            <span className="dd-eyebrow">
+              Upload Check{totalMissingCount ? ` · ${totalMissingCount} Missing` : ' · Sequence OK'}
+            </span>
+            <button
+              type="button"
+              className="dd-print-log-toggle"
+              onClick={() => setShowFileLog((v) => !v)}
+            >
+              {showFileLog ? 'Hide Log' : `View Log (${sortedPhotos.length})`}
+            </button>
+          </div>
+          <div className="dd-print-audit-rows">
+            {sequenceGroups.map((group) => (
+              <div key={group.key} className="dd-print-audit-row">
+                <div className="dd-print-audit-label">
+                  <strong>{group.prefix}</strong>
+                  <span>
+                    {group.rangeLabel ? `${group.rangeLabel} · ` : ''}
+                    {group.count} file{group.count === 1 ? '' : 's'}
+                  </span>
+                </div>
+                {group.missingCount ? (
+                  <span className="dd-print-audit-pill is-missing">
+                    Missing: {group.missingRanges.slice(0, 6).map((r) => r.label).join(', ')}
+                    {group.missingRanges.length > 6 ? ` +${group.missingRanges.length - 6} more` : ''}
+                  </span>
+                ) : (
+                  <span className="dd-print-audit-pill is-complete">Complete</span>
+                )}
+              </div>
+            ))}
+          </div>
+          {showFileLog ? (
+            <div className="dd-print-log">
+              {sequenceGroups.map((group) => (
+                <div key={group.key} className="dd-print-log-group">
+                  {sequenceGroups.length > 1 ? (
+                    <p className="dd-print-group-title">
+                      {group.prefix} <span>({group.count})</span>
+                    </p>
+                  ) : null}
+                  <ul className="dd-print-log-list">
+                    {group.entries.map((entry) => (
+                      <li
+                        key={entry.id}
+                        className={entry.type === 'missing' ? 'is-missing' : entry.selected ? 'is-picked' : ''}
+                      >
+                        {entry.type === 'missing' ? `Missing · ${entry.label}` : entry.label}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {selectedPhotos.length ? (
         <div className="dd-print-selected">
