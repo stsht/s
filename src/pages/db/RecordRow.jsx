@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { compactEventDateLabel, jakartaTodayISO } from './dbHelpers.js';
 import { invoicePaymentProofs, paymentState, vendorSummaryState, bookingDeliveryState } from './vendorStatus.js';
 import { rupiah } from '../../utils/rupiah.js';
+import { DeliveryPrintSection } from './delivery/DeliveryPrintSection.jsx';
 import './RecordRowPolish.css';
 
 const SMART_REVIEW_STYLE_ID = 'ss-smart-payment-review-style';
@@ -1299,6 +1300,7 @@ export function RecordRow({
   armed = false,
 }) {
   const [proofViewer, setProofViewer] = useState(null);
+  const [printsOpen, setPrintsOpen] = useState(false);
   const [vendorOpen, setVendorOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1582,6 +1584,21 @@ export function RecordRow({
 
             <button
               type="button"
+              className={actionClass(clientDeliveries[0]?.print_submitted_at ? ' is-complete' : clientDeliveries[0]?.id ? ' is-created' : '')}
+              disabled={!clientDeliveries[0]?.id}
+              aria-disabled={!clientDeliveries[0]?.id}
+              title={clientDeliveries[0]?.id ? 'Print Selection' : 'Create a gallery link first'}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (clientDeliveries[0]?.id) setPrintsOpen(true);
+              }}
+            >
+              <span className="record-row-status-dot" aria-hidden="true" />
+              <span>Prints</span>
+            </button>
+
+            <button
+              type="button"
               className={`record-row-link-anchor${vendorSummaryStateClass} record-row-pill record-row-vendor-toggle`}
               aria-expanded={vendorOpen}
               onClick={(event) => {
@@ -1701,6 +1718,39 @@ export function RecordRow({
           onInvoiceUpdated={(data) => handleInvoiceAndProofUpdated(viewerKind, data)}
         />
       ) : null}
+
+      {printsOpen && clientDeliveries[0]?.id && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="db-print-modal-overlay"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Print Selection"
+              onClick={() => setPrintsOpen(false)}
+            >
+              <div className="db-print-modal-sheet" onClick={(event) => event.stopPropagation()}>
+                <header className="db-print-modal-head">
+                  <div>
+                    <p className="eyebrow">Print Selection</p>
+                    <strong>{clientDeliveries[0]?.folder_name || clientDeliveries[0]?.client_name || 'Client Gallery'}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="db-print-modal-close"
+                    onClick={() => setPrintsOpen(false)}
+                    aria-label="Close"
+                  >
+                    ×
+                  </button>
+                </header>
+                <div className="db-print-modal-body">
+                  <DeliveryPrintSection deliveryId={clientDeliveries[0].id} />
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </>
   );
 }

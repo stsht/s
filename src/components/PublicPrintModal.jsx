@@ -60,7 +60,9 @@ export function PublicPrintModal({
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [heartBurst, setHeartBurst] = useState(0);
   const swipeStartRef = useRef(null);
+  const lastTapRef = useRef(0);
 
   const sortedPhotos = useMemo(() => sortPrintPhotos(photos), [photos]);
   const selectedCount = useMemo(() => sortedPhotos.filter((p) => p.selected).length, [sortedPhotos]);
@@ -96,15 +98,24 @@ export function PublicPrintModal({
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
       if (e.key === 'Escape') onClose();
       if (viewMode === 'single') {
         if (e.key === 'ArrowRight') setActiveIndex((i) => Math.min(sortedPhotos.length - 1, i + 1));
         if (e.key === 'ArrowLeft') setActiveIndex((i) => Math.max(0, i - 1));
+        if ((e.key === 'p' || e.key === 'P') && currentPhoto && !submittedAt) {
+          e.preventDefault();
+          togglePhoto(currentPhoto);
+        }
+        if ((e.key === 'u' || e.key === 'U') && currentPhoto?.selected && !submittedAt) {
+          e.preventDefault();
+          togglePhoto(currentPhoto);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, viewMode, sortedPhotos.length]);
+  });
 
   if (!open) return null;
 
@@ -245,11 +256,32 @@ export function PublicPrintModal({
             <ChevronIcon dir="left" />
           </button>
 
-          <img
-            src={currentPhoto.imageUrl}
-            alt={stripFileExtension(currentPhoto.filename)}
-            className="public-print-photo"
-          />
+          <div
+            className="public-print-photo-wrap"
+            onClick={() => {
+              const now = Date.now();
+              if (now - lastTapRef.current < 300) {
+                lastTapRef.current = 0;
+                if (!submittedAt && currentPhoto) {
+                  if (!currentPhoto.selected) setHeartBurst((n) => n + 1);
+                  togglePhoto(currentPhoto);
+                }
+              } else {
+                lastTapRef.current = now;
+              }
+            }}
+          >
+            <img
+              src={currentPhoto.imageUrl}
+              alt={stripFileExtension(currentPhoto.filename)}
+              className="public-print-photo"
+            />
+            {heartBurst > 0 ? (
+              <span key={heartBurst} className="public-print-heart-burst" aria-hidden="true">
+                <HeartIcon filled />
+              </span>
+            ) : null}
+          </div>
 
           <button
             type="button"

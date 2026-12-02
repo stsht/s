@@ -246,61 +246,38 @@ export function DeliveryPrintSection({ deliveryId }) {
 
   return (
     <div className="dd-print">
-      <div className="dd-print-head">
-        <div>
-          <p className="eyebrow">Print Selection</p>
+      <div className="dd-print-top">
+        <div className="dd-print-meta">
           <p className="dd-print-summary">
             {loading
               ? 'Loading...'
-              : `${sortedPhotos.length} photos · ${selectedPhotos.length}${printLimit ? ` / ${printLimit}` : ''} selected`}
+              : `${sortedPhotos.length} photo${sortedPhotos.length === 1 ? '' : 's'} · ${selectedPhotos.length}${printLimit ? ` / ${printLimit}` : ''} selected`}
           </p>
+          {submittedAt ? <span className="dd-print-badge is-submitted">Submitted</span> : null}
         </div>
-        <span className={`dd-print-badge${submittedAt ? ' is-submitted' : ''}`}>
-          {submittedAt ? 'Submitted' : sortedPhotos.length ? 'Active' : 'Empty'}
-        </span>
-      </div>
-
-      <div className="dd-print-controls">
         <div className="dd-print-quota">
+          <label className="dd-print-quota-label" htmlFor={`print-quota-${deliveryId}`}>Quota</label>
           <input
+            id={`print-quota-${deliveryId}`}
             type="number"
             min="1"
             max="5000"
             value={printLimit}
             onChange={(e) => setPrintLimit(e.target.value)}
-            placeholder="Quota (optional)"
-            aria-label="Print selection quota"
+            placeholder="None"
           />
           <button
             type="button"
-            className="ghost-button compact"
+            className="dd-print-btn dd-print-btn--ghost"
             onClick={handleSaveQuota}
             disabled={savingSettings}
           >
-            Save Quota
-          </button>
-        </div>
-        <div className="dd-print-actions">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            onChange={handleFilesChosen}
-          />
-          <button
-            type="button"
-            className="ghost-button compact"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
-          >
-            {uploading ? 'Uploading...' : 'Upload Photos'}
+            Save
           </button>
           {submittedAt ? (
             <button
               type="button"
-              className="ghost-button compact"
+              className="dd-print-btn dd-print-btn--ghost"
               onClick={handleReopen}
               disabled={savingSettings}
             >
@@ -359,11 +336,9 @@ export function DeliveryPrintSection({ deliveryId }) {
             <div className="dd-print-log">
               {sequenceGroups.map((group) => (
                 <div key={group.key} className="dd-print-log-group">
-                  {sequenceGroups.length > 1 ? (
-                    <p className="dd-print-group-title">
-                      {group.prefix} <span>({group.count})</span>
-                    </p>
-                  ) : null}
+                  <p className="dd-print-group-title">
+                    {group.prefix} <span>({group.count})</span>
+                  </p>
                   <ul className="dd-print-log-list">
                     {group.entries.map((entry) => (
                       <li
@@ -384,10 +359,10 @@ export function DeliveryPrintSection({ deliveryId }) {
       {selectedPhotos.length ? (
         <div className="dd-print-selected">
           <div className="dd-print-selected-head">
-            <span className="dd-eyebrow">Selected Filenames</span>
+            <span className="dd-eyebrow">Selected Filenames ({selectedPhotos.length})</span>
             <button
               type="button"
-              className={`ghost-button compact${copied ? ' is-flash' : ''}`}
+              className={`dd-print-btn dd-print-btn--ghost${copied ? ' is-flash' : ''}`}
               onClick={handleCopyList}
             >
               {copied ? 'Copied' : 'Copy List'}
@@ -412,40 +387,60 @@ export function DeliveryPrintSection({ deliveryId }) {
         </div>
       ) : null}
 
-      {sortedPhotos.length ? (
-        <div className="dd-print-footer">
-          {!confirmClear ? (
-            <button
-              type="button"
-              className="ghost-button compact dd-print-clear"
-              onClick={() => setConfirmClear(true)}
-              disabled={uploading || savingSettings}
-            >
-              Clear Photos
-            </button>
-          ) : (
-            <div className="dd-print-confirm">
-              <span>Remove all {sortedPhotos.length} proofing photos?</span>
+      <div className="dd-print-footer">
+        <div className="dd-print-footer-left">
+          {sortedPhotos.length ? (
+            !confirmClear ? (
               <button
                 type="button"
-                className="ghost-button compact is-danger"
-                onClick={handleClearPhotos}
-                disabled={savingSettings}
+                className="dd-print-btn dd-print-btn--danger"
+                onClick={() => setConfirmClear(true)}
+                disabled={uploading || savingSettings}
               >
-                Confirm Clear
+                Clear Photos
               </button>
-              <button
-                type="button"
-                className="ghost-button compact"
-                onClick={() => setConfirmClear(false)}
-                disabled={savingSettings}
-              >
-                Cancel
-              </button>
-            </div>
-          )}
+            ) : (
+              <div className="dd-print-confirm">
+                <span>Clear {sortedPhotos.length} photos?</span>
+                <button
+                  type="button"
+                  className="dd-print-btn dd-print-btn--danger"
+                  onClick={handleClearPhotos}
+                  disabled={savingSettings}
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  className="dd-print-btn dd-print-btn--ghost"
+                  onClick={() => setConfirmClear(false)}
+                  disabled={savingSettings}
+                >
+                  Cancel
+                </button>
+              </div>
+            )
+          ) : null}
         </div>
-      ) : null}
+        <div className="dd-print-footer-right">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={handleFilesChosen}
+          />
+          <button
+            type="button"
+            className="dd-print-btn dd-print-btn--primary"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+          >
+            {uploading ? 'Uploading...' : 'Upload Photos'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
