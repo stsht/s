@@ -541,3 +541,638 @@ export function CullPage() {
   const handleClearPhotos = async () => {
     if (!activeSession?.id || !photos.length) return;
     if (!window.confirm(`Clear all ${photos.length} R2 preview photos from "${activeSession.title}"? This frees R2 storage and cannot be undone.`)) return;
+    setError('');
+    try {
+      const res = await fetch('/api/cull-session-update', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSession.id, clearPhotos: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not clear photos.');
+      setPhotos([]);
+      setCurrentPhotoId(null);
+      setUploadNotice('All preview photos cleared from R2.');
+    } catch (err) {
+      setError(err?.message || 'Could not clear photos.');
+    }
+  };
+
+  const pickedPhotos = useMemo(
+    () => sortedPhotos.filter((p) => p.status === 'picked'),
+    [sortedPhotos]
+  );
+  const solidBatches = useMemo(() => buildSolidExplorerBatches(pickedPhotos, 100), [pickedPhotos]);
+  const lineListText = useMemo(
+    () => pickedPhotos.map((p) => stripFileExtension(p.filename)).join('\n'),
+    [pickedPhotos]
+  );
+  const commaListText = useMemo(
+    () => pickedPhotos.map((p) => stripFileExtension(p.filename)).join(', '),
+    [pickedPhotos]
+  );
+
+  const handleCopy = async (key, text) => {
+    const ok = await copyText(text);
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((cur) => (cur === key ? '' : cur)), 1800);
+    }
+  };
+
+  const backToSessions = () => {
+    setActiveSession(null);
+    setPhotos([]);
+    setCurrentPhotoId(null);
+    setZoomed(false);
+    setShowLog(false);
+    setUploadNotice('');
+    loadSessions();
+  };
+
+  return (
+    <div className={`cull-app ${theme === 'dark' ? 'is-dark' : 'is-light'}`}>
+      <header className="cull-topbar">
+        <div className="cull-topbar-left">
+          {activeSession ? (
+            <button type="button" className="cull-btn cull-btn-ghost cull-btn-icon" onClick={backToSessions} title="Back to Events">
+              <Icon name="back" size={18} />
+            </button>
+          ) : null}
+          <div className="cull-brand">
+            <span className="cull-brand-title">{activeSession ? activeSession.title : 'StarShots Culling'}</span>
+            {activeSession ? (
+              <span className="cull-brand-sub">
+                {counts.total} files · {counts.picked} picked · {counts.rejected} rejected · {counts.unflagged} left
+              </span>
+            ) : (
+              <span className="cull-brand-sub">Private Admin Culling · Cloud R2</span>
+            )}
+          </div>
+        </div>
+        <div className="cull-topbar-right">
+          {!activeSession ? (
+            <>
+              <a className="cull-btn cull-btn-ghost" href="/db">Database</a>
+              <button type="button" className="cull-btn cull-btn-primary" onClick={() => setCreateOpen(true)}>
+                <Icon name="plus" size={15} />
+                <span>New Event</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={handleFilesSelected}
+              />
+              <button
+                type="button"
+                className="cull-btn cull-btn-primary"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Icon name="upload" size={15} />
+                <span>{uploading ? 'Uploading…' : 'Upload'}</span>
+              </button>
+              <button
+                type="button"
+                className="cull-btn cull-btn-soft"
+                disabled={!pickedPhotos.length}
+                onClick={() => setExportOpen(true)}
+              >
+                <Icon name="copy" size={15} />
+                <span>Export ({pickedPhotos.length})</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="cull-btn cull-btn-ghost cull-btn-icon"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
+          </button>
+        </div>
+      </header>
+
+      {error ? <div className="cull-banner is-error">{error}</div> : null}
+      {migrationMissing ? (
+        <div className="cull-banner is-warn">
+          Database tables for <code>/cull</code> are not created yet. Run <code>db-migration-part-19.sql</code> in Supabase first.
+        </div>
+      ) : null}
+
+      {!activeSession ? (
+        <main className="cull-home">
+          {loadingSessions ? (
+            <div className="cull-empty">Loading culling sessions…</div>
+          ) : !sessions.length ? (
+            <div className="cull-empty">
+              <p>No culling sessions yet.</p>
+              <button type="button" className="cull-btn cull-btn-primary" onClick={() => setCreateOpen(true)}>
+                <Icon name="plus" size={15} />
+                <span>Create First Event</span>
+              </button>
+            </div>
+          ) : (
+            <div className="cull-session-grid">
+              {sessions.map((session) => {
+                const reviewed = (session.picked || 0) + (session.rejected || 0);
+                const pct = session.total > 0 ? Math.round((reviewed / session.total) * 100) : 0;
+                const seq = summarizeSessionSequence(session.filenames || []);
+                return (
+                  <article key={session.id} className="cull-session-card">
+                    <div className="cull-session-head">
+                      <div>
+                        <h2 className="cull-session-title">{session.title}</h2>
+                        <div className="cull-session-meta">
+                          <span>{session.total} files</span>
+                          <span>·</span>
+                          <span className="is-picked">{session.picked} picked</span>
+                          <span>·</span>
+                          <span className="is-rejected">{session.rejected} rejected</span>
+                          <span>·</span>
+                          <span>{session.unflagged} left</span>
+                        </div>
+                      </div>
+                      {session.total > 0 ? (
+                        <span className={`cull-pill ${seq.missingCount > 0 ? 'is-warn' : 'is-ok'}`}>
+                          {seq.missingCount > 0 ? `Missing ${seq.missingCount}` : 'Complete'}
+                        </span>
+                      ) : (
+                        <span className="cull-pill">Empty</span>
+                      )}
+                    </div>
+
+                    <div className="cull-progress-track">
+                      <div className="cull-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+
+                    <div className="cull-session-foot">
+                      <span className="cull-session-bookmark">
+                        {session.last_filename
+                          ? `Resume at ${stripFileExtension(session.last_filename)}`
+                          : `${pct}% reviewed`}
+                      </span>
+                      <div className="cull-session-actions">
+                        <button
+                          type="button"
+                          className="cull-btn cull-btn-ghost cull-btn-icon"
+                          title="Delete Event Session"
+                          onClick={() => handleDeleteSession(session)}
+                        >
+                          <Icon name="trash" size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="cull-btn cull-btn-primary"
+                          onClick={() => openSession(session)}
+                        >
+                          {session.last_filename ? 'Resume' : 'Open'}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </main>
+      ) : (
+        <main className="cull-workspace">
+          {uploadProgress ? (
+            <div className="cull-upload-bar">
+              <div className="cull-upload-bar-text">
+                <span>
+                  Uploading {uploadProgress.done} / {uploadProgress.total}
+                  {uploadProgress.skipped > 0 ? ` · ${uploadProgress.skipped} duplicate skipped` : ''}
+                  {uploadProgress.failed > 0 ? ` · ${uploadProgress.failed} failed` : ''}
+                </span>
+                <strong>{Math.round((uploadProgress.done / Math.max(1, uploadProgress.total)) * 100)}%</strong>
+              </div>
+              <div className="cull-progress-track">
+                <div
+                  className="cull-progress-fill"
+                  style={{ width: `${Math.round((uploadProgress.done / Math.max(1, uploadProgress.total)) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {uploadNotice ? (
+            <div className="cull-banner is-info">
+              <span>{uploadNotice}</span>
+              <button type="button" className="cull-banner-close" onClick={() => setUploadNotice('')}>
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+          ) : null}
+
+          {sortedPhotos.length > 0 ? (
+            <section className="cull-sequence-bar">
+              <div className="cull-sequence-summary">
+                <div className="cull-sequence-groups">
+                  {sequenceGroups.map((g) => (
+                    <div key={g.key} className="cull-seq-item">
+                      <strong>{g.prefix}</strong>
+                      {g.rangeLabel ? <span>{g.rangeLabel}</span> : null}
+                      <span className="cull-seq-muted">· {g.count} files</span>
+                      {g.missingCount > 0 ? (
+                        <span className="cull-pill is-warn">
+                          Missing {g.missingCount} ({g.missingRanges.slice(0, 3).map((r) => r.label).join(', ')}{g.missingRanges.length > 3 ? '…' : ''})
+                        </span>
+                      ) : (
+                        <span className="cull-pill is-ok">Complete</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="cull-seq-actions">
+                  <button type="button" className="cull-link-btn" onClick={() => setShowLog((v) => !v)}>
+                    {showLog ? 'Hide Log' : `View Log (${sortedPhotos.length})`}
+                  </button>
+                  <button type="button" className="cull-link-btn is-danger" onClick={handleClearPhotos}>
+                    Clear Photos
+                  </button>
+                </div>
+              </div>
+              {showLog ? (
+                <div className="cull-seq-log">
+                  {sequenceGroups.map((g) => (
+                    <div key={g.key} className="cull-seq-log-group">
+                      <div className="cull-seq-log-title">
+                        {g.prefix} {g.rangeLabel} ({g.count})
+                      </div>
+                      <div className="cull-seq-log-list">
+                        {g.entries.map((entry) => (
+                          <span
+                            key={entry.id}
+                            className={`cull-seq-log-chip ${entry.type === 'missing' ? 'is-missing' : ''}`}
+                          >
+                            {entry.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          <section className="cull-controls">
+            <div className="cull-filter-tabs" role="tablist">
+              {[
+                { key: 'all', label: `All (${counts.total})` },
+                { key: 'unflagged', label: `Left (${counts.unflagged})` },
+                { key: 'picked', label: `Picked (${counts.picked})` },
+                { key: 'rejected', label: `Rejected (${counts.rejected})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === tab.key}
+                  className={`cull-tab ${filter === tab.key ? 'is-active' : ''}`}
+                  onClick={() => setFilter(tab.key)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="cull-control-right">
+              <label className="cull-autonext-toggle">
+                <input
+                  type="checkbox"
+                  checked={autoNext}
+                  onChange={(e) => setAutoNext(e.target.checked)}
+                />
+                <span>Auto-Next</span>
+              </label>
+              <div className="cull-view-switch">
+                <button
+                  type="button"
+                  className={viewMode === 'single' ? 'is-active' : ''}
+                  onClick={() => { setViewMode('single'); setZoomed(false); }}
+                >
+                  <Icon name="single" size={14} />
+                  <span>Single</span>
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'grid' ? 'is-active' : ''}
+                  onClick={() => { setViewMode('grid'); setZoomed(false); }}
+                >
+                  <Icon name="grid" size={14} />
+                  <span>Grid</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {loadingPhotos ? (
+            <div className="cull-empty">Loading photos…</div>
+          ) : !sortedPhotos.length ? (
+            <div className="cull-empty">
+              <p>No photos uploaded for this event yet.</p>
+              <button
+                type="button"
+                className="cull-btn cull-btn-primary"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Icon name="upload" size={15} />
+                <span>Upload Event Photos</span>
+              </button>
+            </div>
+          ) : !filteredPhotos.length ? (
+            <div className="cull-empty">
+              <p>No photos in "{filter}".</p>
+              <button type="button" className="cull-btn cull-btn-soft" onClick={() => setFilter('all')}>
+                Show All ({counts.total})
+              </button>
+            </div>
+          ) : viewMode === 'single' && currentPhoto ? (
+            <section className="cull-single">
+              <div
+                className={`cull-stage ${zoomed ? 'is-zoomed' : ''}`}
+                onTouchStart={(e) => {
+                  if (zoomed || e.touches.length !== 1) return;
+                  touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                }}
+                onTouchEnd={(e) => {
+                  if (zoomed || !touchStartRef.current) return;
+                  const t = e.changedTouches[0];
+                  const dx = t.clientX - touchStartRef.current.x;
+                  const dy = t.clientY - touchStartRef.current.y;
+                  touchStartRef.current = null;
+                  if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                    if (dx < 0) goRelative(1);
+                    else goRelative(-1);
+                  }
+                }}
+              >
+                {currentIndex > 0 ? (
+                  <button
+                    type="button"
+                    className="cull-nav-arrow is-prev"
+                    onClick={() => goRelative(-1)}
+                    aria-label="Previous photo"
+                  >
+                    <Icon name="back" size={18} />
+                  </button>
+                ) : null}
+
+                <div className="cull-stage-img-wrap" onDoubleClick={() => setZoomed((z) => !z)}>
+                  <img
+                    src={currentPhoto.imageUrl}
+                    alt={currentPhoto.filename}
+                    className={`cull-stage-img ${zoomed ? 'is-zoomed' : ''}`}
+                    draggable={false}
+                  />
+                  {currentPhoto.status === 'picked' ? (
+                    <span className="cull-status-badge is-picked">Picked</span>
+                  ) : currentPhoto.status === 'rejected' ? (
+                    <span className="cull-status-badge is-rejected">Rejected</span>
+                  ) : null}
+                </div>
+
+                {currentIndex < filteredPhotos.length - 1 ? (
+                  <button
+                    type="button"
+                    className="cull-nav-arrow is-next"
+                    onClick={() => goRelative(1)}
+                    aria-label="Next photo"
+                  >
+                    <Icon name="next" size={18} />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="cull-single-footer">
+                <div className="cull-photo-meta">
+                  <span className="cull-photo-counter">{currentIndex + 1} / {filteredPhotos.length}</span>
+                  <strong className="cull-photo-name">{stripFileExtension(currentPhoto.filename)}</strong>
+                </div>
+                <div className="cull-action-bar">
+                  <button
+                    type="button"
+                    className={`cull-action-btn is-reject ${currentPhoto.status === 'rejected' ? 'is-active' : ''}`}
+                    onClick={() => setPhotoStatus(currentPhoto, 'rejected', autoNext)}
+                  >
+                    <Icon name="x" size={16} />
+                    <span>Reject</span>
+                    <kbd>X</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cull-action-btn is-unflag ${currentPhoto.status === 'unflagged' ? 'is-active' : ''}`}
+                    onClick={() => setPhotoStatus(currentPhoto, 'unflagged', false)}
+                  >
+                    <span>Unflag</span>
+                    <kbd>U</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cull-action-btn is-pick ${currentPhoto.status === 'picked' ? 'is-active' : ''}`}
+                    onClick={() => setPhotoStatus(currentPhoto, 'picked', autoNext)}
+                  >
+                    <Icon name="check" size={16} />
+                    <span>Pick</span>
+                    <kbd>P</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cull-action-btn is-zoom ${zoomed ? 'is-active' : ''}`}
+                    onClick={() => setZoomed((z) => !z)}
+                    title="Toggle 2x Zoom (Z)"
+                  >
+                    <Icon name="zoom" size={16} />
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section className="cull-grid">
+              {filteredPhotos.map((photo) => (
+                <div
+                  key={photo.id}
+                  className={`cull-grid-card is-${photo.status || 'unflagged'} ${photo.id === currentPhotoId ? 'is-current' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className="cull-grid-thumb-btn"
+                    onClick={() => {
+                      setCurrentPhotoId(photo.id);
+                      setViewMode('single');
+                      setZoomed(false);
+                      if (activeSession?.id) scheduleBookmarkSave(activeSession.id, photo.filename);
+                    }}
+                  >
+                    <img src={photo.imageUrl} alt={photo.filename} loading="lazy" />
+                  </button>
+                  <div className="cull-grid-foot">
+                    <span className="cull-grid-name">{stripFileExtension(photo.filename)}</span>
+                    <div className="cull-grid-quick">
+                      <button
+                        type="button"
+                        className={`cull-mini-btn is-reject ${photo.status === 'rejected' ? 'is-active' : ''}`}
+                        onClick={() => setPhotoStatus(photo, photo.status === 'rejected' ? 'unflagged' : 'rejected', false)}
+                        title="Reject"
+                      >
+                        <Icon name="x" size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`cull-mini-btn is-pick ${photo.status === 'picked' ? 'is-active' : ''}`}
+                        onClick={() => setPhotoStatus(photo, photo.status === 'picked' ? 'unflagged' : 'picked', false)}
+                        title="Pick"
+                      >
+                        <Icon name="check" size={12} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+        </main>
+      )}
+
+      {createOpen ? (
+        <div className="cull-modal-backdrop" onClick={() => !creating && setCreateOpen(false)}>
+          <div className="cull-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cull-modal-head">
+              <h3>New Culling Event</h3>
+              <button type="button" className="cull-btn cull-btn-ghost cull-btn-icon" onClick={() => setCreateOpen(false)}>
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <form className="cull-modal-body" onSubmit={handleCreateSession}>
+              {dbEvents.length > 0 ? (
+                <label className="cull-field">
+                  <span>Pick from Database Events (optional)</span>
+                  <select
+                    value={selectedEventId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedEventId(val);
+                      const found = dbEvents.find((ev) => ev.id === val);
+                      if (found) setCustomTitle(found.title);
+                    }}
+                  >
+                    <option value="">— Custom event name —</option>
+                    {dbEvents.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label className="cull-field">
+                <span>Event Name</span>
+                <input
+                  type="text"
+                  placeholder="e.g. 261205 Baby Chloe ( 1st Birthday )"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </label>
+              <div className="cull-modal-foot">
+                <button type="button" className="cull-btn cull-btn-ghost" onClick={() => setCreateOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="cull-btn cull-btn-primary" disabled={creating || !customTitle.trim()}>
+                  {creating ? 'Creating…' : 'Create Session'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {exportOpen ? (
+        <div className="cull-modal-backdrop" onClick={() => setExportOpen(false)}>
+          <div className="cull-modal cull-export-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cull-modal-head">
+              <div>
+                <h3>Export Picked ({pickedPhotos.length})</h3>
+                <p className="cull-modal-sub">Paste directly into Solid Explorer search → Select All → Move to _PICKED</p>
+              </div>
+              <button type="button" className="cull-btn cull-btn-ghost cull-btn-icon" onClick={() => setExportOpen(false)}>
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <div className="cull-modal-body">
+              <div className="cull-export-section">
+                <div className="cull-export-label">Solid Explorer Search (<code>A|B|C</code>)</div>
+                <div className="cull-batch-list">
+                  {solidBatches.map((batch) => {
+                    const key = `solid-${batch.index}`;
+                    return (
+                      <div key={key} className="cull-batch-row">
+                        <div>
+                          <strong>
+                            {solidBatches.length > 1
+                              ? `Batch ${batch.index} (${batch.start}–${batch.end})`
+                              : `All ${batch.count} Picked Files`}
+                          </strong>
+                          <span className="cull-batch-chars">{batch.query.length.toLocaleString()} chars</span>
+                        </div>
+                        <button
+                          type="button"
+                          className={`cull-btn ${copiedKey === key ? 'cull-btn-ok' : 'cull-btn-primary'}`}
+                          onClick={() => handleCopy(key, batch.query)}
+                        >
+                          <Icon name={copiedKey === key ? 'check' : 'copy'} size={14} />
+                          <span>{copiedKey === key ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="cull-export-section">
+                <div className="cull-export-label">Other Formats</div>
+                <div className="cull-export-other">
+                  <button
+                    type="button"
+                    className={`cull-btn ${copiedKey === 'lines' ? 'cull-btn-ok' : 'cull-btn-soft'}`}
+                    onClick={() => handleCopy('lines', lineListText)}
+                  >
+                    <Icon name={copiedKey === 'lines' ? 'check' : 'copy'} size={14} />
+                    <span>{copiedKey === 'lines' ? 'Copied' : 'Copy 1 Per Line'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cull-btn ${copiedKey === 'comma' ? 'cull-btn-ok' : 'cull-btn-soft'}`}
+                    onClick={() => handleCopy('comma', commaListText)}
+                  >
+                    <Icon name={copiedKey === 'comma' ? 'check' : 'copy'} size={14} />
+                    <span>{copiedKey === 'comma' ? 'Copied' : 'Copy Comma (Lightroom)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                className="cull-export-preview"
+                readOnly
+                rows={6}
+                value={lineListText}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
