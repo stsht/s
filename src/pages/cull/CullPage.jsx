@@ -168,13 +168,51 @@ function matchesPhotoFilters(photo, { filter, minRating, colorFilter, softOnly }
   return true;
 }
 
+function formatReadyDateBadge(iso) {
+  const raw = String(iso || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return '';
+  const nowJakarta = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const diffDays = Math.round((Date.parse(`${raw}T00:00:00Z`) - Date.parse(`${nowJakarta}T00:00:00Z`)) / 86400000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Tomorrow';
+  if (diffDays === -1) return 'Yesterday';
+  if (diffDays > 1 && diffDays <= 14) return `In ${diffDays}d`;
+  if (diffDays < -1 && diffDays >= -14) return `${Math.abs(diffDays)}d ago`;
+  try {
+    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+      .format(new Date(`${raw}T00:00:00Z`));
+  } catch {
+    return raw;
+  }
+}
+
+function buildDeliveryLinkHref(session) {
+  if (!session || session.delivery_id) return '';
+  if (!session.event_key && !session.invoice_id && !session.client_id) return '';
+  const params = new URLSearchParams();
+  if (session.client_title) params.set('title', session.client_title);
+  if (session.client_name) params.set('name', session.client_name);
+  else if (session.title) params.set('name', session.title);
+  if (session.contact) params.set('contact', session.contact);
+  if (session.event_date) params.set('eventDate', session.event_date);
+  if (session.event_key) params.set('eventKey', session.event_key);
+  if (session.invoice_id) params.set('invoiceId', session.invoice_id);
+  if (session.client_id) params.set('clientId', session.client_id);
+  if (session.booking_session_id) params.set('sessionId', session.booking_session_id);
+  const qs = params.toString();
+  return qs ? `/l/?${qs}` : '/l/';
+}
+
 export function CullPage() {
   const [theme, setTheme] = useState(getInitialTheme);
   const [sessions, setSessions] = useState([]);
   const [dbEvents, setDbEvents] = useState([]);
+  const [readyEvents, setReadyEvents] = useState([]);
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [migrationMissing, setMigrationMissing] = useState(false);
   const [upgradeMigrationMissing, setUpgradeMigrationMissing] = useState(false);
+  const [linkMigrationMissing, setLinkMigrationMissing] = useState(false);
+  const deepLinkHandledRef = useRef(false);
   const [error, setError] = useState('');
 
   // Create session modal (kept intact as requested)
@@ -290,20 +328,21 @@ export function CullPage() {
       const res = await fetch('/api/cull-sessions', { credentials: 'include' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not load culling sessions.');
-      setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+      const nextSessions = Array.isArray(data.sessions) ? data.sessions : [];
+      setSessions(nextSessions);
       setDbEvents(Array.isArray(data.events) ? data.events : []);
+      setReadyEvents(Array.isArray(data.readyEvents) ? data.readyEvents : []);
       setMigrationMissing(!!data.migrationMissing);
       setUpgradeMigrationMissing(!!data.upgradeMigrationMissing);
+      setLinkMigrationMissing(!!data.linkMigrationMissing);
+      return nextSessions;
     } catch (err) {
       setError(err?.message || 'Could not load culling sessions.');
+      return [];
     } finally {
       setLoadingSessions(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadSessions();
-  }, [loadSessions]);
 
   const resetZoom = useCallback(() => {
     setZoomed(false);
@@ -353,10 +392,113 @@ export function CullPage() {
       setCompareRightId(null);
     } catch (err) {
       setError(err?.message || 'Could not load photos.');
+      try {
+        window.history.replaceState(null, '', `/cull/?session=${encodeURIComponent(sess.id)}`);
+      } catch {}
     } finally {
       setLoadingPhotos(false);
     }
   }, [resetZoom]);
+
+  const openLazyDraft = useCallback((draftInfo) => {
+    if (!draftInfo) return;
+    setActiveSession({
+      id: null,
+      isDraft: true,
+      title: String(draftInfo.title || draftInfo.client_name || 'Untitled Event').trim(),
+      delivery_id: draftInfo.delivery_id || null,
+      client_id: draftInfo.client_id || null,
+      invoice_id: draftInfo.invoice_id || null,
+      event_key: draftInfo.event_key || null,
+      booking_session_id: draftInfo.booking_session_id || null,
+      client_name: draftInfo.client_name || '',
+      client_title: draftInfo.client_title || '',
+      contact: draftInfo.contact || '',
+      event_date: draftInfo.event_date || null,
+      last_filename: null,
+      missing_count: 0,
+      previews_expire_at: null,
+      previews_cleared_at: null,
+      total: 0,
+      picked: 0,
+      rejected: 0,
+      unflagged: 0,
+      previews: 0,
+      bytes: 0,
+    });
+    setPhotos([]);
+    setLoadingPhotos(false);
+    setFilter('all');
+    setMinRating(0);
+    setColorFilter('');
+    setSoftOnly(false);
+    setSortBy('filename');
+    setViewMode('single');
+    resetZoom();
+    setShowLog(false);
+    setUploadNotice('');
+    setFailedUploads([]);
+    setShowFailedList(false);
+    setSelectedIds(new Set());
+    setUndoStack([]);
+    setCurrentPhotoId(null);
+    setCompareRightId(null);
+    reviewTicksRef.current = [];
+    setVelocityPerHour(null);
+    setError('');
+  }, [resetZoom]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const loadedSessions = await loadSessions();
+      if (cancelled || deepLinkHandledRef.current) return;
+      deepLinkHandledRef.current = true;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const sessionParam = String(params.get('session') || '').trim();
+        if (sessionParam) {
+          const found = loadedSessions.find((s) => String(s.id) === sessionParam);
+          openSession(found || { id: sessionParam, title: 'Loading…' });
+          return;
+        }
+        const eventKey = String(params.get('eventKey') || '').trim();
+        const deliveryId = String(params.get('deliveryId') || '').trim();
+        const invoiceId = String(params.get('invoiceId') || '').trim();
+        const clientId = String(params.get('clientId') || '').trim();
+        const bookingSessionId = String(params.get('bookingSessionId') || '').trim();
+        const titleParam = String(params.get('title') || '').trim();
+        if (eventKey || deliveryId || invoiceId) {
+          const existing =
+            (deliveryId && loadedSessions.find((s) => String(s.delivery_id || '') === deliveryId)) ||
+            (eventKey && loadedSessions.find(
+              (s) => String(s.event_key || '') === eventKey && String(s.booking_session_id || '') === bookingSessionId
+            )) ||
+            (!bookingSessionId && invoiceId && loadedSessions.find(
+              (s) => String(s.invoice_id || '') === invoiceId && !String(s.booking_session_id || '')
+            )) ||
+            null;
+          if (existing) {
+            openSession(existing);
+            return;
+          }
+          openLazyDraft({
+            title: titleParam || String(params.get('clientName') || 'Untitled Event').trim(),
+            delivery_id: deliveryId || null,
+            client_id: clientId || null,
+            invoice_id: invoiceId || null,
+            event_key: eventKey || null,
+            booking_session_id: bookingSessionId || null,
+            client_name: String(params.get('clientName') || '').trim(),
+            client_title: String(params.get('clientTitle') || '').trim(),
+            contact: String(params.get('contact') || '').trim(),
+            event_date: String(params.get('eventDate') || '').trim() || null,
+          });
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [loadSessions, openSession, openLazyDraft]);
 
   const handleCreateSession = async (e) => {
     e.preventDefault();
@@ -978,7 +1120,7 @@ export function CullPage() {
 
   // Unified upload pipeline (supports RAW, images, drag-drop folders, streaming merge, retry)
   const runUploadBatch = useCallback(async (rawFiles, { isRetry = false } = {}) => {
-    if (!rawFiles.length || !activeSession?.id) return;
+    if (!rawFiles.length || (!activeSession?.id && !activeSession?.isDraft)) return;
     setError('');
     setUploadNotice('');
     if (isRetry) setFailedUploads([]);
@@ -1022,6 +1164,44 @@ export function CullPage() {
     setUploading(true);
     setUploadProgress({ done: 0, total: toUpload.length, skipped: skippedDupes, failed: 0, activeFile: '' });
 
+    let targetSessionId = activeSession.id;
+    if (!targetSessionId && activeSession.isDraft) {
+      try {
+        const createRes = await fetch('/api/cull-sessions-create', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: activeSession.title,
+            deliveryId: activeSession.delivery_id || null,
+            clientId: activeSession.client_id || null,
+            invoiceId: activeSession.invoice_id || null,
+            eventKey: activeSession.event_key || null,
+            bookingSessionId: activeSession.booking_session_id || null,
+          }),
+        });
+        const createData = await createRes.json().catch(() => ({}));
+        if (!createRes.ok || !createData.session?.id) {
+          throw new Error(createData.error || 'Could not initialize culling session.');
+        }
+        targetSessionId = createData.session.id;
+        const persistedSession = {
+          ...activeSession,
+          ...createData.session,
+          isDraft: false,
+        };
+        setActiveSession(persistedSession);
+        try {
+          window.history.replaceState(null, '', `/cull/?session=${encodeURIComponent(targetSessionId)}`);
+        } catch {}
+      } catch (err) {
+        setUploading(false);
+        setUploadProgress(null);
+        setError(err?.message || 'Could not initialize culling session.');
+        return;
+      }
+    }
+
     const baseOrder = photos.length;
     let cursor = 0;
     let doneCount = 0;
@@ -1046,7 +1226,7 @@ export function CullPage() {
       const processed = await processCullUploadFile(file);
       const cleanName = cleanCullFilename(file.name);
       const form = new FormData();
-      form.append('sessionId', activeSession.id);
+      form.append('sessionId', targetSessionId);
       form.append('filename', cleanName);
       form.append('sortOrder', String(order));
       form.append('file', processed.previewBlob, cleanName);
@@ -1149,7 +1329,7 @@ export function CullPage() {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: activeSession.id, missingCount }),
+          body: JSON.stringify({ sessionId: targetSessionId, missingCount }),
         }).catch(() => {});
         return latest;
       });
@@ -1372,6 +1552,9 @@ export function CullPage() {
   };
 
   const backToSessions = () => {
+    try {
+      window.history.replaceState(null, '', '/cull/');
+    } catch {}
     setActiveSession(null);
     setPhotos([]);
     setCurrentPhotoId(null);
@@ -1519,8 +1702,14 @@ export function CullPage() {
             <span className="cull-brand-title">{activeSession ? activeSession.title : 'StarShots Culling'}</span>
             {activeSession ? (
               <span className="cull-brand-sub">
-                {counts.total} files · {counts.picked} picked ({counts.keepRate}%) · {counts.rejected} rejected · {counts.unflagged} left
-                {velocityPerHour ? ` · ~${velocityPerHour}/hr` : ''}
+                {activeSession.isDraft && counts.total === 0
+                  ? 'Linked to /db · session auto-creates on first upload'
+                  : (
+                    <>
+                      {counts.total} files · {counts.picked} picked ({counts.keepRate}%) · {counts.rejected} rejected · {counts.unflagged} left
+                      {velocityPerHour ? ` · ~${velocityPerHour}/hr` : ''}
+                    </>
+                  )}
               </span>
             ) : (
               <span className="cull-brand-sub">Private Admin Culling · Cloud R2 (30-day auto-clear)</span>
@@ -1555,8 +1744,22 @@ export function CullPage() {
                 hidden
                 onChange={handleFilesSelected}
               />
+              {(() => {
+                const createLinkHref = buildDeliveryLinkHref(activeSession);
+                return createLinkHref ? (
+                  <a
+                    className="cull-btn cull-btn-ghost cull-hide-sm"
+                    href={createLinkHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Create Delivery Link in /l (auto-links back to this cull session)"
+                  >
+                    Create Link →
+                  </a>
+                ) : null;
+              })()}
               <span className={`cull-sync-pill ${pendingSync > 0 ? 'is-saving' : ''}`} title="Cloud sync status">
-                {pendingSync > 0 ? 'Saving…' : 'Saved'}
+                {activeSession.isDraft ? 'Draft' : (pendingSync > 0 ? 'Saving…' : 'Saved')}
               </span>
               <button
                 type="button"
@@ -1639,13 +1842,20 @@ export function CullPage() {
             <Icon name="x" size={14} />
           </button>
         </div>
+      ) : linkMigrationMissing ? (
+        <div className="cull-banner is-info">
+          <span>Run <code>db-migration-part-21.sql</code> in Supabase to enable <code>/db</code> event linking and live Cull status badges.</span>
+          <button type="button" className="cull-banner-close" onClick={() => setLinkMigrationMissing(false)}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
       ) : null}
 
       {!activeSession ? (
         <main className="cull-home">
           {loadingSessions ? (
             <div className="cull-empty">Loading culling sessions…</div>
-          ) : !sessions.length ? (
+          ) : !sessions.length && !readyEvents.length ? (
             <div className="cull-empty">
               <p>No culling sessions yet.</p>
               <button type="button" className="cull-btn cull-btn-primary" onClick={() => setCreateOpen(true)}>
@@ -1654,7 +1864,16 @@ export function CullPage() {
               </button>
             </div>
           ) : (
-            <div className="cull-session-grid">
+            <>
+              {sessions.length > 0 ? (
+                <section className="cull-home-section">
+                  {readyEvents.length > 0 ? (
+                    <div className="cull-section-head">
+                      <h2 className="cull-section-title">Active Sessions</h2>
+                      <span className="cull-section-count">{sessions.length}</span>
+                    </div>
+                  ) : null}
+                  <div className="cull-session-grid">
               {sessions.map((session) => {
                 const reviewed = (session.picked || 0) + (session.rejected || 0);
                 const pct = session.total > 0 ? Math.round((reviewed / session.total) * 100) : 0;
@@ -1731,7 +1950,47 @@ export function CullPage() {
                   </article>
                 );
               })}
-            </div>
+                  </div>
+                </section>
+              ) : null}
+
+              {readyEvents.length > 0 ? (
+                <section className="cull-home-section">
+                  <div className="cull-section-head">
+                    <h2 className="cull-section-title">Ready to Cull (from /db)</h2>
+                    <span className="cull-section-count">{readyEvents.length}</span>
+                  </div>
+                  <div className="cull-ready-grid">
+                    {readyEvents.map((ev) => {
+                      const badge = formatReadyDateBadge(ev.event_date);
+                      return (
+                        <article key={ev.key} className="cull-ready-card">
+                          <div className="cull-ready-info">
+                            <div className="cull-ready-title-row">
+                              <h3 className="cull-ready-title">{ev.title}</h3>
+                              {badge ? (
+                                <span className={`cull-pill ${badge === 'Today' ? 'is-ok' : ''}`}>{badge}</span>
+                              ) : null}
+                            </div>
+                            <span className="cull-ready-meta">
+                              {ev.event_date || 'Date TBA'}
+                              {ev.delivery_id ? ' · Gallery link ready' : ' · From invoice'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="cull-btn cull-btn-soft"
+                            onClick={() => openLazyDraft(ev)}
+                          >
+                            Start Culling
+                          </button>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
+            </>
           )}
         </main>
       ) : (

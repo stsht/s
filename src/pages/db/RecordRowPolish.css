@@ -842,3 +842,30 @@
 .record-row-session-add{font-size:.73rem;font-weight:600;color:var(--accent);text-decoration:none;white-space:nowrap}
 .record-row-session-add:hover{text-decoration:underline}
 .record-row-session-footer{padding-top:4px}
+
+/* /db topbar pills row with compact Cull shortcut */
+.db-pills-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.db-cull-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.db-cull-shortcut:hover {
+  background: rgba(127, 127, 127, 0.12);
+}

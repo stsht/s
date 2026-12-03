@@ -20,6 +20,7 @@ import {
 // Clients behaviour is unchanged.
 export function ClientEventRow({
   row,
+  cullSessions = [],
   index,
   title,
   name,
@@ -134,6 +135,51 @@ export function ClientEventRow({
     sessionId: sessionId || undefined,
     clientId: parentClientId,
   });
+  const findSessionCull = (bookingSessionId = '', deliveryId = '') => {
+    const list = Array.isArray(cullSessions) ? cullSessions : [];
+    const targetDeliveryId = String(deliveryId || '').trim();
+    const targetSessionId = String(bookingSessionId || '').trim();
+    const targetInvoiceId = String(row.invoice?.id || '').trim();
+    if (targetDeliveryId) {
+      const byDelivery = list.find((s) => String(s?.delivery_id || '') === targetDeliveryId);
+      if (byDelivery) return byDelivery;
+    }
+    if (rowEventKey) {
+      const byEvent = list.find(
+        (s) => String(s?.event_key || '') === rowEventKey && String(s?.booking_session_id || '') === targetSessionId
+      );
+      if (byEvent) return byEvent;
+    }
+    if (!targetSessionId && targetInvoiceId) {
+      const byInvoice = list.find(
+        (s) => String(s?.invoice_id || '') === targetInvoiceId && !String(s?.booking_session_id || '')
+      );
+      if (byInvoice) return byInvoice;
+    }
+    return null;
+  };
+  const buildSessionCullHref = (bookingSessionId = '', sessionLabel = '', sessionDate = '', deliveryId = '') => {
+    const existing = findSessionCull(bookingSessionId, deliveryId);
+    if (existing?.id) {
+      return createRecordUrl('/cull/', { session: existing.id });
+    }
+    const baseName = String(row.delivery?.folder_name || row.name || name || 'Untitled Event').trim();
+    const fullTitle = sessionLabel ? `${baseName} · ${sessionLabel}` : baseName;
+    return createRecordUrl('/cull/', {
+      eventKey: rowEventKey || undefined,
+      invoiceId: row.invoice?.id || undefined,
+      clientId: parentClientId || undefined,
+      deliveryId: deliveryId || undefined,
+      bookingSessionId: bookingSessionId || undefined,
+      title: fullTitle,
+      clientName: row.name || name || undefined,
+      clientTitle: row.title || title || undefined,
+      contact: contact || undefined,
+      eventDate: sessionDate || row.eventDate || undefined,
+    });
+  };
+  const eventCullSession = findSessionCull('', row.delivery?.id || '');
+  const eventCullHref = buildSessionCullHref('', '', row.eventDate || '', row.delivery?.id || '');
   return (
     <RecordRow
       recordKey={recordKey}
@@ -144,6 +190,10 @@ export function ClientEventRow({
       eventInvoiceHref={eventInvoiceHref}
       eventVendorInvoiceHref={eventVendorInvoiceHref}
       eventVendorDeliveryHref={eventVendorDeliveryHref}
+      eventCullSession={eventCullSession}
+      eventCullHref={eventCullHref}
+      findSessionCull={findSessionCull}
+      buildSessionCullHref={buildSessionCullHref}
       armed={armedDeleteKey === recordKey}
       onDelete={() => onEventDelete(recordKey, row)}
       onViewLinks={onViewLinks}
