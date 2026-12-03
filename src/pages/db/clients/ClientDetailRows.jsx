@@ -1,13 +1,44 @@
 import { formatClientContact } from './clientContact.js';
 
+function resolveContactLink(rawContact) {
+  const value = String(rawContact || '').trim();
+  if (!value) return null;
+  if (value.startsWith('@')) {
+    const handle = value.slice(1).replace(/[^a-zA-Z0-9._]/g, '');
+    if (handle) return { href: `https://instagram.com/${handle}`, label: 'Instagram' };
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return { href: value, label: 'Open link' };
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    return { href: `mailto:${value}`, label: 'Email' };
+  }
+  const digits = value.replace(/[^\d+]/g, '');
+  const cleanDigits = digits.startsWith('+')
+    ? digits.slice(1)
+    : (digits.startsWith('0') ? `62${digits.slice(1)}` : digits);
+  if (/^\d{9,15}$/.test(cleanDigits)) {
+    return { href: `https://wa.me/${cleanDigits}`, label: 'WhatsApp' };
+  }
+  return null;
+}
+
 // Client contact/detail rows for the /db Clients detail view.
-//
-// Rendered inside the ClientHeader identity block (as its children)
-// so the DOM/layout is identical to the prior inline markup, where
-// the contact <span> sat directly under the client name. The client
-// record only carries a contact field today, so this stays a single
-// row; any future client-level detail rows belong here alongside it.
 export function ClientDetailRows({ contact }) {
   const displayContact = formatClientContact(contact);
-  return displayContact ? <span>{displayContact}</span> : null;
+  if (!displayContact) return null;
+  const link = resolveContactLink(displayContact);
+  if (!link) return <span>{displayContact}</span>;
+  return (
+    <a
+      className="client-contact-link"
+      href={link.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`Open in ${link.label}`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {displayContact}
+    </a>
+  );
 }
