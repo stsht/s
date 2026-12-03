@@ -443,11 +443,15 @@ async function detectReceiptDateTimeFromFile(file) {
   try {
     const url = URL.createObjectURL(file);
     try {
-      const mod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
-      const Tesseract = mod.default || mod;
-      const result = await Tesseract.recognize(url, 'eng+ind');
-      const parsed = extractReceiptDateTime(result?.data?.text || '');
-      return (parsed.date || parsed.time) ? parsed : null;
+      const ocrPromise = (async () => {
+        const mod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
+        const Tesseract = mod.default || mod;
+        const result = await Tesseract.recognize(url, 'eng+ind');
+        const parsed = extractReceiptDateTime(result?.data?.text || '');
+        return (parsed.date || parsed.time) ? parsed : null;
+      })();
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 8000));
+      return await Promise.race([ocrPromise, timeoutPromise]);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -639,7 +643,7 @@ function chooseFiles() {
 
 async function uploadProof(draft = proofStore.uploadDraft) {
   const selected = Array.from(draft?.files || []).slice(0, MAX_IMAGES);
-  if (!selected.length || proofStore.busy || draft !== proofStore.uploadDraft || draft.ocrStatus === 'scanning' || !isValidTimeEntry(draft.paymentTime)) return;
+  if (!selected.length || proofStore.busy || draft !== proofStore.uploadDraft || !isValidTimeEntry(draft.paymentTime)) return;
   proofStore.busy = true;
   proofStore.error = '';
   updateAllCards();
@@ -818,7 +822,7 @@ function renderUploadForm(sheet) {
   dateInput.disabled = proofStore.busy;
   dateInput.addEventListener('input', () => {
     draft.userEdited = true;
-    if (draft.ocrStatus !== 'scanning') draft.ocrStatus = 'manual';
+    draft.ocrStatus = 'manual';
     draft.paymentDate = dateInput.value;
     draft.timezoneOffsetMinutes = timezoneOffsetForLocalPayment(draft.paymentDate, draft.paymentTime, draft.timezoneOffsetMinutes);
     updateTimezoneNote();
@@ -854,7 +858,7 @@ function renderUploadForm(sheet) {
     const valid = isValidTimeEntry(draft.paymentTime);
     timeInput.setAttribute('aria-invalid', valid ? 'false' : 'true');
     timeError.hidden = valid;
-    if (uploadAction) uploadAction.disabled = proofStore.busy || draft.ocrStatus === 'scanning' || !valid;
+    if (uploadAction) uploadAction.disabled = proofStore.busy || !valid;
   };
 
   let nativeTimeInput = null;
@@ -864,7 +868,7 @@ function renderUploadForm(sheet) {
     if (nativeTimeInput) nativeTimeInput.value = isValidTimeEntry(normalized) ? normalized : '';
     draft.paymentTime = normalized;
     draft.userEdited = true;
-    if (draft.ocrStatus !== 'scanning') draft.ocrStatus = 'manual';
+    draft.ocrStatus = 'manual';
     draft.timezoneOffsetMinutes = timezoneOffsetForLocalPayment(
       draft.paymentDate,
       draft.paymentTime,
@@ -1050,10 +1054,7 @@ function renderModal() {
       meta.append(metaHead, times);
       entry.append(thumb, meta);
 
-      const proofSetReadOnly = proofStore.locked || proofStore.proofs.some((item) =>
-        !DELETABLE_STATUSES.has(String(item.status || '').toLowerCase())
-      );
-      if (!proofSetReadOnly && DELETABLE_STATUSES.has(String(proof.status || '').toLowerCase())) {
+      if (!proofStore.locked && DELETABLE_STATUSES.has(String(proof.status || '').toLowerCase())) {
         entry.appendChild(createButton('Delete', 'is-danger', () => showDeleteConfirmation(proof)));
       }
       body.appendChild(entry);
@@ -1208,7 +1209,7 @@ function createProofCard() {
 
 function sync() {
   ensureStyle();
-  const invoiceRow = document.querySelector('.public-delivery-card .public-delivery-invoice');
+  const invoiceRow = document.querySelector('.public-delivery-card .public-delivery-invoice[data-delivery-invoice="1"]');
   if (!invoiceRow) return;
   let proofWrap = document.querySelector('.public-delivery-card .public-payment-proof-wrap');
   if (!proofWrap) {
