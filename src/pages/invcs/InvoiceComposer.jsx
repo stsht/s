@@ -6,7 +6,8 @@ import {
   INVOICE_TYPES,
   DEPOSIT_PRESETS,
 } from './invoiceConstants.js';
-import { cleanPaymentMethod, isFullPayment, clampItemDiscount } from './invoiceFormat.js';
+import { cleanPaymentMethod, isFullPayment, clampItemDiscount, jakartaTodayIso } from './invoiceFormat.js';
+import { notifyDbRefresh } from '../../utils/dbSync.js';
 import { computeDepositDue, inferDepositMode } from './invoiceDeposit.js';
 import { emptyItem, cleanPackageRows, nowDateParts, makeDepositPayment } from './invoiceState.js';
 import { EditorPanel } from './invoiceEditorPanel.jsx';
@@ -27,7 +28,7 @@ import { normalizeInvoiceData, calculateInvoiceLedger } from './invoiceLedger.js
 // a local `titleCasePackageText` helper here; that has been removed
 // in favour of `toTitleCase` from the shared utility.
 
-const today = new Date().toISOString().slice(0, 10);
+const today = jakartaTodayIso();
 
 function createInvoiceSession(index = 1, seed = {}) {
   return {
@@ -564,6 +565,14 @@ export function InvoiceComposer() {
     setSessions((current) => [...current, createInvoiceSession(current.length + 1)]);
   }
 
+  function removeSession(sessionId) {
+    setSessions((current) => {
+      if (current.length <= 1) return current;
+      const next = current.filter((s) => s.id !== sessionId);
+      return next.length ? next : current;
+    });
+  }
+
   function applyPackage(id, packageName) {
     const option = packages.find((pkg) => pkg.name === packageName);
     updateItem(id, option ? { packageId: String(option.id || ''), name: option.name, note: option.note || '', price: Number(option.price) || 0 } : { packageId: '', name: packageName });
@@ -838,6 +847,7 @@ export function InvoiceComposer() {
           json.migrationMissing,
         );
       }
+      notifyDbRefresh('inv-save');
       const baseMsg = savedId ? 'Invoice updated.' : 'Invoice saved.';
       if (json.migrationMissing && dbgEnabled()) {
         setStatus(`${baseMsg} [admin] schema fallback: event_key dropped, jsonb cross-ref written.`);
@@ -879,6 +889,7 @@ export function InvoiceComposer() {
         throw new Error(json.error || `Delete failed (${response.status}).`);
       }
       setSavedId('');
+      notifyDbRefresh('inv-delete');
       setStatus('Invoice deleted.');
     } catch (error) {
       setStatus(error?.message || 'Delete failed.');
@@ -934,7 +945,7 @@ export function InvoiceComposer() {
       });
       const link = document.createElement('a');
       const safeClient = (clientName || 'Client').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '');
-      link.download = `${new Date().toISOString().slice(0, 10)}_${safeClient}_${mode}.jpg`;
+      link.download = `${jakartaTodayIso()}_${safeClient}_${mode}.jpg`;
       link.href = canvas.toDataURL('image/jpeg', 0.95);
       link.click();
       setStatus('JPG ready.');
@@ -972,6 +983,7 @@ export function InvoiceComposer() {
           sessions={sessions}
           updateSession={updateSession}
           addSession={addSession}
+          removeSession={removeSession}
           items={items}
           packages={packages}
           savePackage={savePackage}
