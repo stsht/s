@@ -781,18 +781,22 @@ export function CullPage() {
     setPendingSync((n) => n + 1);
     try {
       for (const { state, ids } of groups.values()) {
-        const body = {
-          sessionId: activeSession.id,
-          photoIds: ids,
-          status: state.status,
-          ...(!upgradeMigrationMissing ? { rating: state.rating, colorLabel: state.color_label } : {}),
-        };
-        await fetch('/api/cull-photo-batch', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
+        for (let i = 0; i < ids.length; i += 250) {
+          const chunk = ids.slice(i, i + 250);
+          const body = {
+            sessionId: activeSession.id,
+            photoIds: chunk,
+            status: state.status,
+            ...(!upgradeMigrationMissing ? { rating: state.rating, colorLabel: state.color_label } : {}),
+          };
+          const res = await fetch('/api/cull-photo-batch', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error('Undo sync failed');
+        }
       }
     } catch {
       setError('Undo saved locally, but server sync failed. Reload to verify.');
@@ -1088,10 +1092,13 @@ export function CullPage() {
         }
 
         if (result?.photo) {
-          if (result.skipped) serverSkipped += 1;
-          else addedCount += 1;
+          if (result.skipped) {
+            serverSkipped += 1;
+          } else {
+            addedCount += 1;
+            pendingMerge.push(result.photo);
+          }
           if (result.previews_expire_at) latestExpiry = result.previews_expire_at;
-          pendingMerge.push(result.photo);
           // Stream into gallery immediately on first photo, then every 3 photos so user can cull live!
           if (doneCount === 0 || pendingMerge.length >= 3) {
             flushMergedPhotos();
