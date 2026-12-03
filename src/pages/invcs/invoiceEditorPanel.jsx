@@ -448,6 +448,8 @@ export function EditorPanel(props) {
             {props.mode === 'paid' ? (
               <PaidSummary
                 totals={props.totals}
+                balanceDue={props.balanceDue}
+                hasDeposits={!!(props.depositPayments && props.depositPayments.length)}
                 paidConfirmed={props.paidConfirmed}
                 setPaidConfirmed={props.setPaidConfirmed}
                 paidMethod={props.paidMethod}
