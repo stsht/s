@@ -4833,6 +4833,352 @@ async function handleMlbbAccountDelete(request, env) {
   return json({ ok: true });
 }
 
+
+async function deleteCullSessionR2Prefix(env, sessionId) {
+  if (!env.PROOFING_BUCKET || !sessionId) return;
+  const prefix = `cull/${sessionId}/`;
+  let cursor = undefined;
+  do {
+    const listed = await env.PROOFING_BUCKET.list({ prefix, cursor });
+    const keys = (listed?.objects || []).map((obj) => obj.key).filter(Boolean);
+    if (keys.length) await env.PROOFING_BUCKET.delete(keys);
+    cursor = listed?.truncated ? listed.cursor : undefined;
+  } while (cursor);
+}
+
+function serializeCullPhoto(row) {
+  return {
+    id: String(row.id),
+    session_id: String(row.session_id),
+    filename: String(row.filename || ''),
+    sort_order: Number(row.sort_order || 0),
+    status: String(row.status || 'unflagged'),
+    updated_at: row.updated_at || null,
+    imageUrl: `/api/cull-photo-image?id=${encodeURIComponent(row.id)}`
+  };
+}
+
+async function loadCullPhotosForSession(env, sessionId) {
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,sort_order,status,updated_at,created_at&session_id=eq.${encodeURIComponent(sessionId)}&order=sort_order.asc,filename.asc`
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function handleCullSessionsGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const [sessions, photoStats, deliveries] = await Promise.all([
+      supabaseFetch(env, '/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,created_at,updated_at&order=updated_at.desc'),
+      supabaseFetch(env, '/rest/v1/cull_photos?select=session_id,status,filename'),
+      supabaseFetch(env, '/rest/v1/deliveries?select=id,folder_name,client_name,event_date&order=created_at.desc&limit=80').catch(() => [])
+    ]);
+    const statsBySession = new Map();
+    for (const row of (Array.isArray(photoStats) ? photoStats : [])) {
+      const sid = String(row.session_id || '');
+      if (!sid) continue;
+      if (!statsBySession.has(sid)) {
+        statsBySession.set(sid, { total: 0, picked: 0, rejected: 0, unflagged: 0, filenames: [] });
+      }
+      const st = statsBySession.get(sid);
+      st.total += 1;
+      if (row.status === 'picked') st.picked += 1;
+      else if (row.status === 'rejected') st.rejected += 1;
+      else st.unflagged += 1;
+      if (row.filename) st.filenames.push(String(row.filename));
+    }
+    const items = (Array.isArray(sessions) ? sessions : []).map((s) => {
+      const st = statsBySession.get(String(s.id)) || { total: 0, picked: 0, rejected: 0, unflagged: 0, filenames: [] };
+      return {
+        id: String(s.id),
+        title: String(s.title || ''),
+        delivery_id: s.delivery_id || null,
+        last_filename: s.last_filename || null,
+        created_at: s.created_at || null,
+        updated_at: s.updated_at || null,
+        total: st.total,
+        picked: st.picked,
+        rejected: st.rejected,
+        unflagged: st.unflagged,
+        filenames: st.filenames
+      };
+    });
+    const events = (Array.isArray(deliveries) ? deliveries : []).map((d) => ({
+      id: String(d.id),
+      title: String(d.folder_name || d.client_name || 'Untitled Event').trim(),
+      client_name: String(d.client_name || '').trim(),
+      event_date: d.event_date || null
+    }));
+    return json({ ok: true, sessions: items, events });
+  } catch (error) {
+    if (isSchemaError(error)) {
+      return json({ ok: true, sessions: [], events: [], migrationMissing: true });
+    }
+    return json({ error: error?.message || 'Could not load culling sessions.' }, 500);
+  }
+}
+
+async function handleCullSessionCreate(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const title = String(body.title || '').trim().slice(0, 180);
+    const deliveryId = String(body.deliveryId || '').trim() || null;
+    if (!title) return json({ error: 'Event name is required.' }, 400);
+    const inserted = await supabaseFetch(env, '/rest/v1/cull_sessions', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        title,
+        delivery_id: deliveryId
+      })
+    });
+    const row = Array.isArray(inserted) ? inserted[0] : inserted;
+    return json({
+      ok: true,
+      session: {
+        id: String(row.id),
+        title: String(row.title || title),
+        delivery_id: row.delivery_id || null,
+        last_filename: null,
+        created_at: row.created_at || null,
+        updated_at: row.updated_at || null,
+        total: 0,
+        picked: 0,
+        rejected: 0,
+        unflagged: 0,
+        filenames: []
+      }
+    });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not create culling session.' }, 500);
+  }
+}
+
+async function handleCullSessionDelete(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const sessionId = String(body.sessionId || '').trim();
+    if (!sessionId) return json({ error: 'Missing sessionId.' }, 400);
+    await deleteCullSessionR2Prefix(env, sessionId);
+    await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=minimal' }
+    });
+    return json({ ok: true });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not delete culling session.' }, 500);
+  }
+}
+
+async function handleCullPhotosGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  const url = new URL(request.url);
+  const sessionId = String(url.searchParams.get('sessionId') || '').trim();
+  if (!sessionId) return json({ error: 'Missing sessionId.' }, 400);
+  try {
+    const sessionRows = await supabaseFetch(
+      env,
+      `/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,created_at,updated_at&id=eq.${encodeURIComponent(sessionId)}&limit=1`
+    );
+    const session = Array.isArray(sessionRows) ? sessionRows[0] : sessionRows;
+    if (!session?.id) return json({ error: 'Session not found.' }, 404);
+    const photos = await loadCullPhotosForSession(env, session.id);
+    return json({
+      ok: true,
+      session: {
+        id: String(session.id),
+        title: String(session.title || ''),
+        delivery_id: session.delivery_id || null,
+        last_filename: session.last_filename || null,
+        updated_at: session.updated_at || null
+      },
+      photos: photos.map(serializeCullPhoto)
+    });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not load culling photos.' }, 500);
+  }
+}
+
+async function handleCullPhotoUpload(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const bucket = requireProofingBucket(env);
+    const form = await request.formData();
+    const sessionId = String(form.get('sessionId') || '').trim();
+    const file = form.get('file');
+    const filename = cleanPrintPhotoFilename(form.get('filename') || file?.name || 'photo.jpg');
+    const sortOrder = Number(form.get('sortOrder') || 0) || 0;
+    if (!sessionId || !file || typeof file.arrayBuffer !== 'function') {
+      return json({ error: 'Missing sessionId or image file.' }, 400);
+    }
+    const existingRows = await supabaseFetch(
+      env,
+      `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,sort_order,status,updated_at&session_id=eq.${encodeURIComponent(sessionId)}&filename=ilike.${encodeURIComponent(filename)}&limit=1`
+    );
+    const duplicate = Array.isArray(existingRows) ? existingRows[0] : existingRows;
+    if (duplicate && String(duplicate.filename || '').trim().toLowerCase() === filename.trim().toLowerCase()) {
+      return json({ ok: true, skipped: true, photo: serializeCullPhoto(duplicate) });
+    }
+
+    const bytes = await file.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
+      return json({ error: 'Compressed photo must be under 5 MB.' }, 400);
+    }
+    const contentType = String(file.type || 'image/webp').toLowerCase();
+    const ext = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'webp';
+    const r2Key = `cull/${sessionId}/${crypto.randomUUID()}-${sanitizeR2KeySegment(filename)}.${ext}`;
+
+    await bucket.put(r2Key, bytes, {
+      httpMetadata: {
+        contentType: ext === 'jpg' ? 'image/jpeg' : 'image/webp',
+        cacheControl: 'private, max-age=2592000, immutable'
+      }
+    });
+
+    try {
+      const inserted = await supabaseFetch(env, '/rest/v1/cull_photos', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          session_id: sessionId,
+          filename,
+          r2_key: r2Key,
+          sort_order: sortOrder,
+          status: 'unflagged'
+        })
+      });
+      await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(sessionId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ updated_at: new Date().toISOString() })
+      }).catch(() => {});
+      const row = Array.isArray(inserted) ? inserted[0] : inserted;
+      return json({ ok: true, photo: serializeCullPhoto(row) });
+    } catch (dbErr) {
+      await bucket.delete(r2Key).catch(() => {});
+      throw dbErr;
+    }
+  } catch (error) {
+    return json({ error: error?.message || 'Could not upload photo.' }, 500);
+  }
+}
+
+async function handleCullPhotoStatus(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const photoId = String(body.photoId || '').trim();
+    const sessionId = String(body.sessionId || '').trim();
+    const status = String(body.status || '').trim().toLowerCase();
+    const lastFilename = typeof body.lastFilename === 'string' ? body.lastFilename.trim() : null;
+    if (!photoId || !['picked', 'rejected', 'unflagged'].includes(status)) {
+      return json({ error: 'Invalid photoId or status.' }, 400);
+    }
+    const now = new Date().toISOString();
+    await supabaseFetch(env, `/rest/v1/cull_photos?id=eq.${encodeURIComponent(photoId)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ status, updated_at: now })
+    });
+    if (sessionId) {
+      const sessionPatch = { updated_at: now };
+      if (lastFilename !== null) sessionPatch.last_filename = lastFilename;
+      await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(sessionId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify(sessionPatch)
+      }).catch(() => {});
+    }
+    return json({ ok: true, photoId, status });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not update photo status.' }, 500);
+  }
+}
+
+async function handleCullSessionUpdate(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const sessionId = String(body.sessionId || '').trim();
+    if (!sessionId) return json({ error: 'Missing sessionId.' }, 400);
+
+    if (body.clearPhotos) {
+      await deleteCullSessionR2Prefix(env, sessionId);
+      await supabaseFetch(env, `/rest/v1/cull_photos?session_id=eq.${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' }
+      });
+      await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(sessionId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ last_filename: null, updated_at: new Date().toISOString() })
+      });
+      return json({ ok: true, cleared: true });
+    }
+
+    if (body.resetFlags) {
+      const now = new Date().toISOString();
+      await supabaseFetch(env, `/rest/v1/cull_photos?session_id=eq.${encodeURIComponent(sessionId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ status: 'unflagged', updated_at: now })
+      });
+      await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(sessionId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ updated_at: now })
+      });
+      return json({ ok: true, reset: true });
+    }
+
+    const patch = { updated_at: new Date().toISOString() };
+    if (typeof body.lastFilename === 'string') {
+      patch.last_filename = body.lastFilename.trim() || null;
+    }
+    if (typeof body.title === 'string' && body.title.trim()) {
+      patch.title = body.title.trim().slice(0, 180);
+    }
+    await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify(patch)
+    });
+    return json({ ok: true });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not update session.' }, 500);
+  }
+}
+
+async function handleCullPhotoImageGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return new Response('Unauthorized.', { status: 401 });
+  try {
+    const bucket = requireProofingBucket(env);
+    const url = new URL(request.url);
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!id) return new Response('Missing id.', { status: 400 });
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/cull_photos?select=id,r2_key&id=eq.${encodeURIComponent(id)}&limit=1`
+    );
+    const photo = Array.isArray(rows) ? rows[0] : rows;
+    if (!photo?.r2_key) return new Response('Photo not found.', { status: 404 });
+    const obj = await bucket.get(photo.r2_key);
+    if (!obj) return new Response('Photo not found in storage.', { status: 404 });
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
+        'Cache-Control': 'private, max-age=2592000, immutable'
+      }
+    });
+  } catch (error) {
+    return new Response(error?.message || 'Could not load image.', { status: 500 });
+  }
+}
+
 function rootHomepage() {
   return `<!DOCTYPE html>
 <html class="ss-force-motion" lang="en">
@@ -5091,6 +5437,11 @@ export default {
         assetUrl.pathname = '/mlbb/';
         return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
       }
+      if (request.method === 'GET' && ['/cull', '/cull/', '/cull/index.html'].includes(url.pathname)) {
+        const assetUrl = new URL(request.url);
+        assetUrl.pathname = '/cull/';
+        return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+      }
       if (request.method === 'GET' && ['/db', '/db/', '/db/index.html'].includes(url.pathname)) {
         const assetUrl = new URL(request.url);
         assetUrl.pathname = '/db/';
@@ -5123,6 +5474,14 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/mlbb-accounts') return await handleMlbbAccountsGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/mlbb-accounts-save') return await handleMlbbAccountSave(request, env);
       if (request.method === 'POST' && url.pathname === '/api/mlbb-accounts-delete') return await handleMlbbAccountDelete(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/cull-sessions') return await handleCullSessionsGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/cull-sessions-create') return await handleCullSessionCreate(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/cull-sessions-delete') return await handleCullSessionDelete(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/cull-photos') return await handleCullPhotosGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/cull-photo-upload') return await handleCullPhotoUpload(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/cull-photo-status') return await handleCullPhotoStatus(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/cull-session-update') return await handleCullSessionUpdate(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/cull-photo-image') return await handleCullPhotoImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/admin-open-delivery') return await handleAdminOpenDelivery(request, env);
       if (request.method === 'POST' && url.pathname === '/api/unlock') return await handleUnlock(request, env);

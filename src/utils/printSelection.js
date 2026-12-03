@@ -138,7 +138,7 @@ export function analyzePrintPhotoSequence(photos = []) {
 
   for (const photo of sorted) {
     const stem = stripFileExtension(photo?.filename || '');
-    const match = stem.match(/^(.+?)([\s_-]+)(\d+)$/);
+    const match = stem.match(/^(.+?[^\d])([\s_-]*)(\d+)$/);
     if (match) {
       const prefix = match[1].trim();
       const sep = match[2];
@@ -248,4 +248,24 @@ export function analyzePrintPhotoSequence(photos = []) {
       entries,
     };
   });
+}
+
+export function buildSolidExplorerBatches(photos = [], batchSize = 100) {
+  const names = sortPrintPhotos(photos)
+    .map((item) => stripFileExtension(item?.filename || ''))
+    .filter(Boolean);
+  if (!names.length) return [];
+  const size = Math.max(1, Number(batchSize) || 100);
+  const batches = [];
+  for (let i = 0; i < names.length; i += size) {
+    const slice = names.slice(i, i + size);
+    batches.push({
+      index: batches.length + 1,
+      start: i + 1,
+      end: i + slice.length,
+      count: slice.length,
+      query: slice.join('|'),
+    });
+  }
+  return batches;
 }
