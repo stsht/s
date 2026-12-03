@@ -48,7 +48,7 @@ const GALLERY_PASSWORD_LENGTH = 7;
 const PUBLIC_SITE = 'https://sshots.pages.dev';
 const LOGO_PATH = '/logo-hero.png';
 const ADMIN_SESSION_COOKIE = 'ss_admin_session';
-const ADMIN_SESSION_MS = 15 * 60 * 1000;
+const ADMIN_SESSION_MS = 60 * 60 * 1000;
 const GALLERY_SESSION_COOKIE = 'ss_gallery_session';
 const GALLERY_SESSION_MS = 2 * 60 * 60 * 1000;
 const GALLERY_HASH_ALGO = 'pbkdf2_sha256';
@@ -334,7 +334,7 @@ async function createAdminSessionData(env) {
   const nonce = randomToken(12);
   const payload = `${expiresAt}.${nonce}`;
   const signature = await hmacSha256(getAdminPassword(env), payload);
-  const cookie = `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; Max-Age=${Math.floor(ADMIN_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
+  const cookie = `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; HttpOnly; Secure; SameSite=Lax`;
   return { cookie, expiresAt };
 }
 
@@ -1232,6 +1232,11 @@ function deliveryInvoiceAudience(delivery = {}, exactRows = []) {
   const hasClientExact = (Array.isArray(exactRows) ? exactRows : []).some((row) => invoiceRecordType(row) !== 'vendor');
   if (hasVendorExact && !hasClientExact) return 'vendor';
   if (hasClientExact && !hasVendorExact) return 'client';
+  // Vendor deliveries created via /l intentionally store an empty honorific title (''),
+  // whereas client deliveries carry an honorific ('Ms.', 'Mr.', 'Mrs.', 'Family').
+  if (Object.prototype.hasOwnProperty.call(delivery || {}, 'title') && String(delivery.title ?? '').trim() === '') {
+    return 'vendor';
+  }
   return 'client';
 }
 
@@ -1650,12 +1655,13 @@ async function handleAdminCheck(request, env) {
 
   const password = String(body.password || '').trim();
 
-  // Revalidation returns the original signed expiry without renewing the
-  // cookie. The 15-minute window is strictly measured from login.
+  // Sliding revalidation: renew the signed session cookie on active return
+  // (60-minute sliding window, session-scoped with no Max-Age).
   if (!password) {
     const session = await verifyAdminSessionCookiePayload(request, env);
     if (session.valid) {
-      return json({ ok: true, expiresAt: session.expiresAt }, 200);
+      const renewed = await createAdminSessionData(env);
+      return json({ ok: true, expiresAt: renewed.expiresAt }, 200, { 'Set-Cookie': renewed.cookie });
     }
     return json(
       { error: 'Unauthorized.' },
@@ -2564,25 +2570,31 @@ async function handleClientSave(request, env) {
 async function handleDbDelete(request, env) {
   const body = await request.json();
   const password = String(body.password || '').trim();
-  const id = String(body.id || '').trim();
+  const rawIds = Array.isArray(body.ids)
+    ? body.ids
+    : String(body.id || '').split(',');
+  const ids = [...new Set(rawIds.map((v) => String(v || '').trim()).filter(Boolean))];
   if (!(await verifyAdminRequest(request, env, password))) return json({ error: 'Unauthorized.' }, 401);
-  if (!id) return json({ error: 'Missing record id.' }, 400);
+  if (!ids.length) return json({ error: 'Missing record id.' }, 400);
 
-  await deleteDeliveryR2Prefix(env, id).catch(() => {});
-  await supabaseFetch(env, `/rest/v1/delivery_access_logs?delivery_id=eq.${encodeURIComponent(id)}`, {
+  for (const id of ids) {
+    await deleteDeliveryR2Prefix(env, id).catch(() => {});
+  }
+  const inList = ids.map((id) => encodeURIComponent(id)).join(',');
+  await supabaseFetch(env, `/rest/v1/delivery_access_logs?delivery_id=in.(${inList})`, {
     method: 'DELETE',
     headers: { Prefer: 'return=minimal' }
   }).catch(() => {});
-  await supabaseFetch(env, `/rest/v1/delivery_links?delivery_id=eq.${encodeURIComponent(id)}`, {
+  await supabaseFetch(env, `/rest/v1/delivery_links?delivery_id=in.(${inList})`, {
     method: 'DELETE',
     headers: { Prefer: 'return=minimal' }
   }).catch(() => {});
-  await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(id)}`, {
+  await supabaseFetch(env, `/rest/v1/deliveries?id=in.(${inList})`, {
     method: 'DELETE',
     headers: { Prefer: 'return=minimal' }
   });
 
-  return json({ ok: true });
+  return json({ ok: true, deleted: ids.length });
 }
 
 async function handleDbClearLogs(request, env) {
@@ -2829,12 +2841,12 @@ async function syncInvoiceDatesToDeliveries(env, savedInvoice) {
   if (!eventKey) return;
   try {
     const rows = await supabaseFetch(env,
-      `/rest/v1/deliveries?select=id,event_date,session_id,type&event_key=eq.${encodeURIComponent(eventKey)}&limit=20`
+      `/rest/v1/deliveries?select=id,event_date,session_id,title&event_key=eq.${encodeURIComponent(eventKey)}&limit=20`
     ).catch(() => []);
     const deliveries = Array.isArray(rows) ? rows : [];
     const sessions = Array.isArray(data.sessions) ? data.sessions : [];
     for (const delivery of deliveries) {
-      if (!delivery?.id || String(delivery.type || '').toLowerCase() === 'vendor') continue;
+      if (!delivery?.id || String(delivery.title ?? '').trim() === '') continue;
       const sessionId = String(delivery.session_id || '').trim();
       let targetDate = '';
       if (sessionId && sessions.length) {
@@ -3196,6 +3208,9 @@ async function handleClientDelete(request, env) {
   }
 
   if (deliveryIds.size > 0) {
+    for (const delId of deliveryIds) {
+      await deleteDeliveryR2Prefix(env, delId).catch(() => {});
+    }
     const inList = [...deliveryIds].map((id) => encodeURIComponent(id)).join(',');
     await supabaseFetch(env, `/rest/v1/delivery_access_logs?delivery_id=in.(${inList})`, {
       method: 'DELETE',
@@ -4067,10 +4082,6 @@ async function handlePublicPaymentProofDelete(request, env) {
     );
     const ownedProofs = (Array.isArray(allProofs) ? allProofs : [])
       .filter((proof) => paymentProofBelongsToDeliveryInvoice(proof, auth.delivery, auth.invoice));
-    if (ownedProofs.some((proof) => !CLIENT_DELETABLE_PAYMENT_PROOF_STATUSES.has(publicPaymentProofStatus(proof.status)))) {
-      return json({ error: 'Confirmed payment proofs are read-only.' }, 409);
-    }
-
     const proof = ownedProofs.find((row) => String(row.id || '') === proofId);
     if (!proof?.image_path) return json({ error: 'Payment proof not found.' }, 404);
     const status = publicPaymentProofStatus(proof.status);
@@ -4932,9 +4943,11 @@ async function maybeSweepExpiredCullPreviews(env) {
 function serializeCullPhoto(row) {
   const id = String(row.id);
   const hasPreview = Boolean(row.r2_key);
-  const imageUrl = hasPreview ? `/api/cull-photo-image?id=${encodeURIComponent(id)}` : null;
+  const vKey = hasPreview ? encodeURIComponent(String(row.r2_key || '').slice(-16)) : '';
+  const tKey = row.thumb_r2_key ? encodeURIComponent(String(row.thumb_r2_key).slice(-16)) : vKey;
+  const imageUrl = hasPreview ? `/api/cull-photo-image?id=${encodeURIComponent(id)}&v=${vKey}` : null;
   const thumbUrl = hasPreview
-    ? (row.thumb_r2_key ? `/api/cull-photo-image?id=${encodeURIComponent(id)}&variant=thumb` : imageUrl)
+    ? (row.thumb_r2_key ? `/api/cull-photo-image?id=${encodeURIComponent(id)}&variant=thumb&v=${tKey}` : imageUrl)
     : null;
   return {
     id,
@@ -4956,19 +4969,31 @@ function serializeCullPhoto(row) {
 }
 
 async function loadCullPhotosForSession(env, sessionId) {
+  const PAGE_SIZE = 1000;
+  const MAX_PAGES = 20;
+  const fetchPaged = async (selectCols) => {
+    const all = [];
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const from = page * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
+      const batch = await supabaseFetch(
+        env,
+        `/rest/v1/cull_photos?select=${selectCols}&session_id=eq.${encodeURIComponent(sessionId)}&order=sort_order.asc,filename.asc`,
+        { headers: { Range: `${from}-${to}` } }
+      );
+      const list = Array.isArray(batch) ? batch : [];
+      all.push(...list);
+      if (list.length < PAGE_SIZE) break;
+    }
+    return all;
+  };
   try {
-    const rows = await supabaseFetch(
-      env,
-      `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,thumb_r2_key,sort_order,status,rating,color_label,captured_at,exif,sharpness,bytes,updated_at,created_at&session_id=eq.${encodeURIComponent(sessionId)}&order=sort_order.asc,filename.asc`
-    );
-    return { rows: Array.isArray(rows) ? rows : [], upgradeMigrationMissing: false };
+    const rows = await fetchPaged('id,session_id,filename,r2_key,thumb_r2_key,sort_order,status,rating,color_label,captured_at,exif,sharpness,bytes,updated_at,created_at');
+    return { rows, upgradeMigrationMissing: false };
   } catch (error) {
     if (!isSchemaError(error)) throw error;
-    const rows = await supabaseFetch(
-      env,
-      `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,sort_order,status,updated_at,created_at&session_id=eq.${encodeURIComponent(sessionId)}&order=sort_order.asc,filename.asc`
-    );
-    return { rows: Array.isArray(rows) ? rows : [], upgradeMigrationMissing: true };
+    const rows = await fetchPaged('id,session_id,filename,r2_key,sort_order,status,updated_at,created_at');
+    return { rows, upgradeMigrationMissing: true };
   }
 }
 
@@ -5202,10 +5227,19 @@ async function handleCullPhotoUpload(request, env) {
     }
 
     const escapedName = escapePostgrestIlike(filename);
-    const existingRows = await supabaseFetch(
-      env,
-      `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,sort_order,status,updated_at&session_id=eq.${encodeURIComponent(sessionId)}&filename=ilike.${encodeURIComponent(escapedName)}&limit=5`
-    );
+    let existingRows = [];
+    try {
+      existingRows = await supabaseFetch(
+        env,
+        `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,thumb_r2_key,sort_order,status,rating,color_label,captured_at,exif,sharpness,bytes,updated_at,created_at&session_id=eq.${encodeURIComponent(sessionId)}&filename=ilike.${encodeURIComponent(escapedName)}&limit=5`
+      );
+    } catch (dupErr) {
+      if (!isSchemaError(dupErr)) throw dupErr;
+      existingRows = await supabaseFetch(
+        env,
+        `/rest/v1/cull_photos?select=id,session_id,filename,r2_key,sort_order,status,updated_at,created_at&session_id=eq.${encodeURIComponent(sessionId)}&filename=ilike.${encodeURIComponent(escapedName)}&limit=5`
+      );
+    }
     const duplicate = (Array.isArray(existingRows) ? existingRows : []).find(
       (r) => String(r.filename || '').trim().toLowerCase() === filename.trim().toLowerCase()
     );
