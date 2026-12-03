@@ -1326,6 +1326,10 @@ export function RecordRow({
   eventInvoiceHref,
   eventVendorInvoiceHref,
   eventVendorDeliveryHref,
+  eventCullSession = null,
+  eventCullHref = '/cull/',
+  findSessionCull = null,
+  buildSessionCullHref = null,
   onDelete,
   onViewLinks,
   armed = false,
@@ -1628,6 +1632,29 @@ export function RecordRow({
               <span>Prints</span>
             </button>
 
+            <a
+              className={actionClass(
+                eventCullSession
+                  ? (eventCullSession.total > 0 && eventCullSession.unflagged === 0 ? ' is-complete' : ' is-created')
+                  : ''
+              )}
+              href={eventCullHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={
+                eventCullSession
+                  ? `Open Cull (${eventCullSession.picked}/${eventCullSession.total} picked)`
+                  : 'Start Culling in /cull'
+              }
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span className="record-row-status-dot" aria-hidden="true" />
+              <span>Cull</span>
+              {eventCullSession && eventCullSession.total > 0 ? (
+                <span className="record-row-count">{eventCullSession.picked}/{eventCullSession.total}</span>
+              ) : null}
+            </a>
+
             <button
               type="button"
               className={`record-row-link-anchor${vendorSummaryStateClass} record-row-pill record-row-vendor-toggle`}
@@ -1651,10 +1678,29 @@ export function RecordRow({
                 const sDone = match?.delivery_done === true;
                 const coveredByShared = !match && sharedDeliveries.some((d) => d.delivery_done === true);
                 const createHref = buildSessionLinkHref ? buildSessionLinkHref(sid, session?.date || session?.eventDate || '') : eventLinkHref;
+                const sCull = findSessionCull ? findSessionCull(sid, match?.id || '') : null;
+                const sCullHref = buildSessionCullHref
+                  ? buildSessionCullHref(sid, sTitle, session?.date || session?.eventDate || '', match?.id || '')
+                  : eventCullHref;
+                const sCullState = sCull
+                  ? (sCull.total > 0 && sCull.unflagged === 0 ? ' is-complete' : ' is-created')
+                  : '';
                 return (
                   <div className="record-row-session-item" key={sid || `ses-${sIdx}`}>
                     <div className="record-row-session-meta"><strong>{sTitle}</strong><span>{sDate}</span></div>
                     <div className="record-row-session-actions">
+                      <a
+                        className={actionClass(sCullState)}
+                        href={sCullHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={sCull ? `Open Cull (${sCull.picked}/${sCull.total} picked)` : `Start Culling ${sTitle}`}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <span className="record-row-status-dot" aria-hidden="true" />
+                        <span>Cull</span>
+                        {sCull && sCull.total > 0 ? <span className="record-row-count">{sCull.picked}/{sCull.total}</span> : null}
+                      </a>
                       {match ? (
                         <button type="button" className={actionClass(sDone ? ' is-complete' : ' is-created')} onClick={(event) => { event.stopPropagation(); onViewLinks?.(match); }}>
                           <span className="record-row-status-dot" aria-hidden="true" /><span>{sDone ? 'Delivered' : 'Processing'}</span>

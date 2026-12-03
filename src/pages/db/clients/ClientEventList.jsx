@@ -3,6 +3,7 @@ import { clientEventRecordKey } from './clientEventHelpers.js';
 
 export function ClientEventList({
   records = [],
+  cullSessions = [],
   title,
   name,
   contact,
@@ -74,6 +75,7 @@ export function ClientEventList({
           <ClientEventRow
             key={clientEventRecordKey(row, index)}
             row={row}
+            cullSessions={cullSessions}
             index={index}
             title={title}
             name={name}

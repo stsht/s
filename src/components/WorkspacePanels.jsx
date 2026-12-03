@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { href: '/db/', label: 'Database' },
   { href: '/l/', label: 'Links', target: '_blank' },
   { href: '/inv/', label: 'Invoice', target: '_blank' },
+  { href: '/cull/', label: 'Cull', target: '_blank' },
 ];
 
 /**

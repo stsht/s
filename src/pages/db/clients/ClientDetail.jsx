@@ -45,7 +45,7 @@ function eventInvoicesForRow(row, invoices, client) {
     ));
 }
 
-export function ClientDetail({ client, invoices, deliveries, onDeleteClient, onEditClient, onDeleteRecord, onViewLinks, onRefresh, onClose }) {
+export function ClientDetail({ client, invoices, deliveries, cullSessions = [], onDeleteClient, onEditClient, onDeleteRecord, onViewLinks, onRefresh, onClose }) {
   const todayIso = useMemo(() => jakartaTodayISO(), []);
   const records = useMemo(() => {
     const baseRecords = buildClientRecords(client, invoices, deliveries, todayIso);
@@ -166,6 +166,7 @@ export function ClientDetail({ client, invoices, deliveries, onDeleteClient, onE
       </ClientHeader>
       <ClientEventList
         records={records}
+        cullSessions={cullSessions}
         title={title}
         name={name}
         contact={contact}

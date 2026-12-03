@@ -1918,6 +1918,32 @@ async function handleSave(request, env) {
     }
   }
 
+  // Best-effort auto-link: if a /cull session was started for this event
+  // before the gallery delivery link existed, stamp its delivery_id now.
+  if (isClientDelivery && eventKey && delivery?.id) {
+    try {
+      const sessionFilter = sessionId
+        ? `&booking_session_id=eq.${encodeURIComponent(sessionId)}`
+        : '&booking_session_id=is.null';
+      await supabaseFetch(
+        env,
+        `/rest/v1/cull_sessions?event_key=eq.${encodeURIComponent(eventKey)}&delivery_id=is.null${sessionFilter}`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            delivery_id: delivery.id,
+            updated_at: new Date().toISOString()
+          })
+        }
+      );
+    } catch (error) {
+      if (!isSchemaError(error)) {
+        console.warn('[deliveries-save] cull_sessions auto-link failed:', error?.message || error);
+      }
+    }
+  }
+
   if (eventColumnsMissing) {
     console.warn('[deliveries-save] event_date/event_key columns missing — apply db-migration-part-6.sql');
   }
@@ -2378,7 +2404,10 @@ async function handleDbSearch(request, env) {
   // Clients is derived from client records, invoices, and deliveries.
   const clients = buildClientSummaries(clientRows, allInvoices, allDeliveries, q);
 
-  return json({ ok: true, items, invoices: invoicesWithRelated, clients });
+  // Best-effort /cull session summaries so /db event rows can show live Cull status pills.
+  const cullSessions = await loadDbCullSessionSummaries(env).catch(() => []);
+
+  return json({ ok: true, items, invoices: invoicesWithRelated, clients, cullSessions });
 }
 
 
@@ -4997,46 +5026,90 @@ async function loadCullPhotosForSession(env, sessionId) {
   }
 }
 
-async function handleCullSessionsGet(request, env) {
-  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
-  try {
-    await maybeSweepExpiredCullPreviews(env);
-    let sessions = [];
-    let statsBySession = new Map();
-    let upgradeMigrationMissing = false;
+const CULL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-    const deliveriesPromise = supabaseFetch(
+function normalizeCullUuid(value) {
+  const s = String(value || '').trim();
+  return CULL_UUID_RE.test(s) ? s : null;
+}
+
+function normalizeCullSessionRow(s, st = null) {
+  const stats = st || { total: 0, picked: 0, rejected: 0, unflagged: 0, previews: 0, bytes: 0 };
+  return {
+    id: String(s.id),
+    title: String(s.title || ''),
+    delivery_id: s.delivery_id || null,
+    client_id: s.client_id || null,
+    invoice_id: s.invoice_id || null,
+    event_key: s.event_key || null,
+    booking_session_id: s.booking_session_id || null,
+    last_filename: s.last_filename || null,
+    missing_count: s.missing_count === undefined ? null : Number(s.missing_count || 0),
+    previews_expire_at: s.previews_expire_at || null,
+    previews_cleared_at: s.previews_cleared_at || null,
+    created_at: s.created_at || null,
+    updated_at: s.updated_at || null,
+    total: Number(stats.total || 0),
+    picked: Number(stats.picked || 0),
+    rejected: Number(stats.rejected || 0),
+    unflagged: Number(stats.unflagged || 0),
+    previews: Number(stats.previews || 0),
+    bytes: Number(stats.bytes || 0),
+    ...(stats.filenames ? { filenames: stats.filenames } : {})
+  };
+}
+
+async function fetchCullSessionsAndStats(env) {
+  let sessions = [];
+  let statsBySession = new Map();
+  let upgradeMigrationMissing = false;
+  let linkMigrationMissing = false;
+
+  const loadStats = async () => {
+    const statRows = await supabaseFetch(
       env,
-      '/rest/v1/deliveries?select=id,folder_name,client_name,event_date&order=created_at.desc&limit=80'
-    ).catch(() => []);
+      '/rest/v1/cull_session_stats?select=session_id,total,picked,rejected,unflagged,previews,bytes'
+    );
+    for (const row of (Array.isArray(statRows) ? statRows : [])) {
+      const sid = String(row.session_id || '');
+      if (!sid) continue;
+      statsBySession.set(sid, {
+        total: Number(row.total || 0),
+        picked: Number(row.picked || 0),
+        rejected: Number(row.rejected || 0),
+        unflagged: Number(row.unflagged || 0),
+        previews: Number(row.previews || 0),
+        bytes: Number(row.bytes || 0)
+      });
+    }
+  };
 
+  try {
+    const [sessRows] = await Promise.all([
+      supabaseFetch(
+        env,
+        '/rest/v1/cull_sessions?select=id,title,delivery_id,client_id,invoice_id,event_key,booking_session_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&order=updated_at.desc'
+      ),
+      loadStats()
+    ]);
+    sessions = Array.isArray(sessRows) ? sessRows : [];
+  } catch (error) {
+    if (!isSchemaError(error)) throw error;
+    statsBySession = new Map();
     try {
-      const [sessRows, statRows] = await Promise.all([
+      linkMigrationMissing = true;
+      const [sessRows] = await Promise.all([
         supabaseFetch(
           env,
           '/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&order=updated_at.desc'
         ),
-        supabaseFetch(
-          env,
-          '/rest/v1/cull_session_stats?select=session_id,total,picked,rejected,unflagged,previews,bytes'
-        )
+        loadStats()
       ]);
       sessions = Array.isArray(sessRows) ? sessRows : [];
-      for (const row of (Array.isArray(statRows) ? statRows : [])) {
-        const sid = String(row.session_id || '');
-        if (!sid) continue;
-        statsBySession.set(sid, {
-          total: Number(row.total || 0),
-          picked: Number(row.picked || 0),
-          rejected: Number(row.rejected || 0),
-          unflagged: Number(row.unflagged || 0),
-          previews: Number(row.previews || 0),
-          bytes: Number(row.bytes || 0)
-        });
-      }
-    } catch (error) {
-      if (!isSchemaError(error)) throw error;
+    } catch (error2) {
+      if (!isSchemaError(error2)) throw error2;
       upgradeMigrationMissing = true;
+      linkMigrationMissing = true;
       const [sessRows, photoStats] = await Promise.all([
         supabaseFetch(
           env,
@@ -5060,41 +5133,230 @@ async function handleCullSessionsGet(request, env) {
         if (row.filename) st.filenames.push(String(row.filename));
       }
     }
+  }
 
-    const deliveries = await deliveriesPromise;
-    const items = sessions.map((s) => {
-      const st = statsBySession.get(String(s.id)) || {
-        total: 0, picked: 0, rejected: 0, unflagged: 0, previews: 0, bytes: 0, filenames: []
-      };
-      return {
-        id: String(s.id),
-        title: String(s.title || ''),
-        delivery_id: s.delivery_id || null,
-        last_filename: s.last_filename || null,
-        missing_count: s.missing_count === undefined ? null : Number(s.missing_count || 0),
-        previews_expire_at: s.previews_expire_at || null,
-        previews_cleared_at: s.previews_cleared_at || null,
-        created_at: s.created_at || null,
-        updated_at: s.updated_at || null,
-        total: st.total,
-        picked: st.picked,
-        rejected: st.rejected,
-        unflagged: st.unflagged,
-        previews: st.previews,
-        bytes: st.bytes,
-        ...(st.filenames ? { filenames: st.filenames } : {})
-      };
+  return {
+    items: sessions.map((s) => normalizeCullSessionRow(s, statsBySession.get(String(s.id)))),
+    upgradeMigrationMissing,
+    linkMigrationMissing
+  };
+}
+
+async function loadDbCullSessionSummaries(env) {
+  try {
+    const { items } = await fetchCullSessionsAndStats(env);
+    return items.map((s) => ({
+      id: s.id,
+      title: s.title,
+      delivery_id: s.delivery_id,
+      client_id: s.client_id,
+      invoice_id: s.invoice_id,
+      event_key: s.event_key,
+      booking_session_id: s.booking_session_id,
+      total: s.total,
+      picked: s.picked,
+      rejected: s.rejected,
+      unflagged: s.unflagged,
+      updated_at: s.updated_at
+    }));
+  } catch (error) {
+    if (isSchemaError(error)) return [];
+    throw error;
+  }
+}
+
+function buildReadyCullEvents(invoices, deliveries, existingSessions) {
+  const existingDeliveryIds = new Set();
+  const existingEventSessionKeys = new Set();
+  const existingInvoiceSingle = new Set();
+  for (const s of (Array.isArray(existingSessions) ? existingSessions : [])) {
+    if (s.delivery_id) existingDeliveryIds.add(String(s.delivery_id));
+    if (s.event_key) {
+      existingEventSessionKeys.add(`${String(s.event_key)}::${String(s.booking_session_id || '')}`);
+    }
+    if (s.invoice_id && !s.booking_session_id) {
+      existingInvoiceSingle.add(String(s.invoice_id));
+    }
+  }
+
+  const clientDeliveries = (Array.isArray(deliveries) ? deliveries : []).filter((d) => {
+    const title = String(d?.client_title || '').trim();
+    return Boolean(title);
+  });
+
+  const deliveriesByEventKey = new Map();
+  const deliveryById = new Map();
+  for (const d of clientDeliveries) {
+    deliveryById.set(String(d.id), d);
+    const ek = String(d.event_key || '').trim();
+    if (ek) {
+      if (!deliveriesByEventKey.has(ek)) deliveriesByEventKey.set(ek, []);
+      deliveriesByEventKey.get(ek).push(d);
+    }
+  }
+
+  const coveredDeliveryIds = new Set();
+  const seenCandidateKeys = new Set();
+  const candidates = [];
+
+  for (const inv of (Array.isArray(invoices) ? invoices : [])) {
+    const data = (inv?.invoice_data && typeof inv.invoice_data === 'object') ? inv.invoice_data : {};
+    const invType = String(inv?.invoice_type || data.invoiceType || '').trim().toLowerCase();
+    if (invType === 'vendor') continue;
+
+    const invId = String(inv.id || '').trim();
+    const evKey = String(inv.event_key || data.event_key || invId).trim();
+    const clientName = String(inv.client_name || data.clientName || 'Untitled Event').trim();
+    const clientTitle = String(inv.client_title || data.clientTitle || '').trim();
+    const contact = String(inv.client_contact || data.clientContact || '').trim();
+    const clientId = normalizeCullUuid(inv.client_id);
+    const linkedDeliveries = deliveriesByEventKey.get(evKey) || [];
+    const directDelivery = data.delivery_id ? deliveryById.get(String(data.delivery_id)) || null : null;
+    if (directDelivery) coveredDeliveryIds.add(String(directDelivery.id));
+    for (const d of linkedDeliveries) coveredDeliveryIds.add(String(d.id));
+
+    const bookingSessions = Array.isArray(data.sessions) ? data.sessions.filter((s) => s && (s.id || s.title || s.name || s.date || s.eventDate)) : [];
+    if (bookingSessions.length > 0) {
+      bookingSessions.forEach((bs, idx) => {
+        const bsid = String(bs.id || '').trim();
+        const sTitle = String(bs.title || bs.name || `Session ${idx + 1}`).trim();
+        const sDate = String(bs.date || bs.eventDate || inv.event_date || '').trim() || null;
+        const matchDelivery = linkedDeliveries.find((d) => bsid && String(d.session_id || '') === bsid) || null;
+        const compositeKey = `${evKey}::${bsid}`;
+        if (seenCandidateKeys.has(compositeKey)) return;
+        seenCandidateKeys.add(compositeKey);
+        if (existingEventSessionKeys.has(compositeKey)) return;
+        if (matchDelivery?.id && existingDeliveryIds.has(String(matchDelivery.id))) return;
+        candidates.push({
+          key: compositeKey,
+          title: `${clientName} · ${sTitle}`,
+          client_name: clientName,
+          client_title: clientTitle,
+          contact,
+          event_date: sDate,
+          event_key: evKey,
+          booking_session_id: bsid || null,
+          session_label: sTitle,
+          invoice_id: invId || null,
+          client_id: clientId,
+          delivery_id: matchDelivery?.id ? String(matchDelivery.id) : null
+        });
+      });
+    } else {
+      const matchDelivery = directDelivery || linkedDeliveries[0] || null;
+      const compositeKey = `${evKey}::`;
+      if (seenCandidateKeys.has(compositeKey)) continue;
+      seenCandidateKeys.add(compositeKey);
+      if (existingEventSessionKeys.has(compositeKey)) continue;
+      if (invId && existingInvoiceSingle.has(invId)) continue;
+      if (matchDelivery?.id && existingDeliveryIds.has(String(matchDelivery.id))) continue;
+      candidates.push({
+        key: compositeKey,
+        title: String(matchDelivery?.folder_name || clientName).trim(),
+        client_name: clientName,
+        client_title: clientTitle,
+        contact,
+        event_date: String(inv.event_date || matchDelivery?.event_date || '').trim() || null,
+        event_key: evKey,
+        booking_session_id: null,
+        session_label: null,
+        invoice_id: invId || null,
+        client_id: clientId,
+        delivery_id: matchDelivery?.id ? String(matchDelivery.id) : null
+      });
+    }
+  }
+
+  for (const d of clientDeliveries) {
+    const did = String(d.id || '').trim();
+    if (!did || coveredDeliveryIds.has(did) || existingDeliveryIds.has(did)) continue;
+    const evKey = String(d.event_key || did).trim();
+    const bsid = String(d.session_id || '').trim();
+    const compositeKey = `${evKey}::${bsid}`;
+    if (seenCandidateKeys.has(compositeKey) || existingEventSessionKeys.has(compositeKey)) continue;
+    seenCandidateKeys.add(compositeKey);
+    candidates.push({
+      key: compositeKey,
+      title: String(d.folder_name || d.client_name || 'Untitled Event').trim(),
+      client_name: String(d.client_name || '').trim(),
+      client_title: String(d.client_title || '').trim(),
+      contact: String(d.client_contact || '').trim(),
+      event_date: d.event_date || null,
+      event_key: evKey,
+      booking_session_id: bsid || null,
+      session_label: null,
+      invoice_id: null,
+      client_id: normalizeCullUuid(d.client_id),
+      delivery_id: did
     });
+  }
+
+  // Sort by proximity to today (Jakarta UTC+7): today/upcoming within 7d first,
+  // then recent past within 30d, then later upcoming, then older/no-date.
+  const nowJakartaMs = Date.now() + 7 * 3600 * 1000;
+  const todayIso = new Date(nowJakartaMs).toISOString().slice(0, 10);
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+
+  const scoreEvent = (ev) => {
+    if (!ev.event_date || !/^\d{4}-\d{2}-\d{2}$/.test(ev.event_date)) return 100000;
+    const diffDays = Math.round((Date.parse(`${ev.event_date}T00:00:00Z`) - todayMs) / 86400000);
+    if (diffDays >= 0 && diffDays <= 7) return diffDays;                  // 0..7 (today / this week)
+    if (diffDays < 0 && diffDays >= -30) return 10 + Math.abs(diffDays);  // 11..40 (recent shoots)
+    if (diffDays > 7) return 100 + diffDays;                              // upcoming later
+    return 1000 + Math.abs(diffDays);                                     // older past
+  };
+
+  candidates.sort((a, b) => scoreEvent(a) - scoreEvent(b));
+  return candidates.slice(0, 24);
+}
+
+async function handleCullSessionsGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    await maybeSweepExpiredCullPreviews(env);
+
+    const deliveriesPromise = supabaseFetch(
+      env,
+      '/rest/v1/deliveries?select=id,client_id,client_name,client_title,client_contact,folder_name,event_date,event_key,session_id,delivery_done,created_at&order=created_at.desc&limit=120'
+    ).catch(() =>
+      supabaseFetch(
+        env,
+        '/rest/v1/deliveries?select=id,folder_name,client_name,event_date&order=created_at.desc&limit=80'
+      ).catch(() => [])
+    );
+
+    const invoicesPromise = supabaseFetch(
+      env,
+      '/rest/v1/invoices?select=id,client_id,client_name,client_title,client_contact,event_date,event_key,invoice_type,invoice_data,updated_at&order=updated_at.desc&limit=120'
+    ).catch(() => []);
+
+    const [{ items, upgradeMigrationMissing, linkMigrationMissing }, deliveries, invoices] = await Promise.all([
+      fetchCullSessionsAndStats(env),
+      deliveriesPromise,
+      invoicesPromise
+    ]);
+
     const events = (Array.isArray(deliveries) ? deliveries : []).map((d) => ({
       id: String(d.id),
       title: String(d.folder_name || d.client_name || 'Untitled Event').trim(),
       client_name: String(d.client_name || '').trim(),
-      event_date: d.event_date || null
+      event_date: d.event_date || null,
+      event_key: d.event_key || null,
+      client_id: d.client_id || null
     }));
-    return json({ ok: true, sessions: items, events, upgradeMigrationMissing });
+
+    const readyEvents = buildReadyCullEvents(invoices, deliveries, items);
+    return json({
+      ok: true,
+      sessions: items,
+      events,
+      readyEvents,
+      upgradeMigrationMissing,
+      linkMigrationMissing
+    });
   } catch (error) {
     if (isSchemaError(error)) {
-      return json({ ok: true, sessions: [], events: [], migrationMissing: true });
+      return json({ ok: true, sessions: [], events: [], readyEvents: [], migrationMissing: true });
     }
     return json({ error: error?.message || 'Could not load culling sessions.' }, 500);
   }
@@ -5105,36 +5367,85 @@ async function handleCullSessionCreate(request, env) {
   try {
     const body = await request.json().catch(() => ({}));
     const title = String(body.title || '').trim().slice(0, 180);
-    const deliveryId = String(body.deliveryId || '').trim() || null;
+    const deliveryId = normalizeCullUuid(body.deliveryId);
+    const clientId = normalizeCullUuid(body.clientId);
+    const invoiceId = normalizeCullUuid(body.invoiceId);
+    const eventKey = String(body.eventKey || '').trim().slice(0, 80) || null;
+    const bookingSessionId = String(body.bookingSessionId || '').trim().slice(0, 80) || null;
     if (!title) return json({ error: 'Event name is required.' }, 400);
-    const inserted = await supabaseFetch(env, '/rest/v1/cull_sessions', {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({
+
+    // Idempotent check: if a session already exists for this (event_key, booking_session_id)
+    // or delivery_id, return it instead of creating a duplicate.
+    if (eventKey || deliveryId) {
+      try {
+        let existingRows = [];
+        if (eventKey) {
+          const bsidFilter = bookingSessionId
+            ? `&booking_session_id=eq.${encodeURIComponent(bookingSessionId)}`
+            : '&booking_session_id=is.null';
+          existingRows = await supabaseFetch(
+            env,
+            `/rest/v1/cull_sessions?select=id,title,delivery_id,client_id,invoice_id,event_key,booking_session_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&event_key=eq.${encodeURIComponent(eventKey)}${bsidFilter}&limit=1`
+          );
+        }
+        if ((!Array.isArray(existingRows) || !existingRows.length) && deliveryId) {
+          existingRows = await supabaseFetch(
+            env,
+            `/rest/v1/cull_sessions?select=id,title,delivery_id,client_id,invoice_id,event_key,booking_session_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=1`
+          );
+        }
+        const existing = Array.isArray(existingRows) ? existingRows[0] : existingRows;
+        if (existing?.id) {
+          if (deliveryId && !existing.delivery_id) {
+            await supabaseFetch(env, `/rest/v1/cull_sessions?id=eq.${encodeURIComponent(existing.id)}`, {
+              method: 'PATCH',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify({ delivery_id: deliveryId, updated_at: new Date().toISOString() })
+            }).catch(() => {});
+            existing.delivery_id = deliveryId;
+          }
+          return json({
+            ok: true,
+            existing: true,
+            session: normalizeCullSessionRow(existing)
+          });
+        }
+      } catch (err) {
+        if (!isSchemaError(err)) throw err;
+      }
+    }
+
+    let inserted;
+    try {
+      const payload = {
         title,
-        delivery_id: deliveryId
-      })
-    });
+        delivery_id: deliveryId,
+        ...(clientId ? { client_id: clientId } : {}),
+        ...(invoiceId ? { invoice_id: invoiceId } : {}),
+        ...(eventKey ? { event_key: eventKey } : {}),
+        ...(bookingSessionId ? { booking_session_id: bookingSessionId } : {})
+      };
+      inserted = await supabaseFetch(env, '/rest/v1/cull_sessions', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payload)
+      });
+    } catch (err) {
+      if (!isSchemaError(err)) throw err;
+      inserted = await supabaseFetch(env, '/rest/v1/cull_sessions', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          title,
+          delivery_id: deliveryId
+        })
+      });
+    }
+
     const row = Array.isArray(inserted) ? inserted[0] : inserted;
     return json({
       ok: true,
-      session: {
-        id: String(row.id),
-        title: String(row.title || title),
-        delivery_id: row.delivery_id || null,
-        last_filename: null,
-        missing_count: 0,
-        previews_expire_at: null,
-        previews_cleared_at: null,
-        created_at: row.created_at || null,
-        updated_at: row.updated_at || null,
-        total: 0,
-        picked: 0,
-        rejected: 0,
-        unflagged: 0,
-        previews: 0,
-        bytes: 0
-      }
+      session: normalizeCullSessionRow({ ...row, title: row?.title || title })
     });
   } catch (error) {
     return json({ error: error?.message || 'Could not create culling session.' }, 500);
@@ -5169,17 +5480,26 @@ async function handleCullPhotosGet(request, env) {
     try {
       const sessionRows = await supabaseFetch(
         env,
-        `/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&id=eq.${encodeURIComponent(sessionId)}&limit=1`
+        `/rest/v1/cull_sessions?select=id,title,delivery_id,client_id,invoice_id,event_key,booking_session_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&id=eq.${encodeURIComponent(sessionId)}&limit=1`
       );
       session = Array.isArray(sessionRows) ? sessionRows[0] : sessionRows;
     } catch (error) {
       if (!isSchemaError(error)) throw error;
-      upgradeMigrationMissing = true;
-      const sessionRows = await supabaseFetch(
-        env,
-        `/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,created_at,updated_at&id=eq.${encodeURIComponent(sessionId)}&limit=1`
-      );
-      session = Array.isArray(sessionRows) ? sessionRows[0] : sessionRows;
+      try {
+        const sessionRows = await supabaseFetch(
+          env,
+          `/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,missing_count,previews_expire_at,previews_cleared_at,created_at,updated_at&id=eq.${encodeURIComponent(sessionId)}&limit=1`
+        );
+        session = Array.isArray(sessionRows) ? sessionRows[0] : sessionRows;
+      } catch (error2) {
+        if (!isSchemaError(error2)) throw error2;
+        upgradeMigrationMissing = true;
+        const sessionRows = await supabaseFetch(
+          env,
+          `/rest/v1/cull_sessions?select=id,title,delivery_id,last_filename,created_at,updated_at&id=eq.${encodeURIComponent(sessionId)}&limit=1`
+        );
+        session = Array.isArray(sessionRows) ? sessionRows[0] : sessionRows;
+      }
     }
     if (!session?.id) return json({ error: 'Session not found.' }, 404);
     const loaded = await loadCullPhotosForSession(env, session.id);
@@ -5191,6 +5511,10 @@ async function handleCullPhotosGet(request, env) {
         id: String(session.id),
         title: String(session.title || ''),
         delivery_id: session.delivery_id || null,
+        client_id: session.client_id || null,
+        invoice_id: session.invoice_id || null,
+        event_key: session.event_key || null,
+        booking_session_id: session.booking_session_id || null,
         last_filename: session.last_filename || null,
         missing_count: session.missing_count === undefined ? null : Number(session.missing_count || 0),
         previews_expire_at: session.previews_expire_at || null,

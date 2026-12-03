@@ -126,6 +126,7 @@ export function DatabaseRightPanel({
           client={selectedClient}
           invoices={invoices}
           deliveries={data?.items || []}
+          cullSessions={data?.cullSessions || []}
           onDeleteClient={deleteClient}
           onEditClient={(clientRow) => {
             if (!clientRow) return;

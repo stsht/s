@@ -86,19 +86,30 @@ export function DatabasePage() {
       active="/db/"
       showNav={false}
       pills={
-        <Segmented
-          value={tab}
-          onChange={(next) => {
-            refetch();
-            if (next !== tab) {
-              setTab(next);
-              setSelected(null);
-              setMobileView('left');
-            }
-          }}
-          options={tabs}
-          ariaLabel="Database section"
-        />
+        <div className="db-pills-row">
+          <Segmented
+            value={tab}
+            onChange={(next) => {
+              refetch();
+              if (next !== tab) {
+                setTab(next);
+                setSelected(null);
+                setMobileView('left');
+              }
+            }}
+            options={tabs}
+            ariaLabel="Database section"
+          />
+          <a
+            className="db-cull-shortcut"
+            href="/cull/"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open Photo Culling Workspace"
+          >
+            Cull
+          </a>
+        </div>
       }
       left={left}
       right={right}
