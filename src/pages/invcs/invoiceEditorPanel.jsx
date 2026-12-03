@@ -150,6 +150,17 @@ export function EditorPanel(props) {
                             placeholder="Optional session notes"
                           />
                         </label>
+                        {props.sessions.length > 1 && props.removeSession ? (
+                          <div className="invoice-session-actions">
+                            <button
+                              type="button"
+                              className="ghost-button compact danger-ghost-button"
+                              onClick={() => props.removeSession(session.id)}
+                            >
+                              <TrashIcon /> Remove Session
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
                     </details>
                   ))}
@@ -299,10 +310,20 @@ export function EditorPanel(props) {
                           <button type="button" aria-label="Increase quantity" onClick={() => props.updateItem(item.id, { qty: Math.max(1, Math.round(Number(item.qty) || 1) + 1) })}>+</button>
                         </span>
                       </div>
-                      <div className="package-price-readonly" aria-label="Package price">
-                        <span>Price</span>
-                        <strong>{rupiah(item.price)}</strong>
-                      </div>
+                      <label className="package-price-editable" aria-label="Package price">
+                        <span>Price (Rp)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="50000"
+                          value={item.price ?? 0}
+                          onFocus={selectAllIfZero}
+                          onChange={(event) => {
+                            const parsed = parseMoneyInput(event.target.value);
+                            props.updateItem(item.id, { price: Math.max(0, Math.round(parsed || 0)) });
+                          }}
+                        />
+                      </label>
                       <button className="icon-danger-button" type="button" aria-label="Delete package row" title="Delete row" onClick={() => props.removeItem(item.id)}>
                         <TrashIcon />
                       </button>
