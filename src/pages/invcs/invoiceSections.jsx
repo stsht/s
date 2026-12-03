@@ -107,7 +107,7 @@ export function LockedDetails({ mode, title, clientName, contact, venue, eventDa
 // is settled in full, paid_amount = grand total, and balance_due = 0.
 // The single editable timestamp feeds both the operator recap and the
 // JPG summary line.
-export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidMethod = 'transfer', setPaidMethod, paidAtDate, setPaidAtDate, paidAtTime, setPaidAtTime }) {
+export function PaidSummary({ totals, balanceDue, hasDeposits = false, paidConfirmed, setPaidConfirmed, paidMethod = 'transfer', setPaidMethod, paidAtDate, setPaidAtDate, paidAtTime, setPaidAtTime }) {
   const isCash = paidMethod === 'cash';
   return (
     <Fieldset title="Mark as Paid">
@@ -159,8 +159,8 @@ export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidMetho
         <div className="dp-total-row"><span>Grand Total</span><strong>{rupiah(totals.grandTotal)}</strong></div>
         {paidConfirmed ? (
           <div className="dp-total-row paid-in-full-row">
-            <span>{isCash ? 'Cash Payment ·' : 'Fully Paid on'} {prettyDateTime(paidAtDate, paidAtTime)}</span>
-            <strong>{rupiah(totals.grandTotal)}</strong>
+            <span>{isCash ? 'Cash' : 'Transfer'} · {prettyDateTime(paidAtDate, paidAtTime).replace(' \u2022 ', ', ')}</span>
+            <strong>{rupiah(hasDeposits ? balanceDue : totals.grandTotal)}</strong>
           </div>
         ) : null}
         <div className="dp-total-row dp-total-balance"><span>Balance Due</span><strong>{rupiah(0)}</strong></div>

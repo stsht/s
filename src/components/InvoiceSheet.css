@@ -72,7 +72,8 @@
 .line-discount-label small{display:block;margin-top:5px;font-style:italic;color:#777;line-height:1.45}
 .line-row .line-discount-amount{font-size:0.8125rem;font-weight:800;color:#777}
 .summary-box{width:min(100%,380px);margin:14px var(--invoice-page-margin) 0 auto;border:1px solid #edf0f5;border-radius:20px;padding:13px 15px;background:#fff}
-.summary-box p{display:flex;justify-content:space-between;margin:0 0 12px;color:#777}
+.summary-box p{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0 0 12px;color:#777}
+.summary-box p strong{white-space:nowrap;flex-shrink:0}
 .summary-box p:last-child{margin-bottom:0}
 .summary-box .grand{padding-top:12px;border-top:1px dashed #dbe3ee;color:#1f1a17;font-size:1.125rem}
 .summary-box .grand strong{font-weight:900}
@@ -238,7 +239,7 @@
 .invoice-export-host .line-row .line-discount-amount{font-size:2.0625rem}
 .invoice-export-host .line-row--has-discount{row-gap:0}
 .invoice-export-host .summary-box{width:min(100%,1140px);margin:42px var(--invoice-page-margin) 0 auto;border-width:3px;border-radius:60px;padding:39px 45px}
-.invoice-export-host .summary-box p{margin:0 0 36px;font-size:2.4375rem}
+.invoice-export-host .summary-box p{gap:36px;margin:0 0 36px;font-size:2.4375rem}
 .invoice-export-host .summary-box p strong{font-size:2.4375rem}
 .invoice-export-host .summary-box .grand{padding-top:36px;border-top-width:3px;font-size:3.375rem}
 .invoice-export-host .summary-box .grand strong{font-size:3.375rem;font-weight:900}
@@ -266,22 +267,23 @@
  * Balance Due line sits just under Grand Total. Both are <p> children
  * of .summary-box so they inherit the existing flex (label-left,
  * amount-right) layout and the export-host font scaling automatically. */
-.summary-box .deposit-paid span{color:#777}
+.summary-box .deposit-paid span{color:#777;white-space:nowrap}
 .summary-box .deposit-paid strong{color:#1f1a17}
 .summary-box .paid-in-full-row{
   color:#1f1a17;
   font-weight:800;
 }
 .summary-box .paid-in-full-row span{
-  max-width:58%;
   color:#1f1a17;
+  white-space:nowrap;
 }
 .summary-box .paid-in-full-row strong{
   color:#1f1a17;
   font-weight:900;
 }
-.summary-box .balance-due{color:#1f1a17;font-weight:800}
+.summary-box .balance-due{padding-top:12px;border-top:1px dashed #dbe3ee;color:#1f1a17;font-weight:800}
 .summary-box .balance-due strong{font-weight:900}
+.invoice-export-host .summary-box .balance-due{padding-top:36px;border-top-width:3px}
 
 /* ---- Generated JPG: Paid receipt stamp ----
  * Replaces the QR/bank block + deposit-due caption in the payment box

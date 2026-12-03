@@ -395,16 +395,18 @@ function PublicInvoiceDocument({ invoice }) {
       </section>
       <section className="summary-box">
         <p><span>Subtotal</span><strong>{rupiah(subtotal)}</strong></p>
-        <p><span>Discount</span><strong>{rupiah(discount)}</strong></p>
+        {Number(discount) > 0 ? (
+          <p><span>Discount</span><strong>-{rupiah(discount)}</strong></p>
+        ) : null}
+        <p className="grand"><span>Grand Total</span><strong>{rupiah(grandTotal)}</strong></p>
         {paidDeposits.map((payment, index) => (
           <p className="deposit-paid" key={payment.id || index}>
-            <span>Deposit Paid on {prettyDateTime(payment.paidAtDate, payment.paidAtTime)}</span>
+            <span>Deposit · {payment.paidAtTime ? `${prettyDate(payment.paidAtDate)}, ${String(payment.paidAtTime).trim()}` : prettyDate(payment.paidAtDate)}</span>
             <strong>{rupiah(payment.amount)}</strong>
           </p>
         ))}
-        <p className="grand"><span>Grand Total</span><strong>{rupiah(grandTotal)}</strong></p>
         {status === 'paid' && paidReceipt.paid !== false ? (
-          <p className="paid-in-full-row"><span>{String(paidReceipt.method || '').toLowerCase() === 'cash' ? 'Cash Payment ·' : (paidDeposits.length ? 'Full Payment on' : 'Fully Paid on')} {prettyDateTime(paidReceipt.paidAtDate || invoice?.invoice_date, paidReceipt.paidAtDate ? paidReceipt.paidAtTime : '')}</span><strong>{rupiah(paidDeposits.length ? remainingPaid : grandTotal)}</strong></p>
+          <p className="paid-in-full-row"><span>{String(paidReceipt.method || '').toLowerCase() === 'cash' ? 'Cash' : 'Transfer'} · {paidReceipt.paidAtDate && paidReceipt.paidAtTime ? `${prettyDate(paidReceipt.paidAtDate)}, ${String(paidReceipt.paidAtTime).trim()}` : prettyDate(paidReceipt.paidAtDate || invoice?.invoice_date)}</span><strong>{rupiah(paidDeposits.length ? remainingPaid : grandTotal)}</strong></p>
         ) : null}
         {status === 'deposit' ? (
           <p className="balance-due"><span>Balance Due</span><strong>{rupiah(invoice?.balance_due)}</strong></p>
