@@ -65,6 +65,7 @@ function readSession(key) {
 export function PasswordGate({ title, children }) {
   const key = useMemo(() => sessionKey(), []);
   const [unlocked, setUnlocked] = useState(false);
+  const [hasUnlockedOnce, setHasUnlockedOnce] = useState(false);
   const [sessionExpiresAt, setSessionExpiresAt] = useState(0);
   const lockInProgressRef = useRef(false);
   // Probe the HttpOnly cookie on every private-page mount, even when
@@ -424,15 +425,21 @@ export function PasswordGate({ title, children }) {
   // While the cookie probe is in flight, render nothing. This is
   // brief on a fast network and avoids a flash of the gate UI when
   // the user already has a valid shared session in another tab.
+  useEffect(() => {
+    if (unlocked) setHasUnlockedOnce(true);
+  }, [unlocked]);
+
   if (checking) return null;
   if (unlocked) return children;
 
   const locked = lockUntil > 0 && lockSeconds > 0;
   const visibleStatus = locked ? `Too many attempts. Try again in ${lockSeconds}s.` : status;
+  const isReauthOverlay = hasUnlockedOnce;
 
-  return (
+  const gateContent = (
     <main
       className={`gate-page ${revealed ? 'is-revealed' : 'is-splash'}`}
+      style={isReauthOverlay ? { position: 'fixed', inset: 0, zIndex: 99999 } : undefined}
       onClick={handleReveal}
     >
       <GlobalBackground />
@@ -501,4 +508,14 @@ export function PasswordGate({ title, children }) {
       </form>
     </main>
   );
+
+  if (isReauthOverlay) {
+    return (
+      <>
+        {children}
+        {gateContent}
+      </>
+    );
+  }
+  return gateContent;
 }

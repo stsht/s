@@ -77,6 +77,8 @@ export function ClientHeader({ name, onRefresh, onEdit, onDelete, onClose, child
               className="client-overflow-item is-danger"
               onClick={() => {
                 setMenuOpen(false);
+                const label = client?.client_name || client?.name || 'this client';
+                if (!window.confirm(`Delete ${label} and ALL their invoices, deliveries, and payment proofs? This cannot be undone.`)) return;
                 onDelete?.();
               }}
             >
