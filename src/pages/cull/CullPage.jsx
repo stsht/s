@@ -390,11 +390,11 @@ export function CullPage() {
         setCurrentPhotoId(null);
       }
       setCompareRightId(null);
-    } catch (err) {
-      setError(err?.message || 'Could not load photos.');
       try {
         window.history.replaceState(null, '', `/cull/?session=${encodeURIComponent(sess.id)}`);
       } catch {}
+    } catch (err) {
+      setError(err?.message || 'Could not load photos.');
     } finally {
       setLoadingPhotos(false);
     }
