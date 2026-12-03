@@ -3974,9 +3974,33 @@ async function handlePublicPaymentProofsGet(request, env) {
     const auth = await authorizePublicPaymentProofRequest(request, env, url.searchParams.get('slug') || '');
     if (auth.error) return auth.error;
     const proofs = await loadPublicPaymentProofRows(env, auth.delivery, auth.invoice);
+    const invData = auth.invoice?.invoice_data && typeof auth.invoice.invoice_data === 'object' ? auth.invoice.invoice_data : {};
+    const paidReceipt = invData.paidReceipt && typeof invData.paidReceipt === 'object' ? invData.paidReceipt : null;
+    let cashPayment = null;
+    if (
+      String(auth.invoice?.status || '').toLowerCase() === 'paid'
+      && paidReceipt
+      && paidReceipt.paid !== false
+      && String(paidReceipt.method || '').toLowerCase() === 'cash'
+    ) {
+      const grandTotal = Math.max(0, Math.round(Number(auth.invoice.grand_total || auth.invoice.total || auth.invoice.price || 0)));
+      const deposits = Array.isArray(invData.depositPayments) ? invData.depositPayments : [];
+      const paidDepSum = deposits
+        .filter((d) => d && d.paid)
+        .reduce((sum, d) => sum + Math.max(0, Math.round(Number(d.amount) || 0)), 0);
+      const cashAmount = paidDepSum > 0 ? Math.max(0, grandTotal - paidDepSum) : grandTotal;
+      cashPayment = {
+        amount: cashAmount,
+        payment_date: String(paidReceipt.paidAtDate || auth.invoice.invoice_date || '').slice(0, 10),
+        payment_time: String(paidReceipt.paidAtTime || '').slice(0, 5),
+        method: 'cash',
+        status: 'confirmed'
+      };
+    }
     return json({
       ok: true,
       ask_open: invoiceHasActivePaymentRequest(auth.invoice),
+      cash_payment: cashPayment,
       proofs: proofs.map((proof) => ({
         ...sanitizePublicPaymentProof(proof),
         current_request: paymentProofIsForCurrentAsk(proof, auth.invoice)
