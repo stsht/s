@@ -1,7 +1,7 @@
 const CHANNEL_NAME = 'starshots-db-sync';
 const STORAGE_KEY = 'ss:db-sync';
 
-+export function notifyDbRefresh(source = '') {
+export function notifyDbRefresh(source = '') {
   if (typeof window === 'undefined') return;
   const payload = { type: 'db-refresh', source, at: Date.now() };
   try {
@@ -19,19 +19,19 @@ const STORAGE_KEY = 'ss:db-sync';
   } catch {}
 }
 
-+export function subscribeDbRefresh(callback) {
+export function subscribeDbRefresh(callback) {
   if (typeof window === 'undefined' || typeof callback !== 'function') return () => {};
   let channel = null;
   let lastTriggerAt = 0;
 
-+  const trigger = () => {
+  const trigger = () => {
     const now = Date.now();
     if (now - lastTriggerAt < 400) return;
     lastTriggerAt = now;
     callback();
   };
 
-+  try {
+  try {
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(CHANNEL_NAME);
       channel.addEventListener('message', (event) => {
@@ -40,12 +40,12 @@ const STORAGE_KEY = 'ss:db-sync';
     }
   } catch {}
 
-+  const onStorage = (event) => {
+  const onStorage = (event) => {
     if (event.key === STORAGE_KEY) trigger();
   };
   window.addEventListener('storage', onStorage);
 
-+  return () => {
+  return () => {
     window.removeEventListener('storage', onStorage);
     try { channel?.close(); } catch {}
   };
