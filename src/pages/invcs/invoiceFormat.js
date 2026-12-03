@@ -28,9 +28,15 @@ export function isFullPayment(totals) {
   return grand > 0 && due >= grand;
 }
 
+export function jakartaTodayIso() {
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 export function prettyDate(value) {
   if (!value) return '-';
-  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${value}T12:00:00`));
+  const parsed = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(parsed);
 }
 
 // Combined "Event Date • Event Time" formatter used by the
