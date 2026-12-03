@@ -184,6 +184,7 @@ export function InvoiceComposer() {
   const [depositAskOpen, setDepositAskOpen] = useState(true);
   const [depositAskOpenedAt, setDepositAskOpenedAt] = useState('');
   const [paidConfirmed, setPaidConfirmed] = useState(true);
+  const [paidMethod, setPaidMethod] = useState('transfer');
   const [{ date: initialPaidDate, time: initialPaidTime }] = useState(() => nowDateParts());
   const [paidAtDate, setPaidAtDate] = useState(initialPaidDate);
   const [paidAtTime, setPaidAtTime] = useState(initialPaidTime);
@@ -479,6 +480,7 @@ export function InvoiceComposer() {
 
         if (data.paidReceipt && typeof data.paidReceipt === 'object') {
           setPaidConfirmed(data.paidReceipt.paid !== false);
+          setPaidMethod(String(data.paidReceipt.method || '').toLowerCase() === 'cash' ? 'cash' : 'transfer');
           const rawPaidDate = String(data.paidReceipt.paidAtDate || '').trim();
           const rawPaidTime = String(data.paidReceipt.paidAtTime || '').trim();
           const paidTimeMatch = /^(\d{2}:\d{2})/.exec(rawPaidTime);
@@ -759,6 +761,7 @@ export function InvoiceComposer() {
           })),
           paidReceipt: {
             paid: !!paidConfirmed,
+            method: paidMethod === 'cash' ? 'cash' : 'transfer',
             paidAtDate: String(paidAtDate || ''),
             paidAtTime: String(paidAtTime || ''),
             amount: grandTotal,
@@ -990,6 +993,8 @@ export function InvoiceComposer() {
           setPaymentMethod={setPaymentMethod}
           paidConfirmed={paidConfirmed}
           setPaidConfirmed={setPaidConfirmed}
+          paidMethod={paidMethod}
+          setPaidMethod={setPaidMethod}
           paidAtDate={paidAtDate}
           setPaidAtDate={setPaidAtDate}
           paidAtTime={paidAtTime}
@@ -1015,6 +1020,7 @@ export function InvoiceComposer() {
           requestedDue={requestedDue}
           paymentMethod={paymentMethod}
           paidConfirmed={paidConfirmed}
+          paidMethod={paidMethod}
           paidAtDate={paidAtDate}
           paidAtTime={paidAtTime}
           status={status}
