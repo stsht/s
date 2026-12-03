@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRemoteList } from './useRemoteList.js';
+import { subscribeDbRefresh } from '../../utils/dbSync.js';
 import { jakartaTodayISO } from './dbHelpers.js';
 import {
   sortClientsByName,
@@ -35,6 +36,7 @@ export function useDatabasePageState() {
   }, [query]);
   const endpoint = `/api/db${debouncedQuery.trim() ? `?q=${encodeURIComponent(debouncedQuery.trim())}` : ''}`;
   const { data, status, refetch, refresh } = useRemoteList(endpoint);
+  useEffect(() => subscribeDbRefresh(() => refetch()), [refetch]);
   const rawClients = data?.clients || [];
   const invoices = data?.invoices || [];
   const deliveriesAll = data?.items || [];
