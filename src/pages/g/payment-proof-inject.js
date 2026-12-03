@@ -555,6 +555,7 @@ async function fetchProofs({ force = false } = {}) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load payment proofs.');
       proofStore.proofs = Array.isArray(data.proofs) ? data.proofs : [];
+      proofStore.cashPayment = data.cash_payment && typeof data.cash_payment === 'object' ? data.cash_payment : null;
       proofStore.locked = !!data.locked;
       proofStore.askOpen = data.ask_open !== false;
       proofStore.loaded = true;
@@ -997,7 +998,7 @@ function renderModal() {
 
   const body = document.createElement('div');
   body.className = 'public-payment-proof-body';
-  if (!proofStore.proofs.length) {
+  if (!proofStore.proofs.length && !proofStore.cashPayment) {
     const empty = document.createElement('p');
     empty.className = 'public-payment-proof-empty';
     empty.textContent = proofStore.locked ? 'No payment proof is available.' : 'No payment proof uploaded yet.';
@@ -1057,6 +1058,38 @@ function renderModal() {
       }
       body.appendChild(entry);
     });
+    if (proofStore.cashPayment) {
+      const cp = proofStore.cashPayment;
+      const entry = document.createElement('article');
+      entry.className = 'public-payment-proof-entry';
+      const meta = document.createElement('div');
+      meta.className = 'public-payment-proof-meta';
+      const metaHead = document.createElement('div');
+      metaHead.className = 'public-payment-proof-meta-head';
+      const name = document.createElement('strong');
+      name.textContent = 'Cash Payment';
+      const status = document.createElement('span');
+      status.className = 'public-payment-proof-status is-confirmed';
+      status.textContent = 'Confirmed';
+      metaHead.append(name, status);
+      const times = document.createElement('dl');
+      times.className = 'public-payment-proof-times';
+      const addRow = (label, value) => {
+        const row = document.createElement('div');
+        const term = document.createElement('dt');
+        term.textContent = label;
+        const detail = document.createElement('dd');
+        detail.textContent = value;
+        row.append(term, detail);
+        times.appendChild(row);
+      };
+      const amt = Math.max(0, Math.round(Number(cp.amount) || 0));
+      addRow('Amount', `Rp ${amt.toLocaleString('id-ID')}`);
+      addRow('Payment Time', paymentLabel(cp.payment_date, cp.payment_time) || '—');
+      meta.append(metaHead, times);
+      entry.append(meta);
+      body.appendChild(entry);
+    }
   }
 
   sheet.append(head, body);

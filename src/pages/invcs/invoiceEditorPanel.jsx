@@ -450,6 +450,8 @@ export function EditorPanel(props) {
                 totals={props.totals}
                 paidConfirmed={props.paidConfirmed}
                 setPaidConfirmed={props.setPaidConfirmed}
+                paidMethod={props.paidMethod}
+                setPaidMethod={props.setPaidMethod}
                 paidAtDate={props.paidAtDate}
                 setPaidAtDate={props.setPaidAtDate}
                 paidAtTime={props.paidAtTime}

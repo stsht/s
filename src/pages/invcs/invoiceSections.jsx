@@ -107,18 +107,43 @@ export function LockedDetails({ mode, title, clientName, contact, venue, eventDa
 // is settled in full, paid_amount = grand total, and balance_due = 0.
 // The single editable timestamp feeds both the operator recap and the
 // JPG summary line.
-export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidAtDate, setPaidAtDate, paidAtTime, setPaidAtTime }) {
+export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidMethod = 'transfer', setPaidMethod, paidAtDate, setPaidAtDate, paidAtTime, setPaidAtTime }) {
+  const isCash = paidMethod === 'cash';
   return (
     <Fieldset title="Mark as Paid">
       <div className="dp-row paid-row">
-        <label className="dp-paid-toggle">
-          <input
-            type="checkbox"
-            checked={!!paidConfirmed}
-            onChange={(event) => setPaidConfirmed(event.target.checked)}
-          />
-          <span>Fully Paid</span>
-        </label>
+        <div className="dp-paid-head">
+          <label className="dp-paid-toggle">
+            <input
+              type="checkbox"
+              checked={!!paidConfirmed}
+              onChange={(event) => setPaidConfirmed(event.target.checked)}
+            />
+            <span>Fully Paid</span>
+          </label>
+          {typeof setPaidMethod === 'function' ? (
+            <div className="dp-method-toggle" role="tablist" aria-label="Payment method">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isCash}
+                className={!isCash ? 'is-active' : ''}
+                onClick={() => setPaidMethod('transfer')}
+              >
+                Transfer
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isCash}
+                className={isCash ? 'is-active' : ''}
+                onClick={() => setPaidMethod('cash')}
+              >
+                Cash
+              </button>
+            </div>
+          ) : null}
+        </div>
         <label className="dp-field">Paid on
           <DateTimeField
             value={paidAtDate}
@@ -134,7 +159,7 @@ export function PaidSummary({ totals, paidConfirmed, setPaidConfirmed, paidAtDat
         <div className="dp-total-row"><span>Grand Total</span><strong>{rupiah(totals.grandTotal)}</strong></div>
         {paidConfirmed ? (
           <div className="dp-total-row paid-in-full-row">
-            <span>Fully Paid on {prettyDateTime(paidAtDate, paidAtTime)}</span>
+            <span>{isCash ? 'Cash Payment ·' : 'Fully Paid on'} {prettyDateTime(paidAtDate, paidAtTime)}</span>
             <strong>{rupiah(totals.grandTotal)}</strong>
           </div>
         ) : null}
