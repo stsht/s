@@ -67,16 +67,11 @@ export function PaymentMethodSummary({ paymentMethod }) {
   );
 }
 
-export function PaymentMethodFieldset() {
+export function PaymentMethodFieldset({ paymentMethod, setPaymentMethod }) {
   return (
     <Fieldset title="Payment Details">
-      <div className="bank-details-summary" aria-label="Bank transfer destination">
-        <dl className="bank-details-summary-list">
-          <div><dt>Bank</dt><dd>{BANK_DETAILS.bank}</dd></div>
-          <div><dt>Account No.</dt><dd>{BANK_DETAILS.accountNumber}</dd></div>
-          <div><dt>Account Name</dt><dd>{BANK_DETAILS.accountHolderLabel}</dd></div>
-        </dl>
-      </div>
+      <PaymentMethodPicker paymentMethod={paymentMethod} setPaymentMethod={setPaymentMethod} />
+      <PaymentMethodSummary paymentMethod={paymentMethod} />
     </Fieldset>
   );
 }
@@ -328,13 +323,19 @@ export function DepositLedger({ mode, payments, addPayment, updatePayment, remov
     const willOpen = !depositAskOpen;
     setDepositAskOpen(willOpen);
     if (!willOpen) return;
-    const latest = latestPaidDepositAmount(payments);
-    if (latest > 0) {
+    const remaining = Math.max(0, Math.round(Number(balanceDue) || 0));
+    if (depositPaidTotal > 0 && remaining > 0) {
       setDepositMode('custom');
-      setDepositCustomAmount(String(latest));
+      setDepositCustomAmount(String(remaining));
     } else {
-      setDepositMode('20');
-      setDepositCustomAmount('');
+      const latest = latestPaidDepositAmount(payments);
+      if (latest > 0) {
+        setDepositMode('custom');
+        setDepositCustomAmount(String(latest));
+      } else {
+        setDepositMode('20');
+        setDepositCustomAmount('');
+      }
     }
   };
   return (

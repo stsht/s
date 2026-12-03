@@ -889,9 +889,7 @@ input.no-spinner::-webkit-inner-spin-button{
   .panel{
     background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 94%,#26324d 6%),var(--panel));
   }
-  .panel-header img{
-    filter:invert(1) brightness(1.18);
-  }
+  /* Panel header logo already swaps to /logo-hero-white.png via <picture>. */
   /* Pre-password gate logo: the dark variant ships as a real
    * white-on-transparent asset (logo-hero-white.png) swapped via
    * <picture> in PasswordGate.jsx. No filter needed. */
@@ -1822,3 +1820,9 @@ input.no-spinner::-webkit-inner-spin-button{
   .dp-method-toggle{background:#14161a}
   .dp-method-toggle button.is-active{background:#2c3038;color:#f6f8ff}
 }
+
+.package-price-editable{display:flex;flex-direction:column;gap:4px;min-width:118px;flex:1}
+.package-price-editable span{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em;text-transform:uppercase}
+.package-price-editable input{width:100%;min-height:34px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--field-bg,transparent);color:var(--ink);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.invoice-session-actions{display:flex;justify-content:flex-end;margin-top:4px}
+.danger-ghost-button{display:inline-flex;align-items:center;gap:6px;color:var(--danger,#dc2626)}

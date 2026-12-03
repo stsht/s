@@ -5,6 +5,7 @@ import {
   sortPrintPhotos,
   stripFileExtension,
 } from '../../utils/printSelection.js';
+import { notifyDbRefresh } from '../../utils/dbSync.js';
 import {
   COLOR_LABELS,
   CULL_FILE_ACCEPT,
@@ -522,6 +523,7 @@ export function CullPage() {
       setCreateOpen(false);
       setSelectedEventId('');
       setCustomTitle('');
+      notifyDbRefresh('cull-create');
       await loadSessions();
       if (data.session) openSession(data.session);
     } catch (err) {
@@ -1311,7 +1313,10 @@ export function CullPage() {
 
     const totalSkipped = skippedDupes + serverSkipped;
     const parts = [];
-    if (addedCount > 0) parts.push(`Uploaded ${addedCount} new`);
+    if (addedCount > 0) {
+      parts.push(`Uploaded ${addedCount} new`);
+      notifyDbRefresh('cull-upload');
+    }
     if (totalSkipped > 0) parts.push(`skipped ${totalSkipped} duplicate${totalSkipped === 1 ? '' : 's'}`);
     if (ignoredCount > 0) parts.push(`ignored ${ignoredCount} non-photo`);
     if (failedList.length > 0) parts.push(`${failedList.length} failed`);
@@ -1390,6 +1395,7 @@ export function CullPage() {
           setPhotos([]);
         }
         setConfirmModal(null);
+        notifyDbRefresh('cull-delete');
         await loadSessions();
         showToast(`Deleted "${confirmModal.session.title}"`);
       } else if (confirmModal.type === 'clear-r2') {

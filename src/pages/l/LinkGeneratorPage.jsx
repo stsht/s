@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { notifyDbRefresh } from '../../utils/dbSync.js';
 import { WorkspacePanels } from '../../components/WorkspacePanels.jsx';
 import { DateTimeField } from '../../components/ui/index.js';
 import { toTitleCase } from '../../utils/titleCase.js';
@@ -468,6 +469,7 @@ export function LinkGeneratorPage() {
         deliveryDone: false,
       });
 
+      notifyDbRefresh('links-save');
       setSaved({
         slug: info.slug,
         pass: info.pass,
@@ -513,12 +515,14 @@ export function LinkGeneratorPage() {
   }
 
   function clearAll() {
-    setTitle(deliveryType === 'vendor' ? '' : 'Ms.');
+    setDeliveryType('client');
+    setTitle('Ms.');
     setClientName('');
     setFolderName('');
     setServiceUrls({ gd: '', db: '', wt: '', tn: '' });
     setLinkedInvoiceId('');
     setLinkedClientId('');
+    setLinkedSessionId('');
     setEventKey('');
     setEventDateHandoff('');
     dateSourceRef.current = '';
