@@ -1272,6 +1272,37 @@ function PaymentProofViewer({ entries, invoice, title = 'Payment Proof', onClose
               </div>
             </section>
           ))}
+          {(() => {
+            const invData = invoice?.invoice_data && typeof invoice.invoice_data === 'object' ? invoice.invoice_data : {};
+            const pr = invData.paidReceipt && typeof invData.paidReceipt === 'object' ? invData.paidReceipt : null;
+            if (String(invoice?.status || '').toLowerCase() !== 'paid' || !pr || pr.paid === false || String(pr.method || '').toLowerCase() !== 'cash') {
+              return null;
+            }
+            const grand = Math.max(0, Math.round(Number(invoice?.grand_total || invoice?.total || invoice?.price || 0)));
+            const deps = Array.isArray(invData.depositPayments) ? invData.depositPayments : [];
+            const depSum = deps.filter((d) => d && d.paid).reduce((s, d) => s + Math.max(0, Math.round(Number(d.amount) || 0)), 0);
+            const cashAmt = depSum > 0 ? Math.max(0, grand - depSum) : grand;
+            const dateStr = compactEventDateLabel(pr.paidAtDate || invoice?.invoice_date || '');
+            const timeStr = String(pr.paidAtTime || '').slice(0, 5);
+            return (
+              <section className="payment-proof-entry" key="cash-payment-settlement">
+                <div className="payment-proof-entry-head">
+                  <strong>Cash Payment</strong>
+                  <span className="payment-proof-status is-confirmed">confirmed</span>
+                </div>
+                <dl className="payment-proof-times">
+                  <div>
+                    <dt>Amount</dt>
+                    <dd>{rupiah(cashAmt)}</dd>
+                  </div>
+                  <div>
+                    <dt>Payment</dt>
+                    <dd>{dateStr ? (timeStr ? `${dateStr} · ${timeStr}` : dateStr) : '—'}</dd>
+                  </div>
+                </dl>
+              </section>
+            );
+          })()}
         </div>
         {previewImage ? (
           <div className="payment-proof-full-preview" role="dialog" aria-modal="true" aria-label="Payment proof full image" onClick={() => setPreviewImage('')}>
