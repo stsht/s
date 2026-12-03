@@ -1146,6 +1146,7 @@ function GalleryLinks({ payload }) {
         {payload?.invoice ? (
           <a
             className={`public-delivery-invoice${String(payload?.invoice?.status || '').toLowerCase() === 'paid' ? ' is-paid' : ''}`}
+            data-delivery-invoice="1"
             href="#invoice"
             onClick={openInvoice}
           >
