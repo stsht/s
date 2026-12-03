@@ -478,6 +478,11 @@ export function InvoiceComposer() {
           setFolderName(String(data.folderName || ''));
         }
 
+        if (row.status === 'paid') {
+          previousModeRef.current = 'paid';
+        } else if (row.status === 'deposit') {
+          previousModeRef.current = 'deposit';
+        }
         if (data.paidReceipt && typeof data.paidReceipt === 'object') {
           setPaidConfirmed(data.paidReceipt.paid !== false);
           setPaidMethod(String(data.paidReceipt.method || '').toLowerCase() === 'cash' ? 'cash' : 'transfer');
