@@ -265,15 +265,15 @@ export function PreviewPanel({ mode, clientName, title, contact, venue, eventDat
               {Number(totals.discount) > 0 ? (
                 <p><span>Discount</span><strong>-{rupiah(totals.discount)}</strong></p>
               ) : null}
+              <p className="grand"><span>Grand Total</span><strong>{rupiah(totals.grandTotal)}</strong></p>
               {paidDeposits.map((payment) => (
                 <p className="deposit-paid" key={payment.id}>
-                  <span>Deposit Paid on {prettyDateTime(payment.paidAtDate, payment.paidAtTime)}</span>
+                  <span>Deposit · {prettyDateTime(payment.paidAtDate, payment.paidAtTime).replace(' \u2022 ', ', ')}</span>
                   <strong>{rupiah(payment.amount)}</strong>
                 </p>
               ))}
-              <p className="grand"><span>Grand Total</span><strong>{rupiah(totals.grandTotal)}</strong></p>
               {mode === 'paid' && paidConfirmed ? (
-                <p className="paid-in-full-row"><span>{paidMethod === 'cash' ? 'Cash Payment ·' : (paidDeposits.length ? 'Full Payment on' : 'Fully Paid on')} {prettyDateTime(paidAtDate, paidAtTime)}</span><strong>{rupiah(paidDeposits.length ? balanceDue : totals.grandTotal)}</strong></p>
+                <p className="paid-in-full-row"><span>{paidMethod === 'cash' ? 'Cash' : 'Transfer'} · {prettyDateTime(paidAtDate, paidAtTime).replace(' \u2022 ', ', ')}</span><strong>{rupiah(paidDeposits.length ? balanceDue : totals.grandTotal)}</strong></p>
               ) : null}
               {mode === 'deposit' ? (
                 <p className="balance-due"><span>Balance Due</span><strong>{rupiah(balanceDue)}</strong></p>
