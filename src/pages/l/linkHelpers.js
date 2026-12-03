@@ -95,7 +95,11 @@ export function normalizeLinkUrl(value) {
 }
 
 export function normalizeInvoiceTitleValue(value) {
-  return /^mr\.?$/i.test(cleanLinkText(value)) ? 'Mr.' : 'Ms.';
+  const clean = cleanLinkText(value).toLowerCase();
+  if (clean === 'mr' || clean === 'mr.') return 'Mr.';
+  if (clean === 'mrs' || clean === 'mrs.') return 'Mrs.';
+  if (clean === 'family') return 'Family';
+  return 'Ms.';
 }
 
 export function folderCodeFromEventDate(value) {
