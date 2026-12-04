@@ -158,10 +158,15 @@ function colorHex(key) {
   return COLOR_LABELS.find((c) => c.key === key)?.hex || null;
 }
 
-function matchesPhotoFilters(photo, { filter, minRating, colorFilter, softOnly }) {
+function matchesPhotoFilters(photo, { filter, minRating, ratingOp = 'gte', colorFilter, softOnly }) {
   const status = photo.status || 'unflagged';
   if (filter !== 'all' && status !== filter) return false;
-  if (minRating > 0 && Number(photo.rating || 0) < minRating) return false;
+  if (minRating > 0) {
+    const r = Number(photo.rating || 0);
+    if (ratingOp === 'eq' && r !== minRating) return false;
+    if (ratingOp === 'lte' && r > minRating) return false;
+    if (ratingOp === 'gte' && r < minRating) return false;
+  }
   if (colorFilter && photo.color_label !== colorFilter) return false;
   if (softOnly && !(photo.sharpness !== null && photo.sharpness !== undefined && photo.sharpness < SOFT_SHARPNESS_THRESHOLD)) {
     return false;
@@ -229,7 +234,8 @@ export function CullPage() {
 
   // Filters & sorting
   const [filter, setFilter] = useState('all'); // 'all' | 'unflagged' | 'picked' | 'rejected'
-  const [minRating, setMinRating] = useState(0); // 0 | 3 | 4 | 5
+  const [minRating, setMinRating] = useState(0); // 0 = off, 1..5 = star threshold
+  const [ratingOp, setRatingOp] = useState('gte'); // 'gte' | 'eq' | 'lte'
   const [colorFilter, setColorFilter] = useState(''); // '' | color key
   const [softOnly, setSoftOnly] = useState(false);
   const [sortBy, setSortBy] = useState('filename'); // 'filename' | 'captured' | 'rating' | 'sharpness'
@@ -357,6 +363,7 @@ export function CullPage() {
     setLoadingPhotos(true);
     setFilter('all');
     setMinRating(0);
+    setRatingOp('gte');
     setColorFilter('');
     setSoftOnly(false);
     setSortBy('filename');
@@ -431,6 +438,7 @@ export function CullPage() {
     setLoadingPhotos(false);
     setFilter('all');
     setMinRating(0);
+    setRatingOp('gte');
     setColorFilter('');
     setSoftOnly(false);
     setSortBy('filename');
@@ -597,8 +605,8 @@ export function CullPage() {
   }, [baseFilenameSorted]);
 
   const activeFilters = useMemo(
-    () => ({ filter, minRating, colorFilter, softOnly }),
-    [filter, minRating, colorFilter, softOnly]
+    () => ({ filter, minRating, ratingOp, colorFilter, softOnly }),
+    [filter, minRating, ratingOp, colorFilter, softOnly]
   );
 
   const filteredPhotos = useMemo(
@@ -2259,22 +2267,56 @@ export function CullPage() {
 
             {counts.total > 0 ? (
               <div className="cull-subfilters">
-                <div className="cull-chip-group">
-                  {[0, 1, 2, 3, 4, 5].map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      className={`cull-chip ${minRating === r ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setMinRating(r);
-                        if (r > 0 && (filter === 'rejected' || filter === 'unflagged')) {
-                          setFilter('all');
-                        }
-                      }}
-                    >
-                      {r === 0 ? 'Any ★' : r === 5 ? '5★' : `${r}★+`}
-                    </button>
-                  ))}
+                <div className={`cull-rating-filter ${minRating > 0 ? 'is-active' : ''}`} role="group" aria-label="Filter by star rating">
+                  <button
+                    type="button"
+                    className="cull-rating-op-btn"
+                    onClick={() => {
+                      const nextOp = ratingOp === 'gte' ? 'eq' : ratingOp === 'eq' ? 'lte' : 'gte';
+                      setRatingOp(nextOp);
+                      if (minRating > 0 && nextOp !== 'lte' && (filter === 'rejected' || filter === 'unflagged')) {
+                        setFilter('all');
+                      }
+                    }}
+                    title={
+                      ratingOp === 'gte'
+                        ? 'Rating is greater than or equal to (click to switch to = or ≤)'
+                        : ratingOp === 'eq'
+                          ? 'Rating is equal to (click to switch to ≤ or ≥)'
+                          : 'Rating is less than or equal to (click to switch to ≥ or =)'
+                    }
+                    aria-label="Toggle rating comparison operator"
+                  >
+                    {ratingOp === 'gte' ? '≥' : ratingOp === 'eq' ? '=' : '≤'}
+                  </button>
+                  <div className="cull-rating-filter-stars">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const filled = minRating >= star;
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          className={`cull-rating-filter-star ${filled ? 'is-filled' : ''}`}
+                          onClick={() => {
+                            const next = minRating === star ? 0 : star;
+                            setMinRating(next);
+                            if (next > 0 && ratingOp !== 'lte' && (filter === 'rejected' || filter === 'unflagged')) {
+                              setFilter('all');
+                            }
+                          }}
+                          title={
+                            minRating === star
+                              ? 'Click again to clear star filter (0 = all)'
+                              : `Filter ${ratingOp === 'gte' ? '≥' : ratingOp === 'eq' ? '=' : '≤'} ${star}★`
+                          }
+                          aria-label={`Filter ${star} star${star > 1 ? 's' : ''}`}
+                          aria-pressed={filled}
+                        >
+                          <Icon name={filled ? 'star' : 'star-outline'} size={14} />
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 {counts.soft > 0 ? (
                   <>
@@ -2310,7 +2352,7 @@ export function CullPage() {
                   <button
                     type="button"
                     className="cull-link-btn"
-                    onClick={() => { setMinRating(0); setColorFilter(''); setSoftOnly(false); }}
+                    onClick={() => { setMinRating(0); setRatingOp('gte'); setColorFilter(''); setSoftOnly(false); }}
                   >
                     Reset filters
                   </button>
