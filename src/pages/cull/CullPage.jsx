@@ -742,9 +742,20 @@ export function CullPage() {
       rating: Number(photo.rating || 0),
       color_label: photo.color_label || null,
     };
+    let nextStatus = patch.status !== undefined ? patch.status : prevState.status;
+    let nextRating = patch.rating !== undefined ? Number(patch.rating || 0) : prevState.rating;
+    if (patch.status === 'rejected' || patch.status === 'unflagged') {
+      if (patch.rating === undefined) nextRating = 0;
+    } else if (patch.rating !== undefined) {
+      if (nextRating > 0 && patch.status === undefined) {
+        nextStatus = 'picked';
+      } else if (nextRating === 0 && patch.status === undefined && prevState.status === 'picked') {
+        nextStatus = 'unflagged';
+      }
+    }
     const nextState = {
-      status: patch.status !== undefined ? patch.status : prevState.status,
-      rating: patch.rating !== undefined ? patch.rating : prevState.rating,
+      status: nextStatus,
+      rating: nextRating,
       color_label: patch.colorLabel !== undefined ? patch.colorLabel : prevState.color_label,
     };
 
@@ -758,7 +769,7 @@ export function CullPage() {
       return;
     }
 
-    if (patch.status && patch.status !== 'unflagged') recordReviewVelocity();
+    if (nextState.status !== 'unflagged' && nextState.status !== prevState.status) recordReviewVelocity();
 
     const seq = (photoSeqRef.current.get(photo.id) || 0) + 1;
     photoSeqRef.current.set(photo.id, seq);
@@ -842,9 +853,17 @@ export function CullPage() {
         rating: Number(p.rating || 0),
         color_label: p.color_label || null,
       };
+      let nextStatus = patch.status !== undefined ? patch.status : prevState.status;
+      let nextRating = patch.rating !== undefined ? Number(patch.rating || 0) : prevState.rating;
+      if (patch.status === 'rejected' || patch.status === 'unflagged') {
+        if (patch.rating === undefined) nextRating = 0;
+      } else if (patch.rating !== undefined) {
+        if (nextRating > 0 && patch.status === undefined) nextStatus = 'picked';
+        else if (nextRating === 0 && patch.status === undefined && prevState.status === 'picked') nextStatus = 'unflagged';
+      }
       const nextState = {
-        status: patch.status !== undefined ? patch.status : prevState.status,
-        rating: patch.rating !== undefined ? patch.rating : prevState.rating,
+        status: nextStatus,
+        rating: nextRating,
         color_label: patch.colorLabel !== undefined ? patch.colorLabel : prevState.color_label,
       };
       items.push({ id: p.id, prev: prevState, next: nextState });
@@ -964,12 +983,12 @@ export function CullPage() {
       {
         id: currentPhoto.id,
         prev: { status: currentPhoto.status || 'unflagged', rating: Number(currentPhoto.rating || 0), color_label: currentPhoto.color_label || null },
-        next: { status: 'picked', rating: Number(currentPhoto.rating || 0), color_label: currentPhoto.color_label || null },
+        next: { status: 'picked', rating: Math.max(1, Number(currentPhoto.rating || 0)), color_label: currentPhoto.color_label || null },
       },
       ...others.map((p) => ({
         id: p.id,
         prev: { status: p.status || 'unflagged', rating: Number(p.rating || 0), color_label: p.color_label || null },
-        next: { status: 'rejected', rating: Number(p.rating || 0), color_label: p.color_label || null },
+        next: { status: 'rejected', rating: 0, color_label: p.color_label || null },
       })),
     ];
     setUndoStack((prev) => [
@@ -977,8 +996,8 @@ export function CullPage() {
       { label: `Burst keep 1, reject ${others.length}`, focusId: currentPhoto.id, items: undoItems },
     ]);
 
-    await mutatePhoto(currentPhoto, { status: 'picked' }, { shouldAdvance: false, recordUndo: false });
-    await mutatePhotosBatch(others, { status: 'rejected' }, {
+    await mutatePhoto(currentPhoto, { status: 'picked', rating: Math.max(1, Number(currentPhoto.rating || 0)) }, { shouldAdvance: false, recordUndo: false });
+    await mutatePhotosBatch(others, { status: 'rejected', rating: 0 }, {
       label: `Kept ${stripFileExtension(currentPhoto.filename)}, rejected ${others.length} in burst`,
       recordUndo: false,
     });
@@ -991,21 +1010,21 @@ export function CullPage() {
       {
         id: winner.id,
         prev: { status: winner.status || 'unflagged', rating: Number(winner.rating || 0), color_label: winner.color_label || null },
-        next: { status: 'picked', rating: Number(winner.rating || 0), color_label: winner.color_label || null },
+        next: { status: 'picked', rating: Math.max(1, Number(winner.rating || 0)), color_label: winner.color_label || null },
       },
       {
         id: loser.id,
         prev: { status: loser.status || 'unflagged', rating: Number(loser.rating || 0), color_label: loser.color_label || null },
-        next: { status: 'rejected', rating: Number(loser.rating || 0), color_label: loser.color_label || null },
+        next: { status: 'rejected', rating: 0, color_label: loser.color_label || null },
       },
     ];
     setUndoStack((prev) => [
       ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
-      { label: `Compare pick ${stripFileExtension(winner.filename)}`, focusId: winner.id, items: undoItems },
+      { label: `Compare keep ${stripFileExtension(winner.filename)}`, focusId: winner.id, items: undoItems },
     ]);
     await Promise.all([
-      mutatePhoto(winner, { status: 'picked' }, { shouldAdvance: false, recordUndo: false }),
-      mutatePhoto(loser, { status: 'rejected' }, { shouldAdvance: false, recordUndo: false }),
+      mutatePhoto(winner, { status: 'picked', rating: Math.max(1, Number(winner.rating || 0)) }, { shouldAdvance: false, recordUndo: false }),
+      mutatePhoto(loser, { status: 'rejected', rating: 0 }, { shouldAdvance: false, recordUndo: false }),
     ]);
     showToast(`Picked ${stripFileExtension(winner.filename)} · Rejected ${stripFileExtension(loser.filename)}`);
     // Advance the losing slot to next candidate automatically if autoNext is on
@@ -1066,27 +1085,21 @@ export function CullPage() {
       } else if (key === 'j') {
         e.preventDefault();
         jumpToNextUnflagged();
-      } else if (key === 'p' && currentPhoto) {
-        e.preventDefault();
-        mutatePhoto(currentPhoto, { status: 'picked' }, { shouldAdvance: autoNext });
       } else if (key === 'x' && currentPhoto) {
         e.preventDefault();
-        mutatePhoto(currentPhoto, { status: 'rejected' }, { shouldAdvance: autoNext });
+        mutatePhoto(currentPhoto, { status: 'rejected', rating: 0 }, { shouldAdvance: autoNext });
       } else if (key === 'u' && currentPhoto) {
         e.preventDefault();
-        mutatePhoto(currentPhoto, { status: 'unflagged' }, { shouldAdvance: false });
+        mutatePhoto(currentPhoto, { status: 'unflagged', rating: 0 }, { shouldAdvance: false });
       } else if (['0', '1', '2', '3', '4', '5'].includes(key) && currentPhoto) {
         e.preventDefault();
         const r = Number(key);
         const nextR = (r > 0 && Number(currentPhoto.rating || 0) === r) ? 0 : r;
-        mutatePhoto(currentPhoto, { rating: nextR }, { shouldAdvance: false });
-      } else if (['6', '7', '8', '9'].includes(key) && currentPhoto) {
-        e.preventDefault();
-        const colorObj = COLOR_LABELS.find((c) => c.shortcut === key);
-        if (colorObj) {
-          const nextColor = currentPhoto.color_label === colorObj.key ? null : colorObj.key;
-          mutatePhoto(currentPhoto, { colorLabel: nextColor }, { shouldAdvance: false });
-        }
+        mutatePhoto(
+          currentPhoto,
+          nextR > 0 ? { rating: nextR, status: 'picked' } : { rating: 0, status: 'unflagged' },
+          { shouldAdvance: nextR > 0 && autoNext }
+        );
       } else if (key === 'z' && viewMode !== 'grid' && currentPhoto) {
         e.preventDefault();
         setZoomed((z) => {
@@ -1512,14 +1525,11 @@ export function CullPage() {
 
   // Export computations
   const exportPhotos = useMemo(() => {
-    if (exportScope === 'picked') return baseFilenameSorted.filter((p) => p.status === 'picked');
+    if (exportScope === 'picked') return baseFilenameSorted.filter((p) => p.status === 'picked' || Number(p.rating || 0) > 0);
+    if (exportScope === 'rejected') return baseFilenameSorted.filter((p) => p.status === 'rejected');
     if (exportScope === 'star3') return baseFilenameSorted.filter((p) => Number(p.rating || 0) >= 3);
     if (exportScope === 'star4') return baseFilenameSorted.filter((p) => Number(p.rating || 0) >= 4);
     if (exportScope === 'star5') return baseFilenameSorted.filter((p) => Number(p.rating || 0) === 5);
-    if (exportScope.startsWith('color:')) {
-      const c = exportScope.slice(6);
-      return baseFilenameSorted.filter((p) => p.color_label === c);
-    }
     return baseFilenameSorted;
   }, [baseFilenameSorted, exportScope]);
 
@@ -1635,9 +1645,7 @@ export function CullPage() {
             {photo.status === 'picked' ? <span className="cull-status-badge is-picked">Picked</span> : null}
             {photo.status === 'rejected' ? <span className="cull-status-badge is-rejected">Rejected</span> : null}
             {photo.rating > 0 ? <span className="cull-status-badge is-star">{'★'.repeat(photo.rating)}</span> : null}
-            {photo.color_label ? (
-              <span className="cull-color-dot-badge" style={{ background: colorHex(photo.color_label) }} title={photo.color_label} />
-            ) : null}
+
             {isSharper ? <span className="cull-status-badge is-sharp">Sharper</span> : null}
             {isSoft ? <span className="cull-status-badge is-soft">Soft?</span> : null}
           </div>
@@ -1661,18 +1669,10 @@ export function CullPage() {
             <button
               type="button"
               className={`cull-mini-btn is-reject ${photo.status === 'rejected' ? 'is-active' : ''}`}
-              onClick={() => mutatePhoto(photo, { status: 'rejected' })}
-              title="Reject"
+              onClick={() => mutatePhoto(photo, { status: 'rejected', rating: 0 })}
+              title="Reject & clear rating (X)"
             >
               <Icon name="x" size={13} />
-            </button>
-            <button
-              type="button"
-              className={`cull-mini-btn is-pick ${photo.status === 'picked' ? 'is-active' : ''}`}
-              onClick={() => mutatePhoto(photo, { status: 'picked' })}
-              title="Pick"
-            >
-              <Icon name="check" size={13} />
             </button>
             {otherPhoto ? (
               <button
@@ -1680,7 +1680,7 @@ export function CullPage() {
                 className="cull-btn cull-btn-primary cull-btn-xs"
                 onClick={() => handleCompareChoose(photo, otherPhoto)}
               >
-                Pick {slot}
+                Keep {slot}
               </button>
             ) : null}
           </div>
@@ -2189,7 +2189,7 @@ export function CullPage() {
                 {[
                   { key: 'all', label: `All (${counts.total})` },
                   { key: 'unflagged', label: `Left (${counts.unflagged})` },
-                  { key: 'picked', label: `Picked (${counts.picked})` },
+                  { key: 'picked', label: `Rated (${counts.picked})` },
                   { key: 'rejected', label: `Rejected (${counts.rejected})` },
                 ].map((tab) => (
                   <button
@@ -2260,40 +2260,51 @@ export function CullPage() {
             {counts.total > 0 ? (
               <div className="cull-subfilters">
                 <div className="cull-chip-group">
-                  {[0, 3, 4, 5].map((r) => (
+                  {[0, 1, 2, 3, 4, 5].map((r) => (
                     <button
                       key={r}
                       type="button"
                       className={`cull-chip ${minRating === r ? 'is-active' : ''}`}
-                      onClick={() => setMinRating(r)}
+                      onClick={() => {
+                        setMinRating(r);
+                        if (r > 0 && (filter === 'rejected' || filter === 'unflagged')) {
+                          setFilter('all');
+                        }
+                      }}
                     >
-                      {r === 0 ? 'Any ★' : `${r}★+`}
-                    </button>
-                  ))}
-                </div>
-                <div className="cull-chip-group">
-                  {COLOR_LABELS.map((c) => (
-                    <button
-                      key={c.key}
-                      type="button"
-                      className={`cull-color-filter-btn ${colorFilter === c.key ? 'is-active' : ''}`}
-                      onClick={() => setColorFilter((cur) => (cur === c.key ? '' : c.key))}
-                      title={`Filter ${c.label}${counts.colors[c.key] ? ` (${counts.colors[c.key]})` : ''}`}
-                    >
-                      <span className="cull-color-dot" style={{ background: c.hex }} />
-                      {counts.colors[c.key] ? <small>{counts.colors[c.key]}</small> : null}
+                      {r === 0 ? 'Any ★' : r === 5 ? '5★' : `${r}★+`}
                     </button>
                   ))}
                 </div>
                 {counts.soft > 0 ? (
-                  <button
-                    type="button"
-                    className={`cull-chip ${softOnly ? 'is-active is-warn' : ''}`}
-                    onClick={() => setSoftOnly((v) => !v)}
-                    title="Show potentially soft / out-of-focus shots"
-                  >
-                    Soft? ({counts.soft})
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={`cull-chip ${softOnly ? 'is-active is-warn' : ''}`}
+                      onClick={() => setSoftOnly((v) => !v)}
+                      title="Show potentially soft / out-of-focus shots"
+                    >
+                      Soft? ({counts.soft})
+                    </button>
+                    {softOnly ? (() => {
+                      const softTargets = filteredPhotos.filter((p) => p.status !== 'rejected');
+                      return softTargets.length > 0 ? (
+                        <button
+                          type="button"
+                          className="cull-btn cull-btn-danger cull-btn-xs"
+                          onClick={() => mutatePhotosBatch(
+                            softTargets,
+                            { status: 'rejected', rating: 0 },
+                            { label: `Rejected ${softTargets.length} soft photos` }
+                          )}
+                          title="Reject all currently shown soft photos (Undoable with Ctrl+Z)"
+                        >
+                          <Icon name="x" size={12} />
+                          <span>Reject All Soft ({softTargets.length})</span>
+                        </button>
+                      ) : null;
+                    })() : null}
+                  </>
                 ) : null}
                 {hasActiveSecondaryFilters ? (
                   <button
@@ -2423,7 +2434,7 @@ export function CullPage() {
                 ) : null}
 
                 <div
-                  className="cull-stage-img-wrap"
+                  className={`cull-stage-img-wrap is-${currentPhoto.status || 'unflagged'}`}
                   onDoubleClick={handleStageDoubleClick}
                   onPointerDown={handlePanPointerDown}
                   onPointerMove={handlePanPointerMove}
@@ -2449,13 +2460,7 @@ export function CullPage() {
                     {currentPhoto.rating > 0 ? (
                       <span className="cull-status-badge is-star">{'★'.repeat(currentPhoto.rating)}</span>
                     ) : null}
-                    {currentPhoto.color_label ? (
-                      <span
-                        className="cull-color-dot-badge"
-                        style={{ background: colorHex(currentPhoto.color_label) }}
-                        title={currentPhoto.color_label}
-                      />
-                    ) : null}
+
                     {currentPhoto.sharpness !== null && currentPhoto.sharpness !== undefined && currentPhoto.sharpness < SOFT_SHARPNESS_THRESHOLD ? (
                       <span className="cull-status-badge is-soft" title={`Sharpness score ${currentPhoto.sharpness} (may be soft/blurred)`}>
                         Soft?
@@ -2517,7 +2522,7 @@ export function CullPage() {
                 </div>
 
                 <div className="cull-pro-ratings">
-                  <div className="cull-star-row" role="group" aria-label="Star rating (keys 1-5, 0 to clear)">
+                  <div className="cull-star-row" role="group" aria-label="Star rating (keys 1-5 to keep, 0 to clear)">
                     {[1, 2, 3, 4, 5].map((star) => {
                       const active = Number(currentPhoto.rating || 0) >= star;
                       return (
@@ -2527,30 +2532,18 @@ export function CullPage() {
                           className={`cull-star-btn ${active ? 'is-active' : ''}`}
                           onClick={() => {
                             const nextR = Number(currentPhoto.rating || 0) === star ? 0 : star;
-                            mutatePhoto(currentPhoto, { rating: nextR });
+                            mutatePhoto(
+                              currentPhoto,
+                              nextR > 0 ? { rating: nextR, status: 'picked' } : { rating: 0, status: 'unflagged' },
+                              { shouldAdvance: nextR > 0 && autoNext }
+                            );
                           }}
-                          title={`Rate ${star} star${star > 1 ? 's' : ''} (Key ${star})`}
+                          title={`Rate ${star}★ (Key ${star})`}
                         >
-                          <Icon name={active ? 'star' : 'star-outline'} size={15} />
+                          <Icon name={active ? 'star' : 'star-outline'} size={16} />
                         </button>
                       );
                     })}
-                  </div>
-                  <div className="cull-color-row" role="group" aria-label="Color labels (keys 6-9)">
-                    {COLOR_LABELS.map((c) => (
-                      <button
-                        key={c.key}
-                        type="button"
-                        className={`cull-color-btn ${currentPhoto.color_label === c.key ? 'is-active' : ''}`}
-                        onClick={() => {
-                          const nextColor = currentPhoto.color_label === c.key ? null : c.key;
-                          mutatePhoto(currentPhoto, { colorLabel: nextColor });
-                        }}
-                        title={`${c.label}${c.shortcut ? ` (Key ${c.shortcut})` : ''}`}
-                      >
-                        <span className="cull-color-dot" style={{ background: c.hex }} />
-                      </button>
-                    ))}
                   </div>
                 </div>
 
@@ -2558,7 +2551,7 @@ export function CullPage() {
                   <button
                     type="button"
                     className={`cull-action-btn is-reject ${currentPhoto.status === 'rejected' ? 'is-active' : ''}`}
-                    onClick={() => mutatePhoto(currentPhoto, { status: 'rejected' }, { shouldAdvance: autoNext })}
+                    onClick={() => mutatePhoto(currentPhoto, { status: 'rejected', rating: 0 }, { shouldAdvance: autoNext })}
                   >
                     <Icon name="x" size={16} />
                     <span>Reject</span>
@@ -2567,19 +2560,10 @@ export function CullPage() {
                   <button
                     type="button"
                     className={`cull-action-btn is-unflag ${currentPhoto.status === 'unflagged' ? 'is-active' : ''}`}
-                    onClick={() => mutatePhoto(currentPhoto, { status: 'unflagged' }, { shouldAdvance: false })}
+                    onClick={() => mutatePhoto(currentPhoto, { status: 'unflagged', rating: 0 }, { shouldAdvance: false })}
                   >
                     <span>Unflag</span>
                     <kbd>U</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    className={`cull-action-btn is-pick ${currentPhoto.status === 'picked' ? 'is-active' : ''}`}
-                    onClick={() => mutatePhoto(currentPhoto, { status: 'picked' }, { shouldAdvance: autoNext })}
-                  >
-                    <Icon name="check" size={16} />
-                    <span>Pick</span>
-                    <kbd>P</kbd>
                   </button>
                   <button
                     type="button"
@@ -2622,53 +2606,33 @@ export function CullPage() {
                     </button>
                   </div>
                   <div className="cull-batch-toolbar-actions">
-                    <button
-                      type="button"
-                      className="cull-btn cull-btn-ok cull-btn-xs"
-                      onClick={() => mutatePhotosBatch(selectedPhotoObjects, { status: 'picked' }, { label: `Picked ${selectedPhotoObjects.length} photos` })}
-                    >
-                      <Icon name="check" size={13} /> Pick
-                    </button>
-                    <button
-                      type="button"
-                      className="cull-btn cull-btn-danger cull-btn-xs"
-                      onClick={() => mutatePhotosBatch(selectedPhotoObjects, { status: 'rejected' }, { label: `Rejected ${selectedPhotoObjects.length} photos` })}
-                    >
-                      <Icon name="x" size={13} /> Reject
-                    </button>
-                    <button
-                      type="button"
-                      className="cull-btn cull-btn-soft cull-btn-xs"
-                      onClick={() => mutatePhotosBatch(selectedPhotoObjects, { status: 'unflagged' }, { label: `Unflagged ${selectedPhotoObjects.length} photos` })}
-                    >
-                      Unflag
-                    </button>
                     <div className="cull-star-row">
                       {[1, 2, 3, 4, 5].map((r) => (
                         <button
                           key={r}
                           type="button"
                           className="cull-star-btn is-batch"
-                          onClick={() => mutatePhotosBatch(selectedPhotoObjects, { rating: r }, { label: `Rated ${selectedPhotoObjects.length} photos ${r}★` })}
-                          title={`Set ${r}★ for selected`}
+                          onClick={() => mutatePhotosBatch(selectedPhotoObjects, { rating: r, status: 'picked' }, { label: `Rated ${selectedPhotoObjects.length} photos ${r}★` })}
+                          title={`Rate ${r}★ for selected`}
                         >
                           {r}★
                         </button>
                       ))}
                     </div>
-                    <div className="cull-color-row">
-                      {COLOR_LABELS.map((c) => (
-                        <button
-                          key={c.key}
-                          type="button"
-                          className="cull-color-btn"
-                          onClick={() => mutatePhotosBatch(selectedPhotoObjects, { colorLabel: c.key }, { label: `Labeled ${selectedPhotoObjects.length} photos ${c.label}` })}
-                          title={`Set ${c.label} label for selected`}
-                        >
-                          <span className="cull-color-dot" style={{ background: c.hex }} />
-                        </button>
-                      ))}
-                    </div>
+                    <button
+                      type="button"
+                      className="cull-btn cull-btn-danger cull-btn-xs"
+                      onClick={() => mutatePhotosBatch(selectedPhotoObjects, { status: 'rejected', rating: 0 }, { label: `Rejected ${selectedPhotoObjects.length} photos` })}
+                    >
+                      <Icon name="x" size={13} /> Reject
+                    </button>
+                    <button
+                      type="button"
+                      className="cull-btn cull-btn-soft cull-btn-xs"
+                      onClick={() => mutatePhotosBatch(selectedPhotoObjects, { status: 'unflagged', rating: 0 }, { label: `Unflagged ${selectedPhotoObjects.length} photos` })}
+                    >
+                      Unflag
+                    </button>
                   </div>
                 </div>
               ) : null}
@@ -2692,9 +2656,7 @@ export function CullPage() {
                         >
                           {isSelected ? <Icon name="check" size={12} /> : null}
                         </button>
-                        {photo.color_label ? (
-                          <span className="cull-grid-color" style={{ background: colorHex(photo.color_label) }} />
-                        ) : null}
+
                         {photo.rating > 0 ? (
                           <span className="cull-grid-stars">{'★'.repeat(photo.rating)}</span>
                         ) : null}
@@ -2726,18 +2688,18 @@ export function CullPage() {
                           <button
                             type="button"
                             className={`cull-mini-btn is-reject ${photo.status === 'rejected' ? 'is-active' : ''}`}
-                            onClick={() => mutatePhoto(photo, { status: photo.status === 'rejected' ? 'unflagged' : 'rejected' })}
-                            title="Reject"
+                            onClick={() => mutatePhoto(photo, photo.status === 'rejected' ? { status: 'unflagged', rating: 0 } : { status: 'rejected', rating: 0 })}
+                            title="Reject & clear rating"
                           >
                             <Icon name="x" size={12} />
                           </button>
                           <button
                             type="button"
-                            className={`cull-mini-btn is-pick ${photo.status === 'picked' ? 'is-active' : ''}`}
-                            onClick={() => mutatePhoto(photo, { status: photo.status === 'picked' ? 'unflagged' : 'picked' })}
-                            title="Pick"
+                            className={`cull-mini-btn is-pick ${photo.rating > 0 ? 'is-active' : ''}`}
+                            onClick={() => mutatePhoto(photo, photo.rating > 0 ? { rating: 0, status: 'unflagged' } : { rating: 1, status: 'picked' })}
+                            title={photo.rating > 0 ? 'Clear rating' : 'Rate 1★'}
                           >
-                            <Icon name="check" size={12} />
+                            <Icon name={photo.rating > 0 ? 'star' : 'star-outline'} size={12} />
                           </button>
                         </div>
                       </div>
@@ -2776,9 +2738,7 @@ export function CullPage() {
                     ) : (
                       <span className="cull-film-cleared">{stripFileExtension(photo.filename).slice(-4)}</span>
                     )}
-                    {photo.color_label ? (
-                      <span className="cull-film-color" style={{ background: colorHex(photo.color_label) }} />
-                    ) : null}
+
                     {photo.rating > 0 ? <span className="cull-film-star">{photo.rating}★</span> : null}
                   </button>
                 );
@@ -2864,14 +2824,11 @@ export function CullPage() {
                 <div className="cull-export-label">What to export</div>
                 <div className="cull-chip-group">
                   {[
-                    { key: 'picked', label: `Picked (${counts.picked})` },
+                    { key: 'picked', label: `Rated (${counts.picked})` },
                     { key: 'star3', label: '★ 3+' },
                     { key: 'star4', label: '★ 4+' },
                     { key: 'star5', label: '★ 5' },
-                    ...COLOR_LABELS.filter((c) => counts.colors[c.key] > 0).map((c) => ({
-                      key: `color:${c.key}`,
-                      label: `${c.label} (${counts.colors[c.key]})`,
-                    })),
+                    { key: 'rejected', label: `Rejected (${counts.rejected})` },
                     { key: 'all', label: `All (${counts.total})` },
                   ].map((opt) => (
                     <button
@@ -3081,11 +3038,9 @@ export function CullPage() {
             </div>
             <div className="cull-modal-body">
               <div className="cull-shortcut-grid">
-                <div><kbd>P</kbd><span>Pick photo</span></div>
-                <div><kbd>X</kbd><span>Reject photo</span></div>
-                <div><kbd>U</kbd><span>Unflag photo</span></div>
-                <div><kbd>1</kbd>–<kbd>5</kbd><span>Set star rating (<kbd>0</kbd> clears)</span></div>
-                <div><kbd>6</kbd>–<kbd>9</kbd><span>Color label (Red/Yel/Grn/Blu)</span></div>
+                <div><kbd>1</kbd>–<kbd>5</kbd><span>Rate 1–5★ &amp; keep (<kbd>0</kbd> clears)</span></div>
+                <div><kbd>X</kbd><span>Reject photo &amp; reset rating to 0</span></div>
+                <div><kbd>U</kbd><span>Unflag photo &amp; reset rating to 0</span></div>
                 <div><kbd>Ctrl</kbd>+<kbd>Z</kbd><span>Undo last single or batch edit</span></div>
                 <div><kbd>←</kbd> / <kbd>→</kbd><span>Previous / Next photo</span></div>
                 <div><kbd>Space</kbd><span>Next (<kbd>Shift</kbd>+<kbd>Space</kbd> Prev)</span></div>
