@@ -8,6 +8,9 @@ import {
   getEventDatesByClient,
   buildSortedCrmClients,
   buildClientToneByRowId,
+  buildClientActionFlagsByRowId,
+  filterCrmEntriesByQuickFilter,
+  countClientQuickFilters,
   buildActivityRows,
   getSelectedClient,
   getSelectedDelivery,
@@ -16,6 +19,7 @@ import { createDatabasePageActions } from './databasePageActions.js';
 
 export function useDatabasePageState() {
   const [tab, setTab] = useState('clients');
+  const [quickFilter, setQuickFilter] = useState('all');
   const [query, setQuery] = useState('');
   // `query` drives the input and the local Activity filter, so it
   // stays instant. The /api/db request is built from `debouncedQuery`
@@ -60,6 +64,21 @@ export function useDatabasePageState() {
     [sortedCrmClients],
   );
 
+  const clientFlagsByRowId = useMemo(
+    () => buildClientActionFlagsByRowId({ sortedCrmClients, invoices, deliveriesAll }),
+    [sortedCrmClients, invoices, deliveriesAll],
+  );
+
+  const quickFilterCounts = useMemo(
+    () => countClientQuickFilters(sortedCrmClients, clientFlagsByRowId),
+    [sortedCrmClients, clientFlagsByRowId],
+  );
+
+  const filteredCrmClients = useMemo(
+    () => filterCrmEntriesByQuickFilter(sortedCrmClients, quickFilter, clientFlagsByRowId),
+    [sortedCrmClients, quickFilter, clientFlagsByRowId],
+  );
+
   const activityRows = useMemo(
     () => buildActivityRows({ deliveriesAll, query }),
     [deliveriesAll, query],
@@ -67,7 +86,7 @@ export function useDatabasePageState() {
 
   const activeRows = tab === 'activity'
     ? activityRows
-    : sortedCrmClients.map((entry) => entry.client);
+    : filteredCrmClients.map((entry) => entry.client);
   const selectedClient = getSelectedClient(selected, clients);
   const selectedDelivery = useMemo(
     () => getSelectedDelivery(selected, data),
@@ -90,7 +109,16 @@ export function useDatabasePageState() {
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') back();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target;
+      const tag = target && typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (typeof document !== 'undefined' && document.querySelector(
+        '[role="dialog"], [aria-modal="true"], .print-modal-backdrop, .payment-proof-modal, .payment-proof-full-preview, .cull-modal-backdrop',
+      )) {
+        return;
+      }
+      back();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -126,6 +154,9 @@ export function useDatabasePageState() {
   return {
     tab,
     setTab,
+    quickFilter,
+    setQuickFilter,
+    quickFilterCounts,
     query,
     setQuery,
     selected,
