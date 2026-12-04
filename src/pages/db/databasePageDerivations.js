@@ -8,7 +8,11 @@ import {
   daysBetweenIso,
   buildClientRecords,
 } from './dbHelpers.js';
-import { eventGroupIsSettled } from './vendorStatus.js';
+import {
+  eventGroupIsSettled,
+  invoicePaymentProofs,
+  invoicePaymentState,
+} from './vendorStatus.js';
 import {
   accessLogEventLabel,
   accessLogTimeValue,
@@ -52,28 +56,123 @@ export function filterCrmClients(clients) {
 }
 
 
-// Extract plain event dates for a client from invoices and deliveries.
-export function getEventDatesByClient(client, invoices, deliveriesAll) {
+function recordMatchesClient(client, rec) {
   const cid = String(client?.id || '').trim();
+  const rid = String(rec?.client_id || '').trim();
+  if (cid && rid) return cid === rid;
   const cname = String(client?.name || client?.client_name || '').trim().toLowerCase();
-  const matches = (rec) => {
-    const rid = String(rec?.client_id || '').trim();
-    const rname = String(rec?.client_name || rec?.name || '').trim().toLowerCase();
-    if (cid && rid && cid === rid) return true;
-    return !!cname && !!rname && cname === rname;
-  };
+  const rname = String(rec?.client_name || rec?.name || '').trim().toLowerCase();
+  return Boolean(cname && rname && cname === rname);
+}
+
+// Extract plain event dates for a client from invoices (including multi-session
+// dates inside invoice_data.sessions) and deliveries.
+export function getEventDatesByClient(client, invoices, deliveriesAll) {
   const dates = [];
   for (const rec of (Array.isArray(invoices) ? invoices : [])) {
-    if (!matches(rec)) continue;
+    if (!recordMatchesClient(client, rec)) continue;
     const d = plainEventDate(rec?.event_date);
     if (d) dates.push(d);
+    const sessions = Array.isArray(rec?.invoice_data?.sessions) ? rec.invoice_data.sessions : [];
+    for (const session of sessions) {
+      if (String(session?.status || session?.state || '').trim().toLowerCase() === 'cancelled') continue;
+      const sd = plainEventDate(session?.date || session?.eventDate);
+      if (sd) dates.push(sd);
+    }
   }
   for (const rec of (Array.isArray(deliveriesAll) ? deliveriesAll : [])) {
-    if (!matches(rec)) continue;
+    if (!recordMatchesClient(client, rec)) continue;
     const d = plainEventDate(rec?.event_date);
     if (d) dates.push(d);
   }
   return dates;
+}
+
+export const CLIENT_QUICK_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'unpaid', label: 'Unpaid' },
+  { id: 'pending-proof', label: 'Pending Proof' },
+  { id: 'needs-delivery', label: 'Needs Delivery' },
+  { id: 'print-submitted', label: 'Print Submitted' },
+];
+
+export function computeClientActionFlags(client, invoices, deliveriesAll, bucket = '') {
+  let unpaid = false;
+  let pendingProof = false;
+  for (const inv of (Array.isArray(invoices) ? invoices : [])) {
+    if (!recordMatchesClient(client, inv)) continue;
+    const state = invoicePaymentState(inv);
+    if (state === 'cancelled') continue;
+    if (state === 'invoice' || state === 'deposit') unpaid = true;
+    const proofs = invoicePaymentProofs(inv);
+    if (proofs.some((proof) => proof.status === 'pending')) pendingProof = true;
+  }
+
+  let needsDelivery = false;
+  let printSubmitted = false;
+  for (const del of (Array.isArray(deliveriesAll) ? deliveriesAll : [])) {
+    if (!recordMatchesClient(client, del)) continue;
+    if (del?.type !== 'vendor' && del?.delivery_done !== true) needsDelivery = true;
+    if (del?.print_submitted_at) printSubmitted = true;
+  }
+
+  return {
+    upcoming: bucket === 'upcoming',
+    unpaid,
+    pendingProof,
+    needsDelivery,
+    printSubmitted,
+  };
+}
+
+export function buildClientActionFlagsByRowId({ sortedCrmClients, invoices, deliveriesAll }) {
+  const map = new Map();
+  for (const entry of (Array.isArray(sortedCrmClients) ? sortedCrmClients : [])) {
+    const id = entry?.client?.id;
+    if (!id) continue;
+    map.set(id, computeClientActionFlags(entry.client, invoices, deliveriesAll, entry.bucket));
+  }
+  return map;
+}
+
+export function matchesClientQuickFilter(quickFilter, flags) {
+  if (!quickFilter || quickFilter === 'all') return true;
+  if (!flags) return false;
+  if (quickFilter === 'upcoming') return Boolean(flags.upcoming);
+  if (quickFilter === 'unpaid') return Boolean(flags.unpaid);
+  if (quickFilter === 'pending-proof') return Boolean(flags.pendingProof);
+  if (quickFilter === 'needs-delivery') return Boolean(flags.needsDelivery);
+  if (quickFilter === 'print-submitted') return Boolean(flags.printSubmitted);
+  return true;
+}
+
+export function filterCrmEntriesByQuickFilter(sortedCrmClients, quickFilter, flagsByRowId) {
+  const list = Array.isArray(sortedCrmClients) ? sortedCrmClients : [];
+  if (!quickFilter || quickFilter === 'all') return list;
+  return list.filter((entry) => matchesClientQuickFilter(quickFilter, flagsByRowId?.get(entry?.client?.id)));
+}
+
+export function countClientQuickFilters(sortedCrmClients, flagsByRowId) {
+  const list = Array.isArray(sortedCrmClients) ? sortedCrmClients : [];
+  const counts = {
+    all: list.length,
+    upcoming: 0,
+    unpaid: 0,
+    'pending-proof': 0,
+    'needs-delivery': 0,
+    'print-submitted': 0,
+  };
+  for (const entry of list) {
+    const flags = flagsByRowId?.get(entry?.client?.id);
+    if (!flags) continue;
+    if (flags.upcoming) counts.upcoming += 1;
+    if (flags.unpaid) counts.unpaid += 1;
+    if (flags.pendingProof) counts['pending-proof'] += 1;
+    if (flags.needsDelivery) counts['needs-delivery'] += 1;
+    if (flags.printSubmitted) counts['print-submitted'] += 1;
+  }
+  return counts;
 }
 
 
