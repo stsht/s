@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [fix/session-gallery-acceptance-pr239]
+    branches: [fix/session-gallery-acceptance-pr239, fix/db-record-row-blank-crash-pr281]
 
 jobs:
   test-and-build:
