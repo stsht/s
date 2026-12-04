@@ -6,6 +6,7 @@ import {
   analyzePrintPhotoSequence,
   compressImageToWebp,
   formatPrintCopyList,
+  formatPrintRegexSearch,
   groupSelectedPrintPhotos,
   sortPrintPhotos,
   stripFileExtension,
@@ -23,6 +24,7 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const [savingSettings, setSavingSettings] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedRegex, setCopiedRegex] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const fileInputRef = useRef(null);
@@ -49,6 +51,7 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const selectedPhotos = useMemo(() => sortedPhotos.filter((p) => p.selected), [sortedPhotos]);
   const groupedSelected = useMemo(() => groupSelectedPrintPhotos(sortedPhotos), [sortedPhotos]);
   const copyText = useMemo(() => formatPrintCopyList(sortedPhotos), [sortedPhotos]);
+  const regexText = useMemo(() => formatPrintRegexSearch(sortedPhotos), [sortedPhotos]);
   const sequenceGroups = useMemo(() => analyzePrintPhotoSequence(sortedPhotos), [sortedPhotos]);
   const totalMissingCount = useMemo(
     () => sequenceGroups.reduce((sum, g) => sum + g.missingCount, 0),
@@ -247,6 +250,13 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
     setTimeout(() => setCopied(false), 1600);
   }
 
+  async function handleCopyRegex() {
+    if (!regexText) return;
+    await copyToClipboard(regexText);
+    setCopiedRegex(true);
+    setTimeout(() => setCopiedRegex(false), 1600);
+  }
+
   async function handleCopyPrintMessage() {
     if (!delivery) return;
     const shortCode = resolveDeliveryShortCode(delivery);
@@ -380,13 +390,25 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
         <div className="dd-print-selected">
           <div className="dd-print-selected-head">
             <span className="dd-eyebrow">Selected Filenames ({selectedPhotos.length})</span>
-            <button
-              type="button"
-              className={`dd-print-btn dd-print-btn--ghost${copied ? ' is-flash' : ''}`}
-              onClick={handleCopyList}
-            >
-              {copied ? 'Copied' : 'Copy List'}
-            </button>
+            <div className="dd-print-selected-actions">
+              <button
+                type="button"
+                className={`dd-print-btn dd-print-btn--ghost${copied ? ' is-flash' : ''}`}
+                onClick={handleCopyList}
+              >
+                {copied ? 'Copied' : 'Copy List'}
+              </button>
+              {submittedAt && regexText ? (
+                <button
+                  type="button"
+                  className={`dd-print-btn dd-print-btn--confirm${copiedRegex ? ' is-flash' : ''}`}
+                  onClick={handleCopyRegex}
+                  title="Copy regex search for Solid Explorer (A|B|C)"
+                >
+                  {copiedRegex ? 'Copied ✓' : 'Copy Search'}
+                </button>
+              ) : null}
+            </div>
           </div>
           <div className="dd-print-groups">
             {groupedSelected.map((group) => (

@@ -1002,6 +1002,17 @@
   color:var(--panel);
 }
 .dd-print-btn--primary:hover{opacity:.9}
+.dd-print-btn--confirm{
+  border:1px solid rgba(31,35,40,.15);
+  background:#1f883d;
+  color:#ffffff;
+}
+.dd-print-btn--confirm:hover{
+  background:#1a7f37;
+}
+.dd-print-btn--confirm.is-flash{
+  background:#166534;
+}
 .dd-print-btn--danger{
   border:1px solid color-mix(in srgb,#dc2626 28%,var(--line));
   background:transparent;
@@ -1047,6 +1058,13 @@
   align-items:center;
   justify-content:space-between;
   gap:10px;
+  flex-wrap:wrap;
+}
+.dd-print-selected-actions{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
 }
 .dd-print-log-toggle{
   padding:0;
@@ -1185,6 +1203,17 @@
   .dd-print-btn--primary{
     background:#f4f4f5;
     color:#111216;
+  }
+  .dd-print-btn--confirm{
+    background:#238636;
+    border-color:rgba(240,246,252,.12);
+    color:#ffffff;
+  }
+  .dd-print-btn--confirm:hover{
+    background:#2ea043;
+  }
+  .dd-print-btn--confirm.is-flash{
+    background:#2ea043;
   }
   .dd-print-btn--danger{
     border-color:rgba(248,113,113,.3);
