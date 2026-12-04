@@ -1617,20 +1617,42 @@ export function RecordRow({
               {paymentProofs.length ? <span className="record-row-count">{paymentProofs.length}</span> : null}
             </button>
 
-            <button
-              type="button"
-              className={actionClass(clientDeliveries[0]?.print_submitted_at ? ' is-complete' : clientDeliveries[0]?.id ? ' is-created' : '')}
-              disabled={!clientDeliveries[0]?.id}
-              aria-disabled={!clientDeliveries[0]?.id}
-              title={clientDeliveries[0]?.id ? 'Print Selection' : 'Create a gallery link first'}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (clientDeliveries[0]?.id) setPrintsOpen(true);
-              }}
-            >
-              <span className="record-row-status-dot" aria-hidden="true" />
-              <span>Prints</span>
-            </button>
+            {(() => {
+              const primaryDelivery = clientDeliveries[0] || null;
+              const printTotal = Number(primaryDelivery?.print_total || 0);
+              const printSelected = Number(primaryDelivery?.print_selected || 0);
+              const printLimit = Number(primaryDelivery?.print_limit || 0);
+              const isSubmitted = Boolean(primaryDelivery?.print_submitted_at);
+              const hasPrints = printTotal > 0;
+              const printsState = isSubmitted ? ' is-complete' : hasPrints ? ' is-created' : '';
+              const printsQuota = printLimit > 0 ? printLimit : printTotal;
+              const printsTitle = !primaryDelivery?.id
+                ? 'Create a gallery link first'
+                : isSubmitted
+                  ? `Print Selection Submitted (${printSelected}/${printsQuota})`
+                  : hasPrints
+                    ? `Print Selection In Progress (${printSelected}/${printsQuota})`
+                    : 'Upload Print Selection photos';
+              return (
+                <button
+                  type="button"
+                  className={actionClass(printsState)}
+                  disabled={!primaryDelivery?.id}
+                  aria-disabled={!primaryDelivery?.id}
+                  title={printsTitle}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (primaryDelivery?.id) setPrintsOpen(true);
+                  }}
+                >
+                  <span className="record-row-status-dot" aria-hidden="true" />
+                  <span>Prints</span>
+                  {hasPrints ? (
+                    <span className="record-row-count">{printSelected}/{printsQuota}</span>
+                  ) : null}
+                </button>
+              );
+            })()}
 
             <a
               className={actionClass(

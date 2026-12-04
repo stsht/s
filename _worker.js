@@ -2199,12 +2199,33 @@ async function handleDbSearch(request, env) {
     }
   };
 
-  const [allDeliveries, allInvoices, clientRows, allPaymentProofs] = await Promise.all([
+  const [allDeliveries, allInvoices, clientRows, allPaymentProofs, printStatsByDelivery] = await Promise.all([
     supabaseFetch(env, '/rest/v1/deliveries?select=*&order=created_at.desc&limit=200')
       .then((rows) => Array.isArray(rows) ? rows : []),
     tolerantSupabase('/rest/v1/invoices?select=*&order=updated_at.desc&limit=200'),
     fetchClients(env),
     tolerantSupabase('/rest/v1/payment_proofs?select=*&order=uploaded_at.asc&limit=1000'),
+    (async () => {
+      const counts = new Map();
+      const pageSize = 1000;
+      for (let offset = 0; offset < 10000; offset += pageSize) {
+        const rows = await supabaseFetch(
+          env,
+          `/rest/v1/print_photos?select=delivery_id,selected&limit=${pageSize}&offset=${offset}`
+        );
+        if (!Array.isArray(rows) || !rows.length) break;
+        for (const r of rows) {
+          const did = String(r?.delivery_id || '').trim();
+          if (!did) continue;
+          let st = counts.get(did);
+          if (!st) { st = { total: 0, selected: 0 }; counts.set(did, st); }
+          st.total += 1;
+          if (r.selected === true) st.selected += 1;
+        }
+        if (rows.length < pageSize) break;
+      }
+      return counts;
+    })().catch(() => new Map()),
   ]);
 
   // Delivery-scoped reads (links + access logs) depend on the
@@ -2369,6 +2390,10 @@ async function handleDbSearch(request, env) {
       // boolean so a missing column on a legacy schema reads as
       // false rather than leaking null into the dashboard.
       delivery_done: deliveryDoneBool,
+      print_submitted_at: d.print_submitted_at || null,
+      print_limit: Number(d.print_limit || 0) || null,
+      print_total: (printStatsByDelivery.get(key) || { total: 0 }).total,
+      print_selected: (printStatsByDelivery.get(key) || { selected: 0 }).selected,
       password_history: passwordHistory,
       event_key: effectiveEventKey,
       session_id: String(d.session_id || '').trim() || null,
