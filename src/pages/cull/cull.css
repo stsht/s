@@ -1783,3 +1783,70 @@ html, body {
 .cull-grid-thumb-wrap .cull-grid-soft {
   z-index: 3;
 }
+/* Lightroom-style rating filter (operator toggle + 5 tappable stars) */
+.cull-rating-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 2px 3px;
+  border-radius: 10px;
+  border: 1px solid var(--cull-border);
+  background: var(--cull-surface);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cull-rating-filter.is-active {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.cull-rating-op-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cull-text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.cull-rating-op-btn:hover {
+  background: rgba(127, 127, 127, 0.16);
+}
+
+.cull-rating-filter-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.cull-rating-filter-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cull-muted);
+  cursor: pointer;
+  transition: color 120ms ease, transform 100ms ease;
+}
+
+.cull-rating-filter-star:hover {
+  color: #f59e0b;
+  transform: scale(1.1);
+}
+
+.cull-rating-filter-star.is-filled {
+  color: #f59e0b;
+}
