@@ -72,13 +72,38 @@ export function DatabaseRightPanel({
     <>
       {status ? <EmptyState>{status}</EmptyState> : null}
       {!selected && !status ? <h2>{tabHeading}</h2> : null}
-      {selected?.type === 'activity' ? (
-        <ActivityDetail
-          activity={selected.data || {}}
-          onClose={back}
-          onRefresh={refetch}
-        />
-      ) : null}
+      {selected?.type === 'activity' ? (() => {
+        const act = selected.data || {};
+        const actDeliveryId = act.deliveryId || act.delivery?.id || '';
+        const liveDelivery = (data?.items || []).find((item) => item.id === actDeliveryId) || act.delivery || null;
+        const targetClientId = String(liveDelivery?.client_id || act.delivery?.client_id || '').trim();
+        const targetClientName = String(liveDelivery?.client_name || act.client_name || '').trim().toLowerCase();
+        const matchedClient = (data?.clients || []).find((c) => {
+          const cid = String(c?.id || '').trim();
+          if (targetClientId && cid) return cid === targetClientId;
+          const cname = String(c?.name || c?.client_name || '').trim().toLowerCase();
+          return Boolean(targetClientName && cname && cname === targetClientName);
+        }) || null;
+        return (
+          <ActivityDetail
+            activity={act}
+            onClose={back}
+            onRefresh={refetch}
+            onOpenClient={matchedClient ? () => setSelected({
+              type: 'client',
+              id: matchedClient.id,
+              data: matchedClient,
+              parent: selected,
+            }) : undefined}
+            onOpenDelivery={liveDelivery?.id ? () => setSelected({
+              type: 'delivery',
+              id: liveDelivery.id,
+              data: liveDelivery,
+              parent: selected,
+            }) : undefined}
+          />
+        );
+      })() : null}
       {selected?.type === 'new' ? (
         <>
           <h2>Create Client</h2>

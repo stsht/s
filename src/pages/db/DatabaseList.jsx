@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/ui/index.js';
 import { compactEventDateLabel } from './dbHelpers.js';
 import { formatClientContact } from './clients/clientContact.js';
+import { CLIENT_QUICK_FILTERS } from './databasePageDerivations.js';
+
+const LIST_PAGE_SIZE = 80;
 
 // Whether a string is a contact value worth showing under a client
 // row. Used by /db's left list to scrub raw timestamps (e.g.
@@ -46,6 +49,9 @@ function activityStatsLine(row = {}) {
 // selection and delete logic arrive via onSelectRow / onDeleteRow.
 export function DatabaseList({
   tab,
+  quickFilter = 'all',
+  onQuickFilterChange,
+  quickFilterCounts = {},
   query,
   onQueryChange,
   status,
@@ -58,8 +64,13 @@ export function DatabaseList({
 }) {
   const isActivityTab = tab === 'activity';
   const [searchOpen, setSearchOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(LIST_PAGE_SIZE);
   const searchInputRef = useRef(null);
   const showSearch = searchOpen || Boolean(query);
+
+  useEffect(() => {
+    setVisibleCount(LIST_PAGE_SIZE);
+  }, [tab, query, quickFilter]);
 
   useEffect(() => {
     if (searchOpen) {
@@ -147,9 +158,31 @@ export function DatabaseList({
           </div>
         )}
       </div>
+      {!isActivityTab && typeof onQuickFilterChange === 'function' ? (
+        <div className="db-quick-filters" role="group" aria-label="Quick client filters">
+          {CLIENT_QUICK_FILTERS.map((chip) => {
+            const active = quickFilter === chip.id;
+            const count = Number(quickFilterCounts?.[chip.id] || 0);
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                className={`db-quick-chip${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => onQuickFilterChange(active && chip.id !== 'all' ? 'all' : chip.id)}
+              >
+                <span>{chip.label}</span>
+                {chip.id !== 'all' && count > 0 ? (
+                  <span className="db-quick-chip-count">{count}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       {status ? <EmptyState>{status}</EmptyState> : null}
       <div className="db-list">
-        {activeRows.slice(0, 80).map((row, index) => {
+        {activeRows.slice(0, visibleCount).map((row, index) => {
           const isClient = tab === 'clients';
           const isActivity = tab === 'activity';
           const title = isActivity
@@ -218,7 +251,24 @@ export function DatabaseList({
             </div>
           );
         })}
-        {!status && activeRows.length === 0 ? <EmptyState>{isActivityTab ? 'No recent activity yet.' : 'No records yet.'}</EmptyState> : null}
+        {activeRows.length > visibleCount ? (
+          <button
+            type="button"
+            className="db-load-more-btn"
+            onClick={() => setVisibleCount((prev) => prev + LIST_PAGE_SIZE)}
+          >
+            Show more ({activeRows.length - visibleCount} remaining)
+          </button>
+        ) : null}
+        {!status && activeRows.length === 0 ? (
+          <EmptyState>
+            {isActivityTab
+              ? 'No recent activity yet.'
+              : quickFilter !== 'all'
+                ? 'No clients match this filter.'
+                : 'No records yet.'}
+          </EmptyState>
+        ) : null}
       </div>
     </>
   );

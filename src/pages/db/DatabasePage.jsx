@@ -8,6 +8,9 @@ export function DatabasePage() {
   const {
     tab,
     setTab,
+    quickFilter,
+    setQuickFilter,
+    quickFilterCounts,
     query,
     setQuery,
     selected,
@@ -46,6 +49,9 @@ export function DatabasePage() {
   const left = (
     <DatabaseList
       tab={tab}
+      quickFilter={quickFilter}
+      onQuickFilterChange={setQuickFilter}
+      quickFilterCounts={quickFilterCounts}
       query={query}
       onQueryChange={setQuery}
       status={status}
