@@ -70,6 +70,26 @@ export function formatPrintCopyList(photos = []) {
   return lines.join('\n');
 }
 
+function escapeRegexLiteral(value = '') {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function formatPrintRegexSearch(photos = []) {
+  const selected = sortPrintPhotos(photos.filter((item) => item?.selected));
+  if (!selected.length) return '';
+  const seen = new Set();
+  const tokens = [];
+  for (const item of selected) {
+    const stem = stripFileExtension(item?.filename || '');
+    if (!stem) continue;
+    const key = stem.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tokens.push(escapeRegexLiteral(stem));
+  }
+  return tokens.join('|');
+}
+
 export async function compressImageToWebp(file, maxDim = 1600, quality = 0.82) {
   const bitmap = typeof createImageBitmap === 'function'
     ? await createImageBitmap(file)
