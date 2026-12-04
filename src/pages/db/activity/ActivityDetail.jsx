@@ -39,7 +39,7 @@ function ActivityFolderMarquee({ text }) {
   );
 }
 
-export function ActivityDetail({ activity, onClose, onRefresh }) {
+export function ActivityDetail({ activity, onClose, onRefresh, onOpenClient, onOpenDelivery }) {
   const delivery = activity?.delivery || activity || {};
   const deliveryId = activity?.deliveryId || delivery?.id || '';
   const sourceLogs = Array.isArray(activity?.logs)
@@ -116,6 +116,16 @@ export function ActivityDetail({ activity, onClose, onRefresh }) {
           <p className="activity-detail-meta">{[`${type} Delivery`, dateLabel].filter(Boolean).join(' · ')}</p>
         </div>
         <div className="activity-detail-head-actions">
+          {typeof onOpenClient === 'function' ? (
+            <button type="button" className="activity-jump-btn" onClick={onOpenClient}>
+              Open Client
+            </button>
+          ) : null}
+          {typeof onOpenDelivery === 'function' ? (
+            <button type="button" className="activity-jump-btn" onClick={onOpenDelivery}>
+              Open Delivery
+            </button>
+          ) : null}
           {shortHref ? (
             <a className="activity-short-link" href={shortHref} target="_blank" rel="noopener noreferrer">
               /{shortCode}
