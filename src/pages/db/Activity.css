@@ -169,6 +169,26 @@
   background:color-mix(in srgb,var(--ink) 10%,transparent);
   text-decoration:none;
 }
+.activity-jump-btn{
+  display:inline-flex;
+  align-items:center;
+  min-height:30px;
+  padding:0 11px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--panel);
+  color:var(--ink);
+  font-family:inherit;
+  font-size:.74rem;
+  font-weight:650;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:background .14s ease,border-color .14s ease;
+}
+.activity-jump-btn:hover{
+  background:color-mix(in srgb,var(--ink) 7%,var(--panel));
+  border-color:color-mix(in srgb,var(--ink) 26%,var(--line));
+}
 
 /* Calm KPI Summary Strip (Visitors · Opens · Clicks + Status) */
 .activity-kpi-strip{
