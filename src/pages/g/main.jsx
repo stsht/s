@@ -1080,6 +1080,7 @@ function GalleryLinks({ payload }) {
     ...service,
     link: service.aliases.map((alias) => linkMap.get(alias)).find(Boolean),
   }));
+  const hasAnyDeliveryLink = resolvedServices.some((service) => !!service.link?.url);
 
   // Client-facing payment area (unpaid invoices only). Shows Bank
   // Transfer details for the client. Totals are unchanged — we only
@@ -1208,66 +1209,77 @@ function GalleryLinks({ payload }) {
           </div>
         ) : null}
 
-        <p className="public-delivery-subcopy">Choose your preferred delivery option below</p>
-        <div className="public-delivery-list">
-          {resolvedServices.map(({ key, fallback, icon, link }) => {
-            const url = link?.url || '';
-            const openUrl = link?.openUrl || url;
-            const name = link?.label || fallback;
-            const isDone = !!(delivery.delivery_done || delivery.deliveryDone);
-            const hasEventDate = !!payload?.delivery?.eventDate;
+        {hasAnyDeliveryLink ? (
+          <>
+            <p className="public-delivery-subcopy">Choose your preferred delivery option below</p>
+            <div className="public-delivery-list">
+              {resolvedServices.map(({ key, fallback, icon, link }) => {
+                const url = link?.url || '';
+                const openUrl = link?.openUrl || url;
+                const name = link?.label || fallback;
+                const isDone = !!(delivery.delivery_done || delivery.deliveryDone);
 
-            if (url && isDone) {
-              return (
-                <a
-                  key={fallback}
-                  className="public-delivery-row is-active"
-                  href={openUrl}
-                  rel="noopener"
-                  target="_blank"
-                >
-                  <span className="public-delivery-icon">{icon}</span>
-                  <span className="public-delivery-name">{name}</span>
-                  <span className="public-delivery-state">Open</span>
-                </a>
-              );
-            } else if (url && !isDone) {
-              // URL exists but the delivery is not marked complete yet.
-              // The link is still openable (it logs a service_click via
-              // the /api/open-link redirect just like the final state),
-              // but we badge it PREVIEW so the client knows the files
-              // may still change. No "IN PROGRESS" — that reads as
-              // not-clickable, which contradicts an openable row.
-              return (
-                <a
-                  key={fallback}
-                  className="public-delivery-row is-active is-preview"
-                  href={openUrl}
-                  rel="noopener"
-                  target="_blank"
-                >
-                  <span className="public-delivery-icon">{icon}</span>
-                  <span className="public-delivery-name">{name}</span>
-                  <span className="public-delivery-state">PREVIEW</span>
-                </a>
-              );
-            } else {
-              return (
-                <button
-                  key={fallback}
-                  type="button"
-                  className="public-delivery-row is-disabled"
-                  disabled
-                  aria-disabled="true"
-                >
-                  <span className="public-delivery-icon">{icon}</span>
-                  <span className="public-delivery-name">{name}</span>
-                  <span className="public-delivery-state">UNAVAILABLE</span>
-                </button>
-              );
-            }
-          })}
-        </div>
+                if (url && isDone) {
+                  return (
+                    <a
+                      key={fallback}
+                      className="public-delivery-row is-active"
+                      href={openUrl}
+                      rel="noopener"
+                      target="_blank"
+                    >
+                      <span className="public-delivery-icon">{icon}</span>
+                      <span className="public-delivery-name">{name}</span>
+                      <span className="public-delivery-state">Open</span>
+                    </a>
+                  );
+                } else if (url && !isDone) {
+                  // URL exists but the delivery is not marked complete yet.
+                  // The link is still openable (it logs a service_click via
+                  // the /api/open-link redirect just like the final state),
+                  // but we badge it PREVIEW so the client knows the files
+                  // may still change. No "IN PROGRESS" — that reads as
+                  // not-clickable, which contradicts an openable row.
+                  return (
+                    <a
+                      key={fallback}
+                      className="public-delivery-row is-active is-preview"
+                      href={openUrl}
+                      rel="noopener"
+                      target="_blank"
+                    >
+                      <span className="public-delivery-icon">{icon}</span>
+                      <span className="public-delivery-name">{name}</span>
+                      <span className="public-delivery-state">PREVIEW</span>
+                    </a>
+                  );
+                } else {
+                  return (
+                    <button
+                      key={fallback}
+                      type="button"
+                      className="public-delivery-row is-disabled"
+                      disabled
+                      aria-disabled="true"
+                    >
+                      <span className="public-delivery-icon">{icon}</span>
+                      <span className="public-delivery-name">{name}</span>
+                      <span className="public-delivery-state">UNAVAILABLE</span>
+                    </button>
+                  );
+                }
+              })}
+            </div>
+          </>
+        ) : (
+          <div className="public-delivery-preparing" role="status" aria-live="polite">
+            <span className="public-delivery-preparing-dot" aria-hidden="true" />
+            <strong className="public-delivery-preparing-title">Your gallery is being prepared...</strong>
+            <p className="public-delivery-preparing-copy">
+              We&apos;ll update this page as soon as your photos are ready to view and download.
+            </p>
+          </div>
+        )}
         <p className="public-delivery-signoff">With Love, StarShots ID</p>
       </section>
 
