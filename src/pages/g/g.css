@@ -659,3 +659,42 @@ button.public-delivery-invoice{
     color:#f6f8ff;
   }
 }
+
+.public-delivery-preparing{
+  margin-top:20px;
+  padding:22px 20px;
+  border-radius:18px;
+  background:#f5f5f4;
+  text-align:center;
+  display:grid;
+  justify-items:center;
+  gap:8px;
+}
+.public-delivery-preparing-dot{
+  width:8px;
+  height:8px;
+  border-radius:999px;
+  background:#596579;
+  opacity:.7;
+}
+.public-delivery-preparing-title{
+  font-size:14px;
+  font-weight:600;
+  color:var(--ink);
+  letter-spacing:-.01em;
+}
+.public-delivery-preparing-copy{
+  margin:0;
+  max-width:300px;
+  font-size:12px;
+  line-height:1.5;
+  color:var(--muted);
+}
+@media(prefers-color-scheme:dark){
+  .public-delivery-preparing{
+    background:#202228;
+  }
+  .public-delivery-preparing-dot{
+    background:#a1a1aa;
+  }
+}
