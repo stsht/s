@@ -289,3 +289,38 @@ export function buildSolidExplorerBatches(photos = [], batchSize = 100) {
   }
   return batches;
 }
+
+export function buildExtraPhotosWhatsAppUrl({
+  whatsapp = '6282260882006',
+  clientTitle = '',
+  clientName = '',
+  folderName = '',
+  printLimit = null,
+  selectedCount = 0,
+} = {}) {
+  const digits = String(whatsapp || '').replace(/\D+/g, '');
+  if (!digits) return '';
+  const cleanTitle = String(clientTitle || '').trim();
+  const cleanName = String(clientName || '').trim();
+  const fullClientName = cleanName
+    ? `${cleanTitle ? `${cleanTitle} ` : ''}${cleanName}`
+    : '';
+  const cleanFolder = String(folderName || '').trim();
+  const numericLimit = Number(printLimit);
+  const hasLimit = Number.isFinite(numericLimit) && numericLimit > 0;
+  const numericSelected = Math.max(0, Math.round(Number(selectedCount) || 0));
+
+  const lines = ["Hi StarShots, I'd like to request extra photos for my print selection."];
+  const details = [];
+  if (fullClientName) details.push(`Client: ${fullClientName}`);
+  if (cleanFolder) details.push(`Event / Folder: ${cleanFolder}`);
+  if (hasLimit) {
+    details.push(`Current Quota: ${numericLimit} ${numericLimit === 1 ? 'photo' : 'photos'}`);
+  } else if (numericSelected > 0) {
+    details.push(`Current Selection: ${numericSelected} ${numericSelected === 1 ? 'photo' : 'photos'}`);
+  }
+  if (details.length) {
+    lines.push('', ...details);
+  }
+  return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
