@@ -3280,8 +3280,32 @@ async function handleClientDelete(request, env) {
     }).catch(() => {});
   }
 
-  // Step 2: invoices also denormalize client_name, so issue one
-  // DELETE per matched filter on the invoice table.
+  // Step 2: collect all matching invoice ids so we also remove their
+  // uploaded payment-proof images from Supabase Storage before deleting
+  // the invoice rows (avoiding orphan objects in the payment-proofs bucket).
+  const invoiceIds = new Set();
+  for (const filter of filters) {
+    try {
+      const invRows = await supabaseFetch(env, `/rest/v1/invoices?select=id&${filter}`);
+      (Array.isArray(invRows) ? invRows : []).forEach((row) => {
+        if (row?.id) invoiceIds.add(String(row.id));
+      });
+    } catch (error) {
+      if (!isSchemaError(error)) throw error;
+    }
+  }
+  if (invoiceIds.size > 0) {
+    const invInList = [...invoiceIds].map((id) => encodeURIComponent(id)).join(',');
+    const proofs = await supabaseFetch(
+      env,
+      `/rest/v1/payment_proofs?select=image_path&invoice_id=in.(${invInList})`
+    ).catch((error) => isSchemaError(error) ? [] : []);
+    await Promise.allSettled((Array.isArray(proofs) ? proofs : [])
+      .map((proof) => String(proof?.image_path || '').trim())
+      .filter(Boolean)
+      .map((path) => paymentProofStorageRequest(env, path, { method: 'DELETE' })));
+  }
+
   for (const filter of filters) {
     await supabaseFetch(env, `/rest/v1/invoices?${filter}`, {
       method: 'DELETE',
@@ -3895,7 +3919,7 @@ function formatExtraPhotosRequestTelegramMessage({
   const code = String(delivery.short_code || delivery.slug || '').trim();
   const cleanOrigin = String(origin || '').replace(/\/+$/, '');
   const lines = [
-    '➕ <b>EXTRA PHOTOS REQUESTED</b>',
+    '📸 <b>EXTRA PHOTOS REQUESTED</b>',
     `<b>Client:</b> ${escapeTelegramHtml(client)}`,
   ];
   if (folder) lines.push(`<b>Folder:</b> ${escapeTelegramHtml(folder)}`);
