@@ -9,6 +9,9 @@ import {
   extractEmbeddedJpegFromRaw,
   isSupportedCullFile,
   parseExifFromBuffer,
+  CULL_ZOOM_LEVELS,
+  clampCullZoom,
+  getNextCullZoomScale,
 } from './cullMedia.js';
 
 function makeSyntheticJpeg(width, height, payloadBytes = 1200) {
@@ -200,4 +203,15 @@ test('buildCullCsv outputs escaped metadata rows', () => {
   assert.match(lines[1], /^"A, ""B""\.CR3"/);
   assert.match(lines[1], /,picked,5,red,/);
   assert.match(lines[1], /,Sony A7IV,50mm,f\/1\.4,1\/500,400,64\.2$/);
+});
+
+test('clampCullZoom and getNextCullZoomScale cycle Fit -> 100% -> 200% -> 400% -> Fit', () => {
+  assert.equal(CULL_ZOOM_LEVELS.length, 4);
+  assert.equal(clampCullZoom(0.5), 1);
+  assert.equal(clampCullZoom(6), 4);
+  assert.equal(clampCullZoom(2.345), 2.35);
+  assert.equal(getNextCullZoomScale(1), 2);
+  assert.equal(getNextCullZoomScale(2), 3);
+  assert.equal(getNextCullZoomScale(3), 4);
+  assert.equal(getNextCullZoomScale(4), 1);
 });
