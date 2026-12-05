@@ -1604,12 +1604,14 @@ export function RecordRow({
             <button
               type="button"
               className={actionClass(paymentStateClass)}
-              disabled={!(paymentProofs.length > 0 || String(eventInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash')}
-              aria-disabled={!(paymentProofs.length > 0 || String(eventInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash')}
-              title={(paymentProofs.length > 0 || String(eventInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash') ? 'Payments' : 'No payment proof'}
+              disabled={!(paymentProofs.length > 0 || String(activeClientInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash')}
+              aria-disabled={!(paymentProofs.length > 0 || String(activeClientInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash')}
+              title={(paymentProofs.length > 0 || String(activeClientInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash') ? 'Payments' : 'No payment proof'}
               onClick={(event) => {
                 event.stopPropagation();
-                if ((paymentProofs.length > 0 || String(eventInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash')) setProofViewer({ kind: 'client', title: 'Client Payment Proof' });
+                if (paymentProofs.length > 0 || String(activeClientInvoice?.invoice_data?.paidReceipt?.method || '').toLowerCase() === 'cash') {
+                  setProofViewer({ kind: 'client', title: 'Client Payment Proof' });
+                }
               }}
             >
               <span className="record-row-status-dot" aria-hidden="true" />
