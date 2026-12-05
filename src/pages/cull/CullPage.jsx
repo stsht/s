@@ -20,6 +20,9 @@ import {
   formatExifSummary,
   isSupportedCullFile,
   processCullUploadFile,
+  CULL_ZOOM_LEVELS,
+  clampCullZoom,
+  getNextCullZoomScale,
 } from '../../utils/cullMedia.js';
 
 const THEME_STORAGE_KEY = 'starshots_cull_theme';
@@ -243,11 +246,16 @@ export function CullPage() {
   const [compareRightId, setCompareRightId] = useState(null);
   const [showLog, setShowLog] = useState(false);
 
-  // Zoom & pan (shared across Single and synchronized Compare panes)
-  const [zoomed, setZoomed] = useState(false);
+  // Multi-level zoom & pan (Single + Compare with Sync Pan Lock)
+  const [zoomScale, setZoomScale] = useState(1);
+  const zoomed = zoomScale > 1.01;
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [panOffsetB, setPanOffsetB] = useState({ x: 0, y: 0 });
+  const [syncPanLock, setSyncPanLock] = useState(true);
   const panDragRef = useRef(null);
+  const pinchRef = useRef(null);
+  const lastTapRef = useRef(0);
 
   // Grid multi-select
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -346,9 +354,22 @@ export function CullPage() {
   }, []);
 
   const resetZoom = useCallback(() => {
-    setZoomed(false);
+    setZoomScale(1);
     setZoomOrigin({ x: 50, y: 50 });
     setPanOffset({ x: 0, y: 0 });
+    setPanOffsetB({ x: 0, y: 0 });
+  }, []);
+
+  const setZoomLevel = useCallback((nextScale, origin = null) => {
+    const clamped = clampCullZoom(nextScale);
+    setZoomScale(clamped);
+    if (clamped <= 1.01) {
+      setZoomOrigin({ x: 50, y: 50 });
+      setPanOffset({ x: 0, y: 0 });
+      setPanOffsetB({ x: 0, y: 0 });
+    } else if (origin) {
+      setZoomOrigin(origin);
+    }
   }, []);
 
   const openSession = useCallback(async (session) => {
@@ -1102,13 +1123,11 @@ export function CullPage() {
         );
       } else if (key === 'z' && viewMode !== 'grid' && currentPhoto) {
         e.preventDefault();
-        setZoomed((z) => {
-          if (z) {
-            setPanOffset({ x: 0, y: 0 });
-            setZoomOrigin({ x: 50, y: 50 });
-          }
-          return !z;
-        });
+        if (e.shiftKey) {
+          resetZoom();
+        } else {
+          setZoomLevel(getNextCullZoomScale(zoomScale));
+        }
       } else if (key === 'g') {
         e.preventDefault();
         setViewMode((m) => (m === 'grid' ? 'single' : 'grid'));
@@ -1128,9 +1147,9 @@ export function CullPage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    activeSession, exportOpen, createOpen, confirmModal, shortcutsOpen, zoomed, selectedIds,
+    activeSession, exportOpen, createOpen, confirmModal, shortcutsOpen, zoomed, zoomScale, selectedIds,
     viewMode, filteredPhotos, currentPhoto, autoNext, handleUndo, goRelative, cycleCompareRight,
-    jumpToNextUnflagged, mutatePhoto, resetZoom,
+    jumpToNextUnflagged, mutatePhoto, resetZoom, setZoomLevel,
   ]);
 
   // Unified upload pipeline (supports RAW, images, drag-drop folders, streaming merge, retry)
@@ -1468,35 +1487,92 @@ export function CullPage() {
     }
   };
 
-  // Zoom click & pan handlers (works identically on Single and Compare panes)
+  // Zoom click, wheel, pinch & pan handlers (Single + Compare panes)
+  const zoomAtPoint = (containerEl, clientX, clientY, targetScale = 2) => {
+    const img = containerEl?.querySelector('img');
+    let nextOrigin = null;
+    if (img) {
+      const rect = img.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        nextOrigin = {
+          x: Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100)),
+          y: Math.min(100, Math.max(0, ((clientY - rect.top) / rect.height) * 100)),
+        };
+      }
+    }
+    setPanOffset({ x: 0, y: 0 });
+    setPanOffsetB({ x: 0, y: 0 });
+    setZoomLevel(targetScale, nextOrigin);
+  };
+
   const handleStageDoubleClick = (e) => {
     if (zoomed) {
       resetZoom();
       return;
     }
-    const img = e.currentTarget.querySelector('img');
-    if (img) {
-      const rect = img.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const x = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
-        const y = Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100));
-        setZoomOrigin({ x, y });
-      }
-    }
-    setPanOffset({ x: 0, y: 0 });
-    setZoomed(true);
+    zoomAtPoint(e.currentTarget, e.clientX, e.clientY, 2);
   };
 
-  const handlePanPointerDown = (e) => {
-    if (!zoomed || e.button !== 0) return;
+  const handleStageWheel = (e) => {
+    if (Math.abs(e.deltaY) < 1) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setZoomLevel(zoomScale * factor);
+  };
+
+  const handleStageTouchStartZoom = (e) => {
+    if (e.touches.length === 2) {
+      const dist = Math.hypot(
+        e.touches[1].clientX - e.touches[0].clientX,
+        e.touches[1].clientY - e.touches[0].clientY,
+      );
+      pinchRef.current = { dist, startScale: zoomScale };
+      panDragRef.current = null;
+      touchStartRef.current = null;
+    } else if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTapRef.current < 280) {
+        lastTapRef.current = 0;
+        if (zoomed) resetZoom();
+        else zoomAtPoint(e.currentTarget, e.touches[0].clientX, e.touches[0].clientY, 2);
+      } else {
+        lastTapRef.current = now;
+      }
+    }
+  };
+
+  const handleStageTouchMoveZoom = (e) => {
+    if (e.touches.length === 2 && pinchRef.current && pinchRef.current.dist > 0) {
+      e.preventDefault();
+      const dist = Math.hypot(
+        e.touches[1].clientX - e.touches[0].clientX,
+        e.touches[1].clientY - e.touches[0].clientY,
+      );
+      setZoomLevel(pinchRef.current.startScale * (dist / pinchRef.current.dist));
+    }
+  };
+
+  const handleStageTouchEndZoom = (e) => {
+    if (e.touches.length < 2) pinchRef.current = null;
+  };
+
+  const handlePanPointerDown = (e, slot = 'A') => {
+    if (!zoomed || e.button !== 0 || pinchRef.current) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    panDragRef.current = { startX: e.clientX, startY: e.clientY, origX: panOffset.x, origY: panOffset.y };
+    const activePan = (slot === 'B' && !syncPanLock) ? panOffsetB : panOffset;
+    panDragRef.current = { slot, startX: e.clientX, startY: e.clientY, origX: activePan.x, origY: activePan.y };
   };
   const handlePanPointerMove = (e) => {
-    if (!panDragRef.current) return;
+    if (!panDragRef.current || pinchRef.current) return;
     const dx = e.clientX - panDragRef.current.startX;
     const dy = e.clientY - panDragRef.current.startY;
-    setPanOffset({ x: panDragRef.current.origX + dx, y: panDragRef.current.origY + dy });
+    const nextPan = { x: panDragRef.current.origX + dx, y: panDragRef.current.origY + dy };
+    if (panDragRef.current.slot === 'B' && !syncPanLock) {
+      setPanOffsetB(nextPan);
+    } else {
+      setPanOffset(nextPan);
+      if (syncPanLock) setPanOffsetB(nextPan);
+    }
   };
   const handlePanPointerUp = () => {
     panDragRef.current = null;
@@ -1590,12 +1666,15 @@ export function CullPage() {
     [filteredPhotos, selectedIds]
   );
 
-  const zoomStyle = zoomed
-    ? {
-        transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(2.2)`,
-        transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
-      }
-    : undefined;
+  const getZoomStyle = (slot = 'A') => {
+    if (!zoomed) return undefined;
+    const activePan = (slot === 'B' && !syncPanLock) ? panOffsetB : panOffset;
+    return {
+      transform: `translate(${activePan.x}px, ${activePan.y}px) scale(${zoomScale})`,
+      transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+    };
+  };
+  const zoomStyle = getZoomStyle('A');
 
   const renderPhotoPlaceholder = (photo) => (
     <div className="cull-cleared-placeholder">
@@ -1626,7 +1705,12 @@ export function CullPage() {
         <div
           className={`cull-compare-stage ${zoomed ? 'is-zoomed' : ''}`}
           onDoubleClick={handleStageDoubleClick}
-          onPointerDown={handlePanPointerDown}
+          onWheel={handleStageWheel}
+          onTouchStart={handleStageTouchStartZoom}
+          onTouchMove={handleStageTouchMoveZoom}
+          onTouchEnd={handleStageTouchEndZoom}
+          onTouchCancel={handleStageTouchEndZoom}
+          onPointerDown={(e) => handlePanPointerDown(e, slot)}
           onPointerMove={handlePanPointerMove}
           onPointerUp={handlePanPointerUp}
           onPointerCancel={handlePanPointerUp}
@@ -1636,7 +1720,7 @@ export function CullPage() {
               src={photo.imageUrl}
               alt={photo.filename}
               className="cull-compare-img"
-              style={zoomStyle}
+              style={getZoomStyle(slot)}
               draggable={false}
             />
           ) : renderPhotoPlaceholder(photo)}
@@ -2384,13 +2468,30 @@ export function CullPage() {
                   ) : null}
                 </div>
                 <div className="cull-compare-toolbar-right">
-                  <span className="cull-hint-text">Double-click or press Z for synced 2x zoom · Click filmstrip to change B</span>
+                  <div className="cull-zoom-pills" role="group" aria-label="Zoom level">
+                    {CULL_ZOOM_LEVELS.map((lvl) => (
+                      <button
+                        key={lvl.key}
+                        type="button"
+                        className={`cull-zoom-pill ${Math.abs(zoomScale - lvl.scale) < 0.08 ? 'is-active' : ''}`}
+                        onClick={() => setZoomLevel(lvl.scale)}
+                      >
+                        {lvl.label}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
-                    className={`cull-btn cull-btn-xs ${zoomed ? 'cull-btn-primary' : 'cull-btn-soft'}`}
-                    onClick={() => (zoomed ? resetZoom() : setZoomed(true))}
+                    className={`cull-btn cull-btn-xs ${syncPanLock ? 'cull-btn-primary' : 'cull-btn-soft'}`}
+                    onClick={() => {
+                      setSyncPanLock((locked) => {
+                        if (!locked) setPanOffsetB(panOffset);
+                        return !locked;
+                      });
+                    }}
+                    title="Toggle synchronized panning across A and B panes"
                   >
-                    <Icon name="zoom" size={14} /> Sync Zoom
+                    {syncPanLock ? 'Sync Pan: Locked' : 'Sync Pan: Free'}
                   </button>
                   <button
                     type="button"
@@ -2436,7 +2537,12 @@ export function CullPage() {
                 <div
                   className={`cull-stage-img-wrap is-${currentPhoto.status || 'unflagged'}`}
                   onDoubleClick={handleStageDoubleClick}
-                  onPointerDown={handlePanPointerDown}
+                  onWheel={handleStageWheel}
+                  onTouchStart={handleStageTouchStartZoom}
+                  onTouchMove={handleStageTouchMoveZoom}
+                  onTouchEnd={handleStageTouchEndZoom}
+                  onTouchCancel={handleStageTouchEndZoom}
+                  onPointerDown={(e) => handlePanPointerDown(e, 'A')}
                   onPointerMove={handlePanPointerMove}
                   onPointerUp={handlePanPointerUp}
                   onPointerCancel={handlePanPointerUp}
@@ -2565,14 +2671,19 @@ export function CullPage() {
                     <span>Unflag</span>
                     <kbd>U</kbd>
                   </button>
-                  <button
-                    type="button"
-                    className={`cull-action-btn is-zoom ${zoomed ? 'is-active' : ''}`}
-                    onClick={() => (zoomed ? resetZoom() : setZoomed(true))}
-                    title="Toggle 2.2x Zoom (Z)"
-                  >
-                    <Icon name="zoom" size={16} />
-                  </button>
+                  <div className="cull-zoom-pills cull-zoom-pills--bar" role="group" aria-label="Zoom level">
+                    {CULL_ZOOM_LEVELS.map((lvl) => (
+                      <button
+                        key={lvl.key}
+                        type="button"
+                        className={`cull-zoom-pill ${Math.abs(zoomScale - lvl.scale) < 0.08 ? 'is-active' : ''}`}
+                        onClick={() => setZoomLevel(lvl.scale)}
+                        title={`Zoom ${lvl.label} (Z cycles)`}
+                      >
+                        {lvl.label}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
                     className={`cull-action-btn is-zoom cull-hide-sm ${showFilmstrip ? 'is-active' : ''}`}
