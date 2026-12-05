@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExtraPhotosWhatsAppUrl } from './printSelection.js';
+import { buildExtraPhotosWhatsAppUrl, getPrintSubmitQuotaState } from './printSelection.js';
 
 test('buildExtraPhotosWhatsAppUrl formats wa.me link with client, folder, and quota', () => {
   const url = buildExtraPhotosWhatsAppUrl({
@@ -39,4 +39,26 @@ test('buildExtraPhotosWhatsAppUrl handles missing quota and strips non-digits fr
 
 test('buildExtraPhotosWhatsAppUrl returns empty string when whatsapp is empty', () => {
   assert.equal(buildExtraPhotosWhatsAppUrl({ whatsapp: '' }), '');
+});
+
+
+test('getPrintSubmitQuotaState detects under-quota selections accurately', () => {
+  assert.deepEqual(getPrintSubmitQuotaState(12, 20), {
+    selected: 12,
+    limit: 20,
+    remaining: 8,
+    isUnderQuota: true,
+  });
+  assert.deepEqual(getPrintSubmitQuotaState(20, 20), {
+    selected: 20,
+    limit: 20,
+    remaining: 0,
+    isUnderQuota: false,
+  });
+  assert.deepEqual(getPrintSubmitQuotaState(5, null), {
+    selected: 5,
+    limit: null,
+    remaining: 0,
+    isUnderQuota: false,
+  });
 });
