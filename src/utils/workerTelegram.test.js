@@ -66,7 +66,7 @@ test('formatExtraPhotosRequestTelegramMessage includes emoji header, client, fol
     origin: 'https://sshots.pages.dev',
   });
 
-  assert.match(msg, /➕ <b>EXTRA PHOTOS REQUESTED<\/b>/);
+  assert.match(msg, /📸 <b>EXTRA PHOTOS REQUESTED<\/b>/);
   assert.match(msg, /<b>Client:<\/b> Ms\. Jane Doe/);
   assert.match(msg, /<b>Folder:<\/b> 2026\.12\.05 - Jane Wedding/);
   assert.match(msg, /<b>Current Quota:<\/b> 20 photos \(20 currently picked\)/);
