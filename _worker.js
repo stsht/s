@@ -3762,7 +3762,180 @@ async function handlePublicPrintToggle(request, env) {
   }
 }
 
-async function handlePublicPrintSubmit(request, env) {
+
+function escapeTelegramHtml(value = '') {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function formatTelegramClientName(title = '', name = '') {
+  const cleanTitle = String(title || '').trim();
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return cleanTitle;
+  return cleanTitle ? `${cleanTitle} ${cleanName}` : cleanName;
+}
+
+function scheduleBackgroundTask(ctx, promise) {
+  const safePromise = Promise.resolve(promise).catch(() => {});
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(safePromise);
+  }
+  return safePromise;
+}
+
+async function sendTelegramNotification(env, text) {
+  const token = String(env?.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = String(env?.TELEGRAM_CHAT_ID || '').trim();
+  const message = String(text || '').trim();
+  if (!token || !chatId || !message) return { ok: false, skipped: true };
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const encodedToken = token.split(':').map((part) => encodeURIComponent(part)).join(':');
+    const response = await fetch(`https://api.telegram.org/bot${encodedToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: message,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      }),
+      signal: controller?.signal,
+    });
+    return { ok: response.ok, status: response.status };
+  } catch {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function formatPrintSubmitTelegramMessage({
+  delivery = {},
+  selectedCount = null,
+  totalCount = null,
+  origin = '',
+} = {}) {
+  const client = formatTelegramClientName(delivery.title, delivery.client_name) || 'Client';
+  const folder = String(delivery.folder_name || '').trim();
+  const limit = Number(delivery.print_limit);
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  const countParts = [];
+  if (selectedCount !== null && Number.isFinite(Number(selectedCount))) {
+    countParts.push(hasLimit ? `${selectedCount} / ${limit}` : String(selectedCount));
+    if (totalCount !== null && Number.isFinite(Number(totalCount)) && Number(totalCount) > 0) {
+      countParts.push(`(of ${totalCount} total)`);
+    }
+  } else if (hasLimit) {
+    countParts.push(`Quota ${limit}`);
+  }
+  const code = String(delivery.short_code || delivery.slug || '').trim();
+  const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+  const lines = [
+    '🖼 <b>PRINT SELECTION SUBMITTED</b>',
+    `<b>Client:</b> ${escapeTelegramHtml(client)}`,
+  ];
+  if (folder) lines.push(`<b>Folder:</b> ${escapeTelegramHtml(folder)}`);
+  if (countParts.length) lines.push(`<b>Selected:</b> ${escapeTelegramHtml(countParts.join(' '))}`);
+  if (cleanOrigin && code) lines.push(`<b>Gallery:</b> ${escapeTelegramHtml(`${cleanOrigin}/${code}`)}`);
+  if (cleanOrigin) lines.push(`<b>Admin:</b> ${escapeTelegramHtml(`${cleanOrigin}/db`)}`);
+  return lines.join('\n');
+}
+
+function formatPaymentProofTelegramMessage({
+  delivery = {},
+  invoice = {},
+  fileCount = 1,
+  paymentDate = '',
+  paymentTime = '',
+  origin = '',
+} = {}) {
+  const client = formatTelegramClientName(
+    invoice.client_title || delivery.title,
+    invoice.client_name || delivery.client_name,
+  ) || 'Client';
+  const folder = String(delivery.folder_name || '').trim();
+  const files = Math.max(1, Math.round(Number(fileCount) || 1));
+  const transferAt = [String(paymentDate || '').trim(), String(paymentTime || '').trim()]
+    .filter(Boolean)
+    .join(' ');
+  const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+  const lines = [
+    '💳 <b>PAYMENT PROOF UPLOADED</b>',
+    `<b>Client:</b> ${escapeTelegramHtml(client)}`,
+  ];
+  if (folder) lines.push(`<b>Folder:</b> ${escapeTelegramHtml(folder)}`);
+  lines.push(`<b>Files:</b> ${files} ${files === 1 ? 'image' : 'images'}`);
+  if (transferAt) lines.push(`<b>Transfer Time:</b> ${escapeTelegramHtml(transferAt)}`);
+  lines.push('<b>Status:</b> Pending Review');
+  if (cleanOrigin) lines.push(`<b>Admin:</b> ${escapeTelegramHtml(`${cleanOrigin}/db`)}`);
+  return lines.join('\n');
+}
+
+function formatExtraPhotosRequestTelegramMessage({
+  delivery = {},
+  selectedCount = null,
+  origin = '',
+} = {}) {
+  const client = formatTelegramClientName(delivery.title, delivery.client_name) || 'Client';
+  const folder = String(delivery.folder_name || '').trim();
+  const limit = Number(delivery.print_limit);
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  const quotaParts = [];
+  if (hasLimit) {
+    quotaParts.push(`${limit} ${limit === 1 ? 'photo' : 'photos'}`);
+  }
+  if (selectedCount !== null && Number.isFinite(Number(selectedCount))) {
+    quotaParts.push(`(${selectedCount} currently picked)`);
+  }
+  const code = String(delivery.short_code || delivery.slug || '').trim();
+  const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+  const lines = [
+    '➕ <b>EXTRA PHOTOS REQUESTED</b>',
+    `<b>Client:</b> ${escapeTelegramHtml(client)}`,
+  ];
+  if (folder) lines.push(`<b>Folder:</b> ${escapeTelegramHtml(folder)}`);
+  if (quotaParts.length) lines.push(`<b>Current Quota:</b> ${escapeTelegramHtml(quotaParts.join(' '))}`);
+  if (cleanOrigin && code) lines.push(`<b>Gallery:</b> ${escapeTelegramHtml(`${cleanOrigin}/${code}`)}`);
+  if (cleanOrigin) lines.push(`<b>Admin:</b> ${escapeTelegramHtml(`${cleanOrigin}/db`)}`);
+  return lines.join('\n');
+}
+
+async function handlePublicPrintExtraRequest(request, env, ctx) {
+  const limited = enforceRateLimit(request, 'print-extra-request', { limit: 10, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 });
+  if (limited) return limited;
+  try {
+    const body = await request.json().catch(() => ({}));
+    const slug = String(body.slug || '').trim();
+    if (!slug) return json({ error: 'Missing slug.' }, 400);
+    const delivery = await getDeliveryByLookup(env, slug);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+    const authorized = await verifyAdminSessionCookie(request, env)
+      || await verifyGallerySessionCookie(request, env, delivery.id);
+    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+
+    const origin = new URL(request.url).origin;
+    scheduleBackgroundTask(ctx, (async () => {
+      const photos = await loadPrintPhotosForDelivery(env, delivery.id).catch(() => []);
+      const selectedCount = Array.isArray(photos) ? photos.filter((row) => row?.selected).length : null;
+      const message = formatExtraPhotosRequestTelegramMessage({
+        delivery,
+        selectedCount,
+        origin,
+      });
+      await sendTelegramNotification(env, message);
+    })());
+    return json({ ok: true });
+  } catch (error) {
+    return json({ error: error?.message || 'Could not record extra photos request.' }, 500);
+  }
+}
+
+async function handlePublicPrintSubmit(request, env, ctx) {
   try {
     const body = await request.json().catch(() => ({}));
     const slug = String(body.slug || '').trim();
@@ -3780,6 +3953,19 @@ async function handlePublicPrintSubmit(request, env) {
         headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({ print_submitted_at: submittedAt })
       });
+      const origin = new URL(request.url).origin;
+      scheduleBackgroundTask(ctx, (async () => {
+        const photos = await loadPrintPhotosForDelivery(env, delivery.id).catch(() => []);
+        const selectedCount = Array.isArray(photos) ? photos.filter((row) => row?.selected).length : null;
+        const totalCount = Array.isArray(photos) ? photos.length : null;
+        const message = formatPrintSubmitTelegramMessage({
+          delivery,
+          selectedCount,
+          totalCount,
+          origin,
+        });
+        await sendTelegramNotification(env, message);
+      })());
     }
     return json({ ok: true, printSubmittedAt: submittedAt });
   } catch (error) {
@@ -4160,7 +4346,7 @@ async function handlePublicPaymentProofDelete(request, env) {
   }
 }
 
-async function handlePaymentProofSubmit(request, env) {
+async function handlePaymentProofSubmit(request, env, ctx) {
   const limited = enforceRateLimit(request, 'payment-proof-write', { limit: 10, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 });
   if (limited) return limited;
   const uploadedPaths = [];
@@ -4267,6 +4453,18 @@ async function handlePaymentProofSubmit(request, env) {
     const safeSaved = (Array.isArray(saved) ? saved : [saved].filter(Boolean))
       .filter((proof) => paymentProofBelongsToDeliveryInvoice(proof, delivery, invoice))
       .map(sanitizePublicPaymentProof);
+    const origin = new URL(request.url).origin;
+    scheduleBackgroundTask(ctx, sendTelegramNotification(
+      env,
+      formatPaymentProofTelegramMessage({
+        delivery,
+        invoice,
+        fileCount: safeSaved.length || proofRows.length,
+        paymentDate,
+        paymentTime,
+        origin,
+      })
+    ));
     return json({ ok: true, proofs: safeSaved });
   } catch (error) {
     await Promise.allSettled(uploadedPaths.map((path) => paymentProofStorageRequest(env, path, { method: 'DELETE' })));
@@ -6260,8 +6458,16 @@ function withFreshHtmlHeaders(response, options = {}) {
   });
 }
 
+export {
+  escapeTelegramHtml,
+  formatPrintSubmitTelegramMessage,
+  formatPaymentProofTelegramMessage,
+  formatExtraPhotosRequestTelegramMessage,
+  sendTelegramNotification,
+};
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { headers: responseCorsHeaders(request) });
     const url = new URL(request.url);
 
@@ -6331,7 +6537,8 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/print-photo-image') return await handlePrintPhotoImageGet(request, env, false);
       if (request.method === 'GET' && url.pathname === '/api/public-print-photos') return await handlePublicPrintPhotosGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/public-print-toggle') return await handlePublicPrintToggle(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/public-print-submit') return await handlePublicPrintSubmit(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-print-submit') return await handlePublicPrintSubmit(request, env, ctx);
+      if (request.method === 'POST' && url.pathname === '/api/public-print-extra-request') return await handlePublicPrintExtraRequest(request, env, ctx);
       if (request.method === 'GET' && url.pathname === '/api/public-print-image') return await handlePrintPhotoImageGet(request, env, true);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
@@ -6356,7 +6563,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/public-payment-proofs') return await handlePublicPaymentProofsGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-payment-proof-image') return await handlePublicPaymentProofImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/public-payment-proof-delete') return await handlePublicPaymentProofDelete(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/payment-proof-submit') return await handlePaymentProofSubmit(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/payment-proof-submit') return await handlePaymentProofSubmit(request, env, ctx);
       if (request.method === 'GET' && url.pathname === '/api/payment-proof-image') return await handlePaymentProofImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/payment-proof-review') return await handlePaymentProofReview(request, env);
       if (request.method === 'POST' && url.pathname === '/api/click') return await handleClick(request, env);
