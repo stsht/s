@@ -493,6 +493,9 @@ function GalleryLinks({ payload }) {
   }, [slug]);
   // Brief "Copied" confirmation shown on the adaptive Bank action.
   const [bankCopied, setBankCopied] = useState(false);
+  const [amountCopied, setAmountCopied] = useState(false);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState(null);
+  const amountCopyResetRef = useRef(null);
 
   const [fullScreenPreviewOpen, setFullScreenPreviewOpen] = useState(false);
   // Invoices with nothing currently due (fully paid, or a deposit invoice
@@ -530,6 +533,7 @@ function GalleryLinks({ payload }) {
       setPan({ x: 0, y: 0 });
       setPaidDirectView(false);
       setGateDeciding(false);
+      setSelectedPaymentMethod(null);
     }
   }, [fullScreenPreviewOpen, invoiceOpen]);
 
@@ -1004,6 +1008,7 @@ function GalleryLinks({ payload }) {
   // state on an unmounted component.
   useEffect(() => () => {
     if (copyResetRef.current) clearTimeout(copyResetRef.current);
+    if (amountCopyResetRef.current) clearTimeout(amountCopyResetRef.current);
   }, []);
 
   // Bank action: copy ONLY the account number (BANK_DETAILS.accountNumber),
@@ -1032,6 +1037,32 @@ function GalleryLinks({ payload }) {
     } catch {
       // Clipboard may be blocked (insecure context / permissions).
       // Stay silent per spec — no alert, payment flow is never blocked.
+    }
+  }
+
+  async function copyPaymentAmount(amountValue) {
+    const cleanAmount = Math.max(0, Math.round(Number(amountValue) || 0));
+    if (!cleanAmount) return;
+    const value = String(cleanAmount);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = value;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        textarea.remove();
+      }
+      setAmountCopied(true);
+      if (amountCopyResetRef.current) clearTimeout(amountCopyResetRef.current);
+      amountCopyResetRef.current = setTimeout(() => setAmountCopied(false), 1800);
+    } catch {
+      // Fail quietly if clipboard permissions are blocked.
     }
   }
 
@@ -1102,7 +1133,8 @@ function GalleryLinks({ payload }) {
   // and the JPG itself shows no balance instructions in this state).
   const showPaymentPanel = !!invoice && invoiceStatusValue !== 'paid' && !depositReceived;
   const paymentDue = paymentDueInfo(invoice);
-  const paymentMethod = cleanPaymentMethod(invoiceData.paymentMethod);
+  const defaultPaymentMethod = cleanPaymentMethod(invoiceData.paymentMethod);
+  const paymentMethod = cleanPaymentMethod(selectedPaymentMethod || defaultPaymentMethod);
   const paymentActionLabel = paymentMethod === 'qr' ? 'Download QR' : (bankCopied ? 'Copied' : 'Copy Bank Account');
   const PaymentActionIcon = paymentMethod === 'qr' ? IconDownload : IconCopy;
   const downloadSafeName = String(delivery.clientName || 'client').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') || 'client';
@@ -1410,7 +1442,39 @@ function GalleryLinks({ payload }) {
                     <span className="public-pay-due">
                       <span className="public-pay-due-label">{paymentDue.label}</span>
                       <strong className="public-pay-due-amount">{rupiah(paymentDue.amount)}</strong>
+                      {paymentDue.amount > 0 ? (
+                        <button
+                          type="button"
+                          className={`public-pay-copy-amount${amountCopied ? ' is-copied' : ''}`}
+                          onClick={() => {
+                            track('payment_amount', 'payment_amount_copy');
+                            copyPaymentAmount(paymentDue.amount);
+                          }}
+                        >
+                          {amountCopied ? 'Copied' : 'Copy Amount'}
+                        </button>
+                      ) : null}
                     </span>
+                  </div>
+                  <div className="public-pay-switch" role="tablist" aria-label="Payment method">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={paymentMethod === 'bank'}
+                      className={paymentMethod === 'bank' ? 'is-active' : ''}
+                      onClick={() => setSelectedPaymentMethod('bank')}
+                    >
+                      Bank Transfer
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={paymentMethod === 'qr'}
+                      className={paymentMethod === 'qr' ? 'is-active' : ''}
+                      onClick={() => setSelectedPaymentMethod('qr')}
+                    >
+                      QRIS
+                    </button>
                   </div>
                   <div className="public-pay-body">
                     {paymentMethod === 'qr' ? (
