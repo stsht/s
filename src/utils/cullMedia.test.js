@@ -12,6 +12,7 @@ import {
   CULL_ZOOM_LEVELS,
   clampCullZoom,
   getNextCullZoomScale,
+  rotateCullAngle,
 } from './cullMedia.js';
 
 function makeSyntheticJpeg(width, height, payloadBytes = 1200) {
@@ -214,4 +215,11 @@ test('clampCullZoom and getNextCullZoomScale cycle Fit -> 100% -> 200% -> 400% -
   assert.equal(getNextCullZoomScale(2), 3);
   assert.equal(getNextCullZoomScale(3), 4);
   assert.equal(getNextCullZoomScale(4), 1);
+});
+
+test('rotateCullAngle normalizes clockwise and counter-clockwise 90-degree turns', () => {
+  assert.equal(rotateCullAngle(0, 90), 90);
+  assert.equal(rotateCullAngle(270, 90), 0);
+  assert.equal(rotateCullAngle(0, -90), 270);
+  assert.equal(rotateCullAngle(90, -90), 0);
 });
