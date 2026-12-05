@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [fix/session-gallery-acceptance-pr239]
+    branches: [fix/session-gallery-acceptance-pr239, feat/g-request-extra-photos-pr283]
 
 jobs:
   test-and-build:
@@ -19,4 +19,5 @@ jobs:
       - run: npm run test:session-gallery
       - run: npm run test:invoice-ledger
       - run: node --test src/pages/db/databasePageDerivations.test.js
+      - run: node --test src/utils/printSelection.test.js
       - run: npm run build
