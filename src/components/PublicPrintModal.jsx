@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatPrintCopyList,
+  getPrintSubmitQuotaState,
   sortPrintPhotos,
   stripFileExtension,
 } from '../utils/printSelection.js';
@@ -63,8 +64,16 @@ export function PublicPrintModal({
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [heartBurst, setHeartBurst] = useState(0);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [zoomPan, setZoomPan] = useState({ x: 0, y: 0 });
   const swipeStartRef = useRef(null);
   const lastTapRef = useRef(0);
+  const photoWrapRef = useRef(null);
+  const zoomScaleRef = useRef(1);
+  const zoomPanRef = useRef({ x: 0, y: 0 });
+  const pinchStateRef = useRef(null);
+  const panDragRef = useRef(null);
+  const didPanRef = useRef(false);
 
   const sortedPhotos = useMemo(() => sortPrintPhotos(photos), [photos]);
   const selectedCount = useMemo(() => sortedPhotos.filter((p) => p.selected).length, [sortedPhotos]);
@@ -76,6 +85,115 @@ export function PublicPrintModal({
 
   const safeIndex = Math.min(Math.max(0, activeIndex), Math.max(0, sortedPhotos.length - 1));
   const currentPhoto = sortedPhotos[safeIndex] || null;
+  const quotaState = useMemo(
+    () => getPrintSubmitQuotaState(selectedCount, printLimit),
+    [selectedCount, printLimit],
+  );
+
+  function clampPan(nextX, nextY, scaleVal) {
+    const el = photoWrapRef.current;
+    if (!el || scaleVal <= 1) return { x: 0, y: 0 };
+    const maxX = Math.max(0, (el.clientWidth * (scaleVal - 1)) / 2);
+    const maxY = Math.max(0, (el.clientHeight * (scaleVal - 1)) / 2);
+    return {
+      x: Math.min(maxX, Math.max(-maxX, nextX)),
+      y: Math.min(maxY, Math.max(-maxY, nextY)),
+    };
+  }
+
+  function applyZoom(nextScale, nextPan = null) {
+    const clamped = Math.min(4, Math.max(1, Math.round(nextScale * 100) / 100));
+    const resolvedPan = clamped <= 1.01
+      ? { x: 0, y: 0 }
+      : clampPan(
+        nextPan ? nextPan.x : zoomPanRef.current.x,
+        nextPan ? nextPan.y : zoomPanRef.current.y,
+        clamped,
+      );
+    const finalScale = clamped <= 1.01 ? 1 : clamped;
+    zoomScaleRef.current = finalScale;
+    zoomPanRef.current = resolvedPan;
+    setZoomScale(finalScale);
+    setZoomPan(resolvedPan);
+  }
+
+  function resetZoom() {
+    applyZoom(1, { x: 0, y: 0 });
+  }
+
+  useEffect(() => {
+    resetZoom();
+  }, [safeIndex, viewMode, open]);
+
+  useEffect(() => {
+    const el = photoWrapRef.current;
+    if (!open || viewMode !== 'single' || !el) return undefined;
+
+    const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onWheel = (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      applyZoom(zoomScaleRef.current * factor);
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        swipeStartRef.current = null;
+        panDragRef.current = null;
+        pinchStateRef.current = {
+          dist: getTouchDist(e.touches[0], e.touches[1]),
+          scale: zoomScaleRef.current,
+        };
+      } else if (e.touches.length === 1 && zoomScaleRef.current > 1.01) {
+        swipeStartRef.current = null;
+        panDragRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          panX: zoomPanRef.current.x,
+          panY: zoomPanRef.current.y,
+        };
+        didPanRef.current = false;
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (e.touches.length === 2 && pinchStateRef.current) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        if (pinchStateRef.current.dist > 0) {
+          applyZoom(pinchStateRef.current.scale * (dist / pinchStateRef.current.dist));
+        }
+      } else if (e.touches.length === 1 && panDragRef.current && zoomScaleRef.current > 1.01) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - panDragRef.current.x;
+        const dy = e.touches[0].clientY - panDragRef.current.y;
+        if (Math.hypot(dx, dy) > 4) didPanRef.current = true;
+        applyZoom(zoomScaleRef.current, {
+          x: panDragRef.current.panX + dx,
+          y: panDragRef.current.panY + dy,
+        });
+      }
+    };
+
+    const onTouchEnd = (e) => {
+      if (e.touches.length < 2) pinchStateRef.current = null;
+      if (e.touches.length === 0) panDragRef.current = null;
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [open, viewMode, safeIndex]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -105,6 +223,10 @@ export function PublicPrintModal({
       if (viewMode === 'single') {
         if (e.key === 'ArrowRight') setActiveIndex((i) => Math.min(sortedPhotos.length - 1, i + 1));
         if (e.key === 'ArrowLeft') setActiveIndex((i) => Math.max(0, i - 1));
+        if (e.key === '0' && zoomScaleRef.current > 1.01) {
+          e.preventDefault();
+          resetZoom();
+        }
         if ((e.key === 'p' || e.key === 'P') && currentPhoto && !submittedAt) {
           e.preventDefault();
           togglePhoto(currentPhoto);
@@ -233,11 +355,15 @@ export function PublicPrintModal({
         <div
           className="public-print-stage"
           onTouchStart={(e) => {
-            if (e.touches.length === 1) {
+            if (e.touches.length === 1 && zoomScaleRef.current <= 1.01) {
               swipeStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
             }
           }}
           onTouchEnd={(e) => {
+            if (zoomScaleRef.current > 1.01) {
+              swipeStartRef.current = null;
+              return;
+            }
             if (!swipeStartRef.current || e.changedTouches.length !== 1) return;
             const dx = e.changedTouches[0].clientX - swipeStartRef.current.x;
             const dy = e.changedTouches[0].clientY - swipeStartRef.current.y;
@@ -259,8 +385,34 @@ export function PublicPrintModal({
           </button>
 
           <div
-            className="public-print-photo-wrap"
+            ref={photoWrapRef}
+            className={`public-print-photo-wrap${zoomScale > 1.01 ? ' is-zoomed' : ''}`}
+            onMouseDown={(e) => {
+              if (zoomScaleRef.current <= 1.01 || e.button !== 0) return;
+              e.preventDefault();
+              const startX = e.clientX;
+              const startY = e.clientY;
+              const origPan = { ...zoomPanRef.current };
+              didPanRef.current = false;
+              const onMove = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                if (Math.hypot(dx, dy) > 4) didPanRef.current = true;
+                applyZoom(zoomScaleRef.current, { x: origPan.x + dx, y: origPan.y + dy });
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
             onClick={() => {
+              if (didPanRef.current) {
+                didPanRef.current = false;
+                return;
+              }
+              if (zoomScaleRef.current > 1.01) return;
               const now = Date.now();
               if (now - lastTapRef.current < 300) {
                 lastTapRef.current = 0;
@@ -277,7 +429,23 @@ export function PublicPrintModal({
               src={currentPhoto.imageUrl}
               alt={stripFileExtension(currentPhoto.filename)}
               className="public-print-photo"
+              draggable={false}
+              style={zoomScale > 1.01 ? {
+                transform: `translate3d(${zoomPan.x}px, ${zoomPan.y}px, 0) scale(${zoomScale})`,
+              } : undefined}
             />
+            {zoomScale > 1.01 ? (
+              <button
+                type="button"
+                className="public-print-zoom-reset"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  resetZoom();
+                }}
+              >
+                {zoomScale.toFixed(1)}× · Reset
+              </button>
+            ) : null}
             {heartBurst > 0 ? (
               <span key={heartBurst} className="public-print-heart-burst" aria-hidden="true">
                 <HeartIcon filled />
@@ -406,7 +574,17 @@ export function PublicPrintModal({
       {confirmSubmit ? (
         <div className="public-print-confirm-overlay" role="dialog" aria-modal="true">
           <div className="public-print-confirm-card">
-            <h3>Submit {selectedCount} photos for print?</h3>
+            <h3>Submit {selectedCount} {selectedCount === 1 ? 'photo' : 'photos'} for print?</h3>
+            {quotaState.isUnderQuota ? (
+              <div className="public-print-quota-nudge" role="note">
+                <strong>
+                  You still have {quotaState.remaining} {quotaState.remaining === 1 ? 'slot' : 'slots'} left
+                </strong>
+                <span>
+                  You&apos;ve picked {quotaState.selected} of {quotaState.limit} included photos. You can keep picking or submit now.
+                </span>
+              </div>
+            ) : null}
             <p>Once submitted, your selection is locked so our team can start preparing your prints.</p>
             <div className="public-print-confirm-actions">
               <button
@@ -415,7 +593,7 @@ export function PublicPrintModal({
                 onClick={() => setConfirmSubmit(false)}
                 disabled={submitting}
               >
-                Cancel
+                {quotaState.isUnderQuota ? 'Keep Picking' : 'Cancel'}
               </button>
               <button
                 type="button"
@@ -423,7 +601,7 @@ export function PublicPrintModal({
                 onClick={handleSubmit}
                 disabled={submitting}
               >
-                {submitting ? 'Submitting...' : 'Confirm Submit'}
+                {submitting ? 'Submitting...' : (quotaState.isUnderQuota ? 'Submit Anyway' : 'Confirm Submit')}
               </button>
             </div>
           </div>
