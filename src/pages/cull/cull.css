@@ -1783,3 +1783,56 @@ html, body {
 .cull-grid-thumb-wrap .cull-grid-soft {
   z-index: 3;
 }
+.cull-stage-img-wrap,
+.cull-compare-stage{
+  touch-action:none;
+}
+.cull-zoom-pills{
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:3px;
+  border-radius:10px;
+  background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.08);
+}
+.cull-zoom-pill{
+  height:28px;
+  padding:0 9px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:inherit;
+  opacity:.72;
+  font:inherit;
+  font-size:11px;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+  cursor:pointer;
+  transition:background .14s ease,opacity .14s ease,color .14s ease;
+}
+.cull-zoom-pill:hover{
+  opacity:1;
+  background:rgba(255,255,255,.08);
+}
+.cull-zoom-pill.is-active{
+  opacity:1;
+  background:#f4f4f5;
+  color:#111216;
+}
+.cull-zoom-pills--bar{
+  flex-shrink:0;
+}
+@media (prefers-color-scheme:light){
+  .cull-zoom-pills{
+    background:rgba(17,18,22,.05);
+    border-color:rgba(17,18,22,.09);
+  }
+  .cull-zoom-pill:hover{
+    background:rgba(17,18,22,.08);
+  }
+  .cull-zoom-pill.is-active{
+    background:#18181b;
+    color:#fff;
+  }
+}
