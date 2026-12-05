@@ -51,6 +51,8 @@ export function PublicPrintModal({
   printLimit,
   submittedAt,
   setSubmittedAt,
+  extraPhotosUrl = '',
+  onRequestExtraPhotos,
 }) {
   const [viewMode, setViewMode] = useState('single');
   const [gridFilter, setGridFilter] = useState('all');
@@ -366,14 +368,27 @@ export function PublicPrintModal({
       {toast ? <div className="public-print-toast" role="status">{toast}</div> : null}
 
       <footer className="public-print-footer">
-        <button
-          type="button"
-          className="public-print-btn public-print-btn--ghost"
-          disabled={!selectedCount}
-          onClick={handleCopyList}
-        >
-          {copied ? 'Copied List' : 'Copy List'}
-        </button>
+        <div className="public-print-footer-left">
+          <button
+            type="button"
+            className="public-print-btn public-print-btn--ghost"
+            disabled={!selectedCount}
+            onClick={handleCopyList}
+          >
+            {copied ? 'Copied List' : 'Copy List'}
+          </button>
+          {extraPhotosUrl ? (
+            <a
+              className="public-print-btn public-print-btn--ghost public-print-btn--extra"
+              href={extraPhotosUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onRequestExtraPhotos}
+            >
+              Request Extra Photos
+            </a>
+          ) : null}
+        </div>
         {!submittedAt ? (
           <button
             type="button"
