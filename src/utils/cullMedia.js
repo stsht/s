@@ -835,3 +835,9 @@ export function getNextCullZoomScale(currentScale = 1) {
   const next = CULL_ZOOM_LEVELS.find((lvl) => lvl.scale > cur + 0.05);
   return next ? next.scale : 1;
 }
+
+export function rotateCullAngle(current = 0, delta = 90) {
+  const base = Number(current) || 0;
+  const step = Number(delta) || 0;
+  return (((base + step) % 360) + 360) % 360;
+}

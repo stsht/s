@@ -1836,3 +1836,43 @@ html, body {
     color:#fff;
   }
 }
+
+.cull-redo-icon{
+  font-size:15px;
+  line-height:1;
+}
+.cull-app.is-full-bleed .cull-topbar,
+.cull-app.is-full-bleed .cull-toolbar,
+.cull-app.is-full-bleed .cull-filmstrip,
+.cull-app.is-full-bleed .cull-action-bar,
+.cull-app.is-full-bleed .cull-compare-toolbar{
+  display:none !important;
+}
+.cull-app.is-full-bleed .cull-workspace{
+  padding:0;
+}
+.cull-app.is-full-bleed .cull-single,
+.cull-app.is-full-bleed .cull-compare-wrap{
+  height:100dvh;
+}
+.cull-fullbleed-exit{
+  position:fixed;
+  top:calc(12px + env(safe-area-inset-top));
+  right:14px;
+  z-index:60;
+  height:32px;
+  padding:0 12px;
+  border:1px solid rgba(255,255,255,.18);
+  border-radius:999px;
+  background:rgba(17,18,22,.68);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+  color:#f4f4f5;
+  font:inherit;
+  font-size:11px;
+  font-weight:650;
+  cursor:pointer;
+}
+.cull-fullbleed-exit:hover{
+  background:rgba(17,18,22,.88);
+}
