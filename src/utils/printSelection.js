@@ -324,3 +324,17 @@ export function buildExtraPhotosWhatsAppUrl({
   }
   return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+
+export function getPrintSubmitQuotaState(selectedCount = 0, printLimit = null) {
+  const selected = Math.max(0, Math.round(Number(selectedCount) || 0));
+  const limit = Number(printLimit);
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  const remaining = hasLimit ? Math.max(0, Math.round(limit) - selected) : 0;
+  return {
+    selected,
+    limit: hasLimit ? Math.round(limit) : null,
+    remaining,
+    isUnderQuota: hasLimit && remaining > 0,
+  };
+}
