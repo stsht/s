@@ -816,3 +816,22 @@ export async function collectDroppedFiles(dataTransfer) {
   }
   return out;
 }
+
+export const CULL_ZOOM_LEVELS = [
+  { key: 'fit', label: 'Fit', scale: 1 },
+  { key: '100', label: '100%', scale: 2 },
+  { key: '200', label: '200%', scale: 3 },
+  { key: '400', label: '400%', scale: 4 },
+];
+
+export function clampCullZoom(scale = 1) {
+  const n = Number(scale);
+  if (!Number.isFinite(n) || n <= 1.01) return 1;
+  return Math.min(4, Math.round(n * 100) / 100);
+}
+
+export function getNextCullZoomScale(currentScale = 1) {
+  const cur = clampCullZoom(currentScale);
+  const next = CULL_ZOOM_LEVELS.find((lvl) => lvl.scale > cur + 0.05);
+  return next ? next.scale : 1;
+}
