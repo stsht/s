@@ -23,6 +23,7 @@ import {
   CULL_ZOOM_LEVELS,
   clampCullZoom,
   getNextCullZoomScale,
+  rotateCullAngle,
 } from '../../utils/cullMedia.js';
 
 const THEME_STORAGE_KEY = 'starshots_cull_theme';
@@ -261,9 +262,12 @@ export function CullPage() {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const lastGridClickIdRef = useRef(null);
 
-  // Sync, undo & feedback
+  // Sync, undo/redo & feedback
   const [pendingSync, setPendingSync] = useState(0);
   const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [rotations, setRotations] = useState({});
+  const [fullBleed, setFullBleed] = useState(false);
   const [toast, setToast] = useState('');
   const toastTimerRef = useRef(null);
   const photoSeqRef = useRef(new Map());
@@ -389,6 +393,9 @@ export function CullPage() {
     setShowFailedList(false);
     setSelectedIds(new Set());
     setUndoStack([]);
+    setRedoStack([]);
+    setRotations({});
+    setFullBleed(false);
     reviewTicksRef.current = [];
     setVelocityPerHour(null);
     setError('');
@@ -463,6 +470,9 @@ export function CullPage() {
     setShowFailedList(false);
     setSelectedIds(new Set());
     setUndoStack([]);
+    setRedoStack([]);
+    setRotations({});
+    setFullBleed(false);
     setCurrentPhotoId(null);
     setCompareRightId(null);
     reviewTicksRef.current = [];
@@ -627,7 +637,7 @@ export function CullPage() {
     [orderedPhotos, activeFilters]
   );
 
-  const burstMap = useMemo(() => buildBurstMap(baseFilenameSorted, 2.5), [baseFilenameSorted]);
+  const burstMap = useMemo(() => buildBurstMap(baseFilenameSorted, 5), [baseFilenameSorted]);
 
   const sequenceGroups = useMemo(() => analyzePrintPhotoSequence(baseFilenameSorted), [baseFilenameSorted]);
   const totalMissing = useMemo(
@@ -811,6 +821,7 @@ export function CullPage() {
           : patch.colorLabel ? `${patch.colorLabel} label`
           : 'Edit'
       );
+      setRedoStack([]);
       setUndoStack((prev) => [
         ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
         {
@@ -894,6 +905,7 @@ export function CullPage() {
     }
 
     if (recordUndo) {
+      setRedoStack([]);
       setUndoStack((prev) => [
         ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
         { label, focusId: targetPhotos[0].id, items },
@@ -945,6 +957,7 @@ export function CullPage() {
     if (!undoStack.length || !activeSession?.id) return;
     const entry = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), entry]);
 
     const prevById = new Map(entry.items.map((it) => [it.id, it.prev]));
     for (const it of entry.items) {
@@ -988,6 +1001,62 @@ export function CullPage() {
       setPendingSync((n) => Math.max(0, n - 1));
     }
   }, [undoStack, activeSession, upgradeMigrationMissing, showToast]);
+  const handleRedo = useCallback(async () => {
+    if (!redoStack.length || !activeSession?.id) return;
+    const entry = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), entry]);
+
+    const nextById = new Map(entry.items.map((it) => [it.id, it.next]));
+    for (const it of entry.items) {
+      photoSeqRef.current.set(it.id, (photoSeqRef.current.get(it.id) || 0) + 1);
+    }
+    setPhotos((prev) => prev.map((p) => (nextById.has(p.id) ? { ...p, ...nextById.get(p.id) } : p)));
+    if (entry.focusId) setCurrentPhotoId(entry.focusId);
+    showToast(`Redid ${entry.label}`);
+
+    const groups = new Map();
+    for (const it of entry.items) {
+      const key = JSON.stringify(it.next);
+      if (!groups.has(key)) groups.set(key, { state: it.next, ids: [] });
+      groups.get(key).ids.push(it.id);
+    }
+
+    setPendingSync((n) => n + 1);
+    try {
+      for (const { state, ids } of groups.values()) {
+        for (let i = 0; i < ids.length; i += 250) {
+          const chunk = ids.slice(i, i + 250);
+          const body = {
+            sessionId: activeSession.id,
+            photoIds: chunk,
+            status: state.status,
+            ...(!upgradeMigrationMissing ? { rating: state.rating, colorLabel: state.color_label } : {}),
+          };
+          const res = await fetch('/api/cull-photo-batch', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error('Redo sync failed');
+        }
+      }
+    } catch {
+      setError('Redo saved locally, but server sync failed. Reload to verify.');
+    } finally {
+      setPendingSync((n) => Math.max(0, n - 1));
+    }
+  }, [redoStack, activeSession, upgradeMigrationMissing, showToast]);
+
+  const rotatePhoto = useCallback((photoId, delta) => {
+    if (!photoId) return;
+    setRotations((prev) => ({
+      ...prev,
+      [photoId]: rotateCullAngle(prev[photoId] || 0, delta),
+    }));
+  }, []);
+
 
   // Burst: Keep current photo as Picked, Reject all others in the burst
   const handleKeepBestInBurst = useCallback(async () => {
@@ -1012,6 +1081,7 @@ export function CullPage() {
         next: { status: 'rejected', rating: 0, color_label: p.color_label || null },
       })),
     ];
+    setRedoStack([]);
     setUndoStack((prev) => [
       ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
       { label: `Burst keep 1, reject ${others.length}`, focusId: currentPhoto.id, items: undoItems },
@@ -1039,6 +1109,7 @@ export function CullPage() {
         next: { status: 'rejected', rating: 0, color_label: loser.color_label || null },
       },
     ];
+    setRedoStack([]);
     setUndoStack((prev) => [
       ...prev.slice(-(MAX_UNDO_HISTORY - 1)),
       { label: `Compare keep ${stripFileExtension(winner.filename)}`, focusId: winner.id, items: undoItems },
@@ -1067,6 +1138,7 @@ export function CullPage() {
       if (e.key === 'Escape') {
         if (shortcutsOpen) { setShortcutsOpen(false); return; }
         if (zoomed) { resetZoom(); return; }
+        if (fullBleed) { setFullBleed(false); return; }
         if (selectedIds.size) { setSelectedIds(new Set()); return; }
         return;
       }
@@ -1074,7 +1146,13 @@ export function CullPage() {
 
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault();
-        handleUndo();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'y') {
+        e.preventDefault();
+        handleRedo();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && key === 'a' && viewMode === 'grid') {
@@ -1142,13 +1220,22 @@ export function CullPage() {
       } else if (key === 'e' && viewMode !== 'grid') {
         e.preventDefault();
         setShowExif((v) => !v);
+      } else if (e.key === 'Tab' && viewMode !== 'grid') {
+        e.preventDefault();
+        setFullBleed((v) => !v);
+      } else if (e.key === '[' && viewMode !== 'grid' && currentPhoto) {
+        e.preventDefault();
+        rotatePhoto(currentPhoto.id, -90);
+      } else if (e.key === ']' && viewMode !== 'grid' && currentPhoto) {
+        e.preventDefault();
+        rotatePhoto(currentPhoto.id, 90);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeSession, exportOpen, createOpen, confirmModal, shortcutsOpen, zoomed, zoomScale, selectedIds,
-    viewMode, filteredPhotos, currentPhoto, autoNext, handleUndo, goRelative, cycleCompareRight,
+    viewMode, filteredPhotos, currentPhoto, autoNext, fullBleed, handleUndo, handleRedo, rotatePhoto, goRelative, cycleCompareRight,
     jumpToNextUnflagged, mutatePhoto, resetZoom, setZoomLevel,
   ]);
 
@@ -1666,15 +1753,19 @@ export function CullPage() {
     [filteredPhotos, selectedIds]
   );
 
-  const getZoomStyle = (slot = 'A') => {
-    if (!zoomed) return undefined;
+  const getZoomStyle = (slot = 'A', photoId = null) => {
+    const angle = photoId ? (rotations[photoId] || 0) : 0;
+    if (!zoomed && !angle) return undefined;
     const activePan = (slot === 'B' && !syncPanLock) ? panOffsetB : panOffset;
+    const parts = [];
+    if (zoomed) parts.push(`translate(${activePan.x}px, ${activePan.y}px) scale(${zoomScale})`);
+    if (angle) parts.push(`rotate(${angle}deg)`);
     return {
-      transform: `translate(${activePan.x}px, ${activePan.y}px) scale(${zoomScale})`,
-      transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+      transform: parts.join(' '),
+      ...(zoomed ? { transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%` } : {}),
     };
   };
-  const zoomStyle = getZoomStyle('A');
+  const zoomStyle = getZoomStyle('A', currentPhoto?.id);
 
   const renderPhotoPlaceholder = (photo) => (
     <div className="cull-cleared-placeholder">
@@ -1720,7 +1811,7 @@ export function CullPage() {
               src={photo.imageUrl}
               alt={photo.filename}
               className="cull-compare-img"
-              style={getZoomStyle(slot)}
+              style={getZoomStyle(slot, photo.id)}
               draggable={false}
             />
           ) : renderPhotoPlaceholder(photo)}
@@ -1775,7 +1866,7 @@ export function CullPage() {
 
   return (
     <div
-      className={`cull-app ${theme === 'dark' ? 'is-dark' : 'is-light'}`}
+      className={`cull-app ${theme === 'dark' ? 'is-dark' : 'is-light'}${fullBleed && activeSession && viewMode !== 'grid' ? ' is-full-bleed' : ''}`}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1859,6 +1950,16 @@ export function CullPage() {
                 title={undoStack.length ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)` : 'Nothing to undo (Ctrl+Z)'}
               >
                 <Icon name="undo" size={16} />
+              </button>
+              <button
+                type="button"
+                className="cull-btn cull-btn-ghost cull-btn-icon"
+                disabled={!redoStack.length}
+                onClick={handleRedo}
+                title={redoStack.length ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Shift+Z)` : 'Nothing to redo (Ctrl+Shift+Z)'}
+                aria-label="Redo"
+              >
+                <span className="cull-redo-icon" aria-hidden="true">↻</span>
               </button>
               <button
                 type="button"
@@ -2085,6 +2186,16 @@ export function CullPage() {
         </main>
       ) : (
         <main className="cull-workspace">
+          {fullBleed && viewMode !== 'grid' ? (
+            <button
+              type="button"
+              className="cull-fullbleed-exit"
+              onClick={() => setFullBleed(false)}
+              title="Exit Full-Bleed (Tab / Esc)"
+            >
+              Exit Full-Bleed · Tab
+            </button>
+          ) : null}
           {dragActive ? (
             <div className="cull-drop-overlay">
               <div className="cull-drop-card">
@@ -2684,6 +2795,33 @@ export function CullPage() {
                       </button>
                     ))}
                   </div>
+                  <button
+                    type="button"
+                    className="cull-action-btn is-zoom cull-hide-sm"
+                    onClick={() => rotatePhoto(currentPhoto.id, -90)}
+                    title="Rotate Left ([)"
+                    aria-label="Rotate Left"
+                  >
+                    <span>↺</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cull-action-btn is-zoom cull-hide-sm"
+                    onClick={() => rotatePhoto(currentPhoto.id, 90)}
+                    title="Rotate Right (])"
+                    aria-label="Rotate Right"
+                  >
+                    <span>↻</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cull-action-btn is-zoom cull-hide-sm ${fullBleed ? 'is-active' : ''}`}
+                    onClick={() => setFullBleed((v) => !v)}
+                    title="Full-Bleed Mode (Tab)"
+                    aria-label="Toggle Full-Bleed"
+                  >
+                    <span>⛶</span>
+                  </button>
                   <button
                     type="button"
                     className={`cull-action-btn is-zoom cull-hide-sm ${showFilmstrip ? 'is-active' : ''}`}
