@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import { GlobalBackground } from '../../components/GlobalBackground.jsx';
 import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
+import { buildExtraPhotosWhatsAppUrl } from '../../utils/printSelection.js';
 import { toTitleCase } from '../../utils/titleCase.js';
 import { normalizeInvoiceData } from '../invcs/invoiceLedger.js';
 import '../../../animate.css';
@@ -1046,6 +1047,28 @@ function GalleryLinks({ payload }) {
     : 'Your files are ready';
   const greetingHeadingRef = useGreetingAutoFit(heading);
   const folderLabel = String(delivery.folderName || '').trim();
+  const selectedPrintCount = useMemo(
+    () => printPhotos.filter((p) => p.selected).length,
+    [printPhotos],
+  );
+  const extraPhotosWhatsAppUrl = useMemo(() => buildExtraPhotosWhatsAppUrl({
+    whatsapp: CONTACT.whatsapp,
+    clientTitle: honorific,
+    clientName: delivery.clientName,
+    folderName: folderLabel || slug,
+    printLimit,
+    selectedCount: selectedPrintCount,
+  }), [honorific, delivery.clientName, folderLabel, slug, printLimit, selectedPrintCount]);
+  const notifyExtraPhotosRequest = useCallback(() => {
+    if (!slug) return;
+    fetch('/api/public-print-extra-request', {
+      method: 'POST',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug }),
+    }).catch(() => {});
+  }, [slug]);
 
   // Resolve EVERY service to its stored link. All three services are
   // rendered so the card layout stays consistent (Invoice + GD/DB/WT)
@@ -1157,19 +1180,32 @@ function GalleryLinks({ payload }) {
         ) : null}
 
         {printPhotos.length ? (
-          <button
-            type="button"
-            className={`public-delivery-invoice${printSubmittedAt ? ' is-paid' : ''}`}
-            onClick={() => setPrintOpen(true)}
-          >
-            <span className="public-delivery-invoice-icon" aria-hidden="true">PRT</span>
-            <span className="public-delivery-invoice-label">Print Selection</span>
-            <span className="public-delivery-invoice-cta">
-              {printSubmittedAt
-                ? 'Submitted'
-                : `${printPhotos.filter((p) => p.selected).length}${printLimit ? `/${printLimit}` : ''} Picked`}
-            </span>
-          </button>
+          <div className="public-print-entry-wrap">
+            <button
+              type="button"
+              className={`public-delivery-invoice${printSubmittedAt ? ' is-paid' : ''}`}
+              onClick={() => setPrintOpen(true)}
+            >
+              <span className="public-delivery-invoice-icon" aria-hidden="true">PRT</span>
+              <span className="public-delivery-invoice-label">Print Selection</span>
+              <span className="public-delivery-invoice-cta">
+                {printSubmittedAt
+                  ? 'Submitted'
+                  : `${selectedPrintCount}${printLimit ? `/${printLimit}` : ''} Picked`}
+              </span>
+            </button>
+            {extraPhotosWhatsAppUrl ? (
+              <a
+                className="public-delivery-extra-link"
+                href={extraPhotosWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={notifyExtraPhotosRequest}
+              >
+                Request Extra Photos
+              </a>
+            ) : null}
+          </div>
         ) : null}
 
         <p className="public-delivery-subcopy">Choose your preferred delivery option below</p>
@@ -1407,6 +1443,8 @@ function GalleryLinks({ payload }) {
         printLimit={printLimit}
         submittedAt={printSubmittedAt}
         setSubmittedAt={setPrintSubmittedAt}
+        extraPhotosUrl={extraPhotosWhatsAppUrl}
+        onRequestExtraPhotos={notifyExtraPhotosRequest}
       />
 
       {/* Fullscreen Zoomable Invoice / Receipt Preview Modal */}

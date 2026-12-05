@@ -395,3 +395,29 @@
   35%{opacity:.95;transform:scale(1.08)}
   100%{opacity:0;transform:scale(1.24)}
 }
+.public-print-footer-left{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  min-width:0;
+}
+.public-print-btn--extra{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  text-decoration:none;
+  white-space:nowrap;
+}
+@media (max-width:520px){
+  .public-print-footer{
+    flex-wrap:wrap;
+  }
+  .public-print-footer-left{
+    flex:1 1 auto;
+  }
+  .public-print-btn{
+    padding:0 12px;
+    font-size:0.78rem;
+  }
+}

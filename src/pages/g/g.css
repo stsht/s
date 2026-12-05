@@ -612,3 +612,50 @@ button.public-delivery-invoice{
 .public-payment-proof-wrap + button.public-delivery-invoice{
   margin-top:14px;
 }
+
+.public-print-entry-wrap{
+  display:grid;
+  gap:8px;
+  margin-top:24px;
+}
+.public-delivery-invoice + .public-print-entry-wrap,
+.public-payment-proof-wrap + .public-print-entry-wrap{
+  margin-top:14px;
+}
+.public-print-entry-wrap .public-delivery-invoice{
+  margin-top:0;
+}
+.public-delivery-extra-link{
+  justify-self:end;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-height:34px;
+  padding:0 14px;
+  border-radius:10px;
+  background:#f1f1f0;
+  color:#52525b;
+  font-size:11px;
+  font-weight:650;
+  letter-spacing:.04em;
+  text-decoration:none;
+  transition:background .16s ease,color .16s ease,transform .16s ease;
+}
+.public-delivery-extra-link:hover{
+  background:#e9e9e8;
+  color:#18181b;
+  transform:translateY(-1px);
+}
+.public-delivery-extra-link:active{
+  transform:translateY(0);
+}
+@media(prefers-color-scheme:dark){
+  .public-delivery-extra-link{
+    background:#222329;
+    color:#b5b5bb;
+  }
+  .public-delivery-extra-link:hover{
+    background:#2b2c32;
+    color:#f6f8ff;
+  }
+}
