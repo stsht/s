@@ -268,6 +268,7 @@ export function CullPage() {
   const [redoStack, setRedoStack] = useState([]);
   const [rotations, setRotations] = useState({});
   const [fullBleed, setFullBleed] = useState(false);
+  const [cleaningR2, setCleaningR2] = useState(false);
   const [toast, setToast] = useState('');
   const toastTimerRef = useRef(null);
   const photoSeqRef = useRef(new Map());
@@ -1574,6 +1575,38 @@ export function CullPage() {
     }
   };
 
+  const handleRunR2Cleanup = async () => {
+    if (cleaningR2) return;
+    setCleaningR2(true);
+    try {
+      const res = await fetch('/api/cull-cleanup', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ includeOrphans: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not run R2 cleanup.');
+      const expired = Number(data.clearedSessions || 0);
+      const orphans = Number(data.deletedOrphanKeys || 0);
+      const freed = Number(data.freedBytes || 0);
+      if (expired > 0) await loadSessions();
+      if (expired === 0 && orphans === 0) {
+        showToast('R2 storage is clean · 0 expired, 0 orphans');
+      } else {
+        const parts = [];
+        if (expired > 0) parts.push(`${expired} expired ${expired === 1 ? 'session' : 'sessions'}`);
+        if (orphans > 0) parts.push(`${orphans} orphan ${orphans === 1 ? 'file' : 'files'}`);
+        const freedLabel = freed > 0 ? ` (${formatBytes(freed)} freed)` : '';
+        showToast(`Cleaned ${parts.join(' & ')}${freedLabel}`);
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not run R2 cleanup.');
+    } finally {
+      setCleaningR2(false);
+    }
+  };
+
   // Zoom click, wheel, pinch & pan handlers (Single + Compare panes)
   const zoomAtPoint = (containerEl, clientX, clientY, targetScale = 2) => {
     const img = containerEl?.querySelector('img');
@@ -1901,6 +1934,15 @@ export function CullPage() {
           {!activeSession ? (
             <>
               <a className="cull-btn cull-btn-ghost" href="/db">Database</a>
+              <button
+                type="button"
+                className="cull-btn cull-btn-ghost"
+                disabled={cleaningR2}
+                onClick={handleRunR2Cleanup}
+                title="Sweep expired 30-day R2 previews and orphan files older than 24h"
+              >
+                {cleaningR2 ? 'Cleaning…' : 'Clean R2'}
+              </button>
               <button type="button" className="cull-btn cull-btn-primary" onClick={() => setCreateOpen(true)}>
                 <Icon name="plus" size={15} />
                 <span>New Event</span>

@@ -2180,9 +2180,12 @@ async function handleOpenLink(request, env) {
   });
 }
 
-async function handleDbSearch(request, env) {
+async function handleDbSearch(request, env, ctx) {
   const url = new URL(request.url);
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  if (ctx?.waitUntil) {
+    ctx.waitUntil(maybeSweepExpiredCullPreviews(env).catch(() => 0));
+  }
 
   const q = (url.searchParams.get('q') || '').trim().toLowerCase();
 
@@ -5192,25 +5195,142 @@ async function clearCullSessionPreviewsOnly(env, sessionId, nowIso = new Date().
   });
 }
 
-async function maybeSweepExpiredCullPreviews(env) {
-  if (!env.PROOFING_BUCKET) return 0;
-  const nowMs = Date.now();
-  if (nowMs - lastCullSweepAt < CULL_SWEEP_INTERVAL_MS) return 0;
-  lastCullSweepAt = nowMs;
+const CULL_ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+
+async function runCullR2Cleanup(env, options = {}) {
+  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const nowIso = new Date(nowMs).toISOString();
+  const includeOrphans = Boolean(options.includeOrphans);
+  const expiredLimit = Math.max(1, Math.min(50, Number(options.expiredLimit || 20)));
+  const orphanMinAgeMs = Number.isFinite(options.orphanMinAgeMs) ? options.orphanMinAgeMs : CULL_ORPHAN_MIN_AGE_MS;
+  const maxListPages = Math.max(1, Math.min(50, Number(options.maxListPages || 20)));
+
+  if (!env?.PROOFING_BUCKET) {
+    return { ok: true, skipped: true, clearedSessions: 0, deletedOrphanKeys: 0, freedBytes: 0, checkedAt: nowIso };
+  }
+
+  let clearedSessions = 0;
   try {
     const expired = await supabaseFetch(
       env,
-      `/rest/v1/cull_sessions?select=id&previews_expire_at=not.is.null&previews_expire_at=lt.${encodeURIComponent(nowIso)}&limit=3`
+      `/rest/v1/cull_sessions?select=id&previews_expire_at=not.is.null&previews_expire_at=lt.${encodeURIComponent(nowIso)}&limit=${expiredLimit}`
     );
     const list = Array.isArray(expired) ? expired : [];
-    let cleared = 0;
     for (const row of list) {
       if (!row?.id) continue;
       await clearCullSessionPreviewsOnly(env, String(row.id), nowIso);
-      cleared += 1;
+      clearedSessions += 1;
     }
-    return cleared;
+  } catch {
+    // Best-effort: schema might not have previews_expire_at yet.
+  }
+
+  let deletedOrphanKeys = 0;
+  let freedBytes = 0;
+  if (includeOrphans) {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const candidatesBySession = new Map();
+    let cursor = undefined;
+    let pages = 0;
+    do {
+      const listed = await env.PROOFING_BUCKET.list({ prefix: 'cull/', cursor });
+      const objects = Array.isArray(listed?.objects) ? listed.objects : [];
+      for (const obj of objects) {
+        const key = String(obj?.key || '');
+        const match = key.match(/^cull\/([^/]+)\/.+$/);
+        if (!match) continue;
+        const sid = match[1];
+        if (!UUID_RE.test(sid)) continue;
+        const uploadedMs = obj?.uploaded ? Date.parse(String(obj.uploaded)) : NaN;
+        if (!Number.isFinite(uploadedMs) || nowMs - uploadedMs < orphanMinAgeMs) continue;
+        const list = candidatesBySession.get(sid) || [];
+        list.push({ key, size: Number(obj?.size || 0) });
+        candidatesBySession.set(sid, list);
+      }
+      cursor = listed?.truncated ? listed.cursor : undefined;
+      pages += 1;
+    } while (cursor && pages < maxListPages);
+
+    const candidateIds = Array.from(candidatesBySession.keys());
+    if (candidateIds.length > 0) {
+      const existingIds = new Set();
+      let lookupOk = true;
+      for (let i = 0; i < candidateIds.length; i += 50) {
+        const batch = candidateIds.slice(i, i + 50);
+        try {
+          const rows = await supabaseFetch(
+            env,
+            `/rest/v1/cull_sessions?select=id&id=in.(${inFilter(batch)})`
+          );
+          if (!Array.isArray(rows)) {
+            lookupOk = false;
+            break;
+          }
+          for (const row of rows) {
+            const id = String(row?.id || '').trim().toLowerCase();
+            if (id) existingIds.add(id);
+          }
+        } catch {
+          lookupOk = false;
+          break;
+        }
+      }
+
+      if (lookupOk) {
+        const orphanKeys = [];
+        for (const [sid, objs] of candidatesBySession.entries()) {
+          if (existingIds.has(sid.toLowerCase())) continue;
+          for (const item of objs) {
+            orphanKeys.push(item.key);
+            freedBytes += item.size;
+          }
+        }
+        for (let i = 0; i < orphanKeys.length; i += 500) {
+          const chunk = orphanKeys.slice(i, i + 500);
+          if (chunk.length) {
+            await env.PROOFING_BUCKET.delete(chunk);
+            deletedOrphanKeys += chunk.length;
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: true, clearedSessions, deletedOrphanKeys, freedBytes, checkedAt: nowIso };
+}
+
+async function isAuthorizedCullCleanupRequest(request, env) {
+  const cronSecret = String(env?.CLEANUP_CRON_SECRET || '').trim();
+  const authHeader = String(request?.headers?.get?.('authorization') || '').trim();
+  if (cronSecret && authHeader.toLowerCase().startsWith('bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token && safeEqual(token, cronSecret)) return true;
+  }
+  return await verifyAdminSessionCookie(request, env);
+}
+
+async function handleCullCleanup(request, env) {
+  if (!(await isAuthorizedCullCleanupRequest(request, env))) {
+    return json({ error: 'Unauthorized.' }, 401);
+  }
+  try {
+    const body = await request.json().catch(() => ({}));
+    const includeOrphans = body?.includeOrphans !== false;
+    const result = await runCullR2Cleanup(env, { includeOrphans });
+    return json(result);
+  } catch (error) {
+    return json({ error: error?.message || 'Could not run R2 cleanup.' }, 500);
+  }
+}
+
+async function maybeSweepExpiredCullPreviews(env) {
+  if (!env?.PROOFING_BUCKET) return 0;
+  const nowMs = Date.now();
+  if (nowMs - lastCullSweepAt < CULL_SWEEP_INTERVAL_MS) return 0;
+  lastCullSweepAt = nowMs;
+  try {
+    const result = await runCullR2Cleanup(env, { includeOrphans: false, expiredLimit: 10, nowMs });
+    return result.clearedSessions || 0;
   } catch {
     return 0;
   }
@@ -6488,6 +6608,8 @@ export {
   formatPaymentProofTelegramMessage,
   formatExtraPhotosRequestTelegramMessage,
   sendTelegramNotification,
+  runCullR2Cleanup,
+  isAuthorizedCullCleanupRequest,
 };
 
 export default {
@@ -6580,6 +6702,7 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/cull-photo-batch') return await handleCullPhotoBatch(request, env);
       if (request.method === 'POST' && url.pathname === '/api/cull-session-update') return await handleCullSessionUpdate(request, env);
       if (request.method === 'GET' && url.pathname === '/api/cull-photo-image') return await handleCullPhotoImageGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/cull-cleanup') return await handleCullCleanup(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/admin-open-delivery') return await handleAdminOpenDelivery(request, env);
       if (request.method === 'POST' && url.pathname === '/api/unlock') return await handleUnlock(request, env);
@@ -6592,7 +6715,7 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/payment-proof-review') return await handlePaymentProofReview(request, env);
       if (request.method === 'POST' && url.pathname === '/api/click') return await handleClick(request, env);
       if (request.method === 'GET' && url.pathname === '/api/open-link') return await handleOpenLink(request, env);
-	      if (request.method === 'GET' && url.pathname === '/api/db') return await handleDbSearch(request, env);
+	      if (request.method === 'GET' && url.pathname === '/api/db') return await handleDbSearch(request, env, ctx);
 	      if (request.method === 'POST' && url.pathname === '/api/clients-save') return await handleClientSave(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/clients-delete') return await handleClientDelete(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-password') return await handleDbPasswordChange(request, env);
