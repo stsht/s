@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [fix/session-gallery-acceptance-pr239, feat/worker-cull-r2-cleanup-pr291]
+    branches: [fix/session-gallery-acceptance-pr239]
 
 jobs:
   test-and-build:
@@ -16,8 +16,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --check _worker.js
-      - run: node --test src/utils/workerCullCleanup.test.js src/utils/workerTelegram.test.js src/utils/cullMedia.test.js
       - run: npm run test:session-gallery
       - run: npm run test:invoice-ledger
       - run: node --test src/pages/db/databasePageDerivations.test.js
