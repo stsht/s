@@ -135,7 +135,7 @@ export function PasswordGate({ title, children }) {
     if (isPageLoaded && isLogoLoaded && !revealed) {
       const timer = setTimeout(() => {
         handleReveal();
-      }, 3800);
+      }, 3250);
       return () => clearTimeout(timer);
     }
   }, [isPageLoaded, isLogoLoaded, revealed]);
@@ -435,8 +435,10 @@ export function PasswordGate({ title, children }) {
       <div className="gate-splash" aria-hidden={revealed ? 'true' : undefined}>
         <div className={`gate-splash-lockup ${(isPageLoaded && isLogoLoaded) ? 'is-loaded' : ''}`}>
           <span className="gate-splash-aura" aria-hidden="true" />
-          <picture className="gate-splash-symbol-wrap">
-            <source media="(prefers-color-scheme: dark)" srcSet="/logo-symbol-white.png" />
+          <div className="gate-splash-symbol-wrap">
+            <span className="gate-splash-ring" aria-hidden="true" />
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet="/logo-symbol-white.png" />
             <img
               ref={logoRef}
               className="gate-splash-symbol"
@@ -450,7 +452,8 @@ export function PasswordGate({ title, children }) {
               onLoad={markSplashLogoReady}
               onError={() => setIsLogoLoaded(true)}
             />
-          </picture>
+            </picture>
+          </div>
           <picture className="gate-splash-wordmark-wrap">
             <source media="(prefers-color-scheme: dark)" srcSet="/logo-wordmark-white.png" />
             <img
