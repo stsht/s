@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HSL_CHANNELS,
+  TONE_CURVE_PRESETS,
+  buildToneCurveLut,
   createDefaultEditSettings,
+  isToneCurveActive,
   cloneEditSettings,
   hasActiveEdits,
   clampSliderValue,
@@ -74,4 +77,30 @@ test('computeLrSliderTapValue handles decimal Exposure slider (+0.10 / -0.10)', 
     0,
   );
   assert.equal(clampSliderValue(1.234, -4, 4, 0.05), 1.25);
+});
+
+test('buildToneCurveLut produces linear identity and smooth S-curve / Matte LUTs', () => {
+  const linear = buildToneCurveLut([[0, 0], [255, 255]]);
+  assert.equal(linear.length, 256);
+  assert.equal(linear[0], 0);
+  assert.equal(linear[128], 128);
+  assert.equal(linear[255], 255);
+  assert.equal(isToneCurveActive([[0, 0], [255, 255]]), false);
+
+  const softS = TONE_CURVE_PRESETS.find((p) => p.id === 'soft-s');
+  const sLut = buildToneCurveLut(softS.points);
+  assert.equal(isToneCurveActive(softS.points), true);
+  assert.ok(sLut[64] < 64, 'S-curve darkens shadows');
+  assert.ok(sLut[192] > 192, 'S-curve brightens highlights');
+
+  const matte = TONE_CURVE_PRESETS.find((p) => p.id === 'matte');
+  const mLut = buildToneCurveLut(matte.points);
+  assert.equal(mLut[0], 24, 'Matte lifts black floor to 24');
+
+  const s = createDefaultEditSettings();
+  s.toneCurve = softS.points;
+  assert.equal(hasActiveEdits(s), true);
+  const cloned = cloneEditSettings(s);
+  cloned.toneCurve[1][1] = 10;
+  assert.equal(s.toneCurve[1][1], 54, 'cloneEditSettings deep-clones toneCurve');
 });

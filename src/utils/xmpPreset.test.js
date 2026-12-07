@@ -131,3 +131,12 @@ test('extractXmpFilesFromZip unpacks multiple .xmp files and ignores __MACOSX ju
   assert.equal(extracted[1].name, 'LYR-002.xmp');
   assert.equal(parseXmpToEditSettings(extracted[1].text).settings.temp, 15);
 });
+
+test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip crs:ToneCurvePV2012', () => {
+  const s = createDefaultEditSettings();
+  s.toneCurve = [[0, 12], [64, 52], [128, 128], [192, 206], [255, 250]];
+  const xml = buildXmpFromEditSettings(s, { name: 'Curve Test' });
+  assert.ok(xml.includes('<crs:ToneCurvePV2012>'));
+  const parsed = parseXmpToEditSettings(xml);
+  assert.deepEqual(parsed.settings.toneCurve, s.toneCurve);
+});

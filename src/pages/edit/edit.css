@@ -1483,3 +1483,160 @@ html, body, #root {
     transform: translate3d(-50%, -4px, 0) scale(0.97);
   }
 }
+
+/* === Interactive Tone Curve & 1-Click Curve Presets === */
+.edit-curve-section {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.edit-curve-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.edit-curve-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.edit-curve-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.edit-curve-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #60a5fa;
+}
+
+.edit-curve-caret {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.edit-curve-reset {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.edit-curve-reset:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.edit-curve-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-curve-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.edit-curve-preset-btn {
+  flex: 1 1 auto;
+  min-width: 52px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.edit-curve-preset-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+.edit-curve-preset-btn.is-active {
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #ffffff;
+}
+
+.edit-curve-canvas-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  background: #0d0e12;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.edit-curve-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.edit-curve-grid {
+  stroke: rgba(255, 255, 255, 0.07);
+  stroke-width: 1;
+}
+
+.edit-curve-diag {
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.edit-curve-line {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.edit-curve-pt {
+  fill: #111216;
+  stroke: #ffffff;
+  stroke-width: 2;
+  cursor: grab;
+  transition: r 0.1s ease;
+}
+
+.edit-curve-pt.is-dragging {
+  fill: #60a5fa;
+  stroke: #ffffff;
+  cursor: grabbing;
+}
+
+.edit-curve-hint {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.45);
+  text-align: center;
+}

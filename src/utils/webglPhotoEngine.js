@@ -13,6 +13,115 @@ export const HSL_CHANNELS = [
   { key: 'magenta', label: 'Magenta', swatch: '#ec4899', centerDeg: 320 },
 ];
 
+export const DEFAULT_TONE_CURVE = [
+  [0, 0],
+  [255, 255],
+];
+
+export const TONE_CURVE_PRESETS = [
+  { id: 'linear', label: 'Linear', points: [[0, 0], [255, 255]] },
+  { id: 'soft-s', label: 'Soft S', points: [[0, 0], [64, 54], [128, 128], [192, 202], [255, 255]] },
+  { id: 'strong-s', label: 'Strong S', points: [[0, 0], [56, 38], [128, 128], [200, 218], [255, 255]] },
+  { id: 'matte', label: 'Matte', points: [[0, 24], [52, 46], [128, 128], [200, 206], [255, 248]] },
+  { id: 'bright', label: 'Bright', points: [[0, 0], [64, 78], [128, 146], [192, 206], [255, 255]] },
+];
+
+export function normalizeToneCurvePoints(points) {
+  if (!Array.isArray(points) || points.length < 2) {
+    return DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]);
+  }
+  const cleaned = [];
+  for (const pt of points) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const x = Math.round(Math.min(255, Math.max(0, Number(pt[0]))));
+    const y = Math.round(Math.min(255, Math.max(0, Number(pt[1]))));
+    if (Number.isFinite(x) && Number.isFinite(y)) cleaned.push([x, y]);
+  }
+  if (cleaned.length < 2) return DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]);
+  cleaned.sort((a, b) => a[0] - b[0]);
+  const deduped = [];
+  for (const pt of cleaned) {
+    if (deduped.length && deduped[deduped.length - 1][0] === pt[0]) {
+      deduped[deduped.length - 1][1] = pt[1];
+    } else {
+      deduped.push(pt);
+    }
+  }
+  if (deduped.length < 2) return DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]);
+  return deduped;
+}
+
+/**
+ * Fritsch-Carlson monotone cubic Hermite spline -> 256-entry 0..255 LUT.
+ * Matches Lightroom / Photoshop Tone Curve interpolation (zero overshoot/ringing).
+ */
+export function buildToneCurveLut(points) {
+  const pts = normalizeToneCurvePoints(points);
+  const n = pts.length;
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+
+  const dxs = new Array(n - 1);
+  const dys = new Array(n - 1);
+  const ms = new Array(n - 1);
+  for (let i = 0; i < n - 1; i += 1) {
+    dxs[i] = Math.max(1e-6, xs[i + 1] - xs[i]);
+    dys[i] = ys[i + 1] - ys[i];
+    ms[i] = dys[i] / dxs[i];
+  }
+
+  const c1s = new Array(n).fill(0);
+  c1s[0] = ms[0];
+  c1s[n - 1] = ms[n - 2];
+  for (let i = 1; i < n - 1; i += 1) {
+    const mPrev = ms[i - 1];
+    const mNext = ms[i];
+    if (mPrev * mNext <= 0) {
+      c1s[i] = 0;
+    } else {
+      const common = dxs[i - 1] + dxs[i];
+      c1s[i] = (3 * common) / ((common + dxs[i]) / mPrev + (common + dxs[i - 1]) / mNext);
+    }
+  }
+
+  const lut = new Uint8Array(256);
+  for (let x = 0; x < 256; x += 1) {
+    if (x <= xs[0]) {
+      lut[x] = Math.round(Math.min(255, Math.max(0, ys[0])));
+      continue;
+    }
+    if (x >= xs[n - 1]) {
+      lut[x] = Math.round(Math.min(255, Math.max(0, ys[n - 1])));
+      continue;
+    }
+    let idx = 0;
+    while (idx < n - 2 && x > xs[idx + 1]) idx += 1;
+    const h = dxs[idx];
+    const t = (x - xs[idx]) / h;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    const y = h00 * ys[idx] + h10 * h * c1s[idx] + h01 * ys[idx + 1] + h11 * h * c1s[idx + 1];
+    lut[x] = Math.round(Math.min(255, Math.max(0, y)));
+  }
+  return lut;
+}
+
+export function isToneCurveActive(points) {
+  const pts = normalizeToneCurvePoints(points);
+  if (pts.length === 2 && pts[0][0] === 0 && pts[0][1] === 0 && pts[1][0] === 255 && pts[1][1] === 255) {
+    return false;
+  }
+  const lut = buildToneCurveLut(pts);
+  for (let i = 0; i < 256; i += 1) {
+    if (Math.abs(lut[i] - i) >= 1) return true;
+  }
+  return false;
+}
+
 export function createDefaultEditSettings() {
   const hsl = {};
   for (const ch of HSL_CHANNELS) {
@@ -32,6 +141,7 @@ export function createDefaultEditSettings() {
     texture: 0,     // -100 .. +100
     clarity: 0,     // -100 .. +100
     dehaze: 0,      // -100 .. +100
+    toneCurve: DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]),
     hsl,
   };
 }
@@ -40,7 +150,7 @@ export function cloneEditSettings(settings) {
   const base = createDefaultEditSettings();
   if (!settings || typeof settings !== 'object') return base;
   for (const key of Object.keys(base)) {
-    if (key === 'hsl') continue;
+    if (key === 'hsl' || key === 'toneCurve') continue;
     const val = Number(settings[key]);
     if (Number.isFinite(val)) base[key] = val;
   }
@@ -54,6 +164,9 @@ export function cloneEditSettings(settings) {
         l: Number.isFinite(Number(src.l)) ? Number(src.l) : 0,
       };
     }
+  }
+  if (Array.isArray(settings.toneCurve)) {
+    base.toneCurve = normalizeToneCurvePoints(settings.toneCurve);
   }
   return base;
 }
@@ -76,6 +189,7 @@ export function hasActiveEdits(settings) {
       if (Math.abs(Number(c.l || 0)) > 0.0001) return true;
     }
   }
+  if (isToneCurveActive(settings.toneCurve)) return true;
   return false;
 }
 
@@ -140,6 +254,8 @@ uniform float u_texture;
 uniform float u_clarity;
 uniform float u_dehaze;
 uniform vec3 u_hsl[8]; // x=hue(-1..1), y=sat(-1..1), z=lum(-1..1)
+uniform sampler2D u_curveLut;
+uniform float u_hasCurve;
 
 varying vec2 v_uv;
 
@@ -332,6 +448,13 @@ void main() {
     col = clamp(mix(vec3(gray), col, 1.0 + u_saturation * 0.85), 0.0, 1.0);
   }
 
+  if (u_hasCurve > 0.5) {
+    vec3 c = clamp(col, 0.0, 1.0);
+    col.r = texture2D(u_curveLut, vec2((c.r * 255.0 + 0.5) / 256.0, 0.5)).r;
+    col.g = texture2D(u_curveLut, vec2((c.g * 255.0 + 0.5) / 256.0, 0.5)).r;
+    col.b = texture2D(u_curveLut, vec2((c.b * 255.0 + 0.5) / 256.0, 0.5)).r;
+  }
+
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;
@@ -418,7 +541,25 @@ export class WebGLPhotoRenderer {
       clarity: gl.getUniformLocation(this.program, 'u_clarity'),
       dehaze: gl.getUniformLocation(this.program, 'u_dehaze'),
       hsl: gl.getUniformLocation(this.program, 'u_hsl[0]'),
+      curveLut: gl.getUniformLocation(this.program, 'u_curveLut'),
+      hasCurve: gl.getUniformLocation(this.program, 'u_hasCurve'),
     };
+
+    this.curveTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const identityRgba = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i += 1) {
+      identityRgba[i * 4] = i;
+      identityRgba[i * 4 + 1] = i;
+      identityRgba[i * 4 + 2] = i;
+      identityRgba[i * 4 + 3] = 255;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, identityRgba);
+    this._lastCurveKey = '';
   }
 
   get maxTextureSize() {
@@ -430,6 +571,10 @@ export class WebGLPhotoRenderer {
     if (this.texture) {
       gl.deleteTexture(this.texture);
       this.texture = null;
+    }
+    if (this.curveTexture) {
+      gl.deleteTexture(this.curveTexture);
+      this.curveTexture = null;
     }
     const w = source.naturalWidth || source.width;
     const h = source.naturalHeight || source.height;
@@ -486,6 +631,30 @@ export class WebGLPhotoRenderer {
       hslFlat[i * 3 + 2] = Number(ch?.l || 0) / 100;
     }
     gl.uniform3fv(u.hsl, hslFlat);
+
+    const activeCurve = isToneCurveActive(s.toneCurve);
+    gl.uniform1f(u.hasCurve, activeCurve ? 1.0 : 0.0);
+    if (activeCurve && this.curveTexture) {
+      const normPts = normalizeToneCurvePoints(s.toneCurve);
+      const key = normPts.map((pt) => `${pt[0]}:${pt[1]}`).join(',');
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
+      if (key !== this._lastCurveKey) {
+        const lut = buildToneCurveLut(normPts);
+        const rgba = new Uint8Array(256 * 4);
+        for (let i = 0; i < 256; i += 1) {
+          const v = lut[i];
+          rgba[i * 4] = v;
+          rgba[i * 4 + 1] = v;
+          rgba[i * 4 + 2] = v;
+          rgba[i * 4 + 3] = 255;
+        }
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        this._lastCurveKey = key;
+      }
+      gl.uniform1i(u.curveLut, 1);
+      gl.activeTexture(gl.TEXTURE0);
+    }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

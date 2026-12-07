@@ -1,4 +1,4 @@
-import { HSL_CHANNELS, clampSliderValue, createDefaultEditSettings } from './webglPhotoEngine.js';
+import { HSL_CHANNELS, clampSliderValue, createDefaultEditSettings, isToneCurveActive, normalizeToneCurvePoints } from './webglPhotoEngine.js';
 
 const HSL_XMP_NAMES = {
   red: 'Red',
@@ -118,6 +118,19 @@ export function parseXmpToEditSettings(xmlText = '') {
   const rating = rawRating !== null && rawRating >= 0 && rawRating <= 5 ? Math.round(rawRating) : null;
   const label = readXmpString(xml, 'xmp:Label') || null;
 
+  const curveBlockMatch = xml.match(/<crs:ToneCurvePV2012[^>]*>([\s\S]*?)<\/crs:ToneCurvePV2012>/i);
+  if (curveBlockMatch) {
+    const parsedPts = [];
+    const liRe = /<rdf:li[^>]*>\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*<\/rdf:li>/gi;
+    let m;
+    while ((m = liRe.exec(curveBlockMatch[1])) !== null) {
+      parsedPts.push([Number(m[1]), Number(m[2])]);
+    }
+    if (parsedPts.length >= 2) {
+      settings.toneCurve = normalizeToneCurvePoints(parsedPts);
+    }
+  }
+
   return { settings, rating, label };
 }
 
@@ -179,6 +192,15 @@ export function buildXmpFromEditSettings(settings, options = {}) {
     `     <rdf:li xml:lang="x-default">${escapeXmlAttr(presetName)}</rdf:li>`,
     '    </rdf:Alt>',
     '   </crs:Name>',
+    ...(isToneCurveActive(s.toneCurve)
+      ? [
+          '   <crs:ToneCurvePV2012>',
+          '    <rdf:Seq>',
+          ...normalizeToneCurvePoints(s.toneCurve).map(([x, y]) => `     <rdf:li>${x}, ${y}</rdf:li>`),
+          '    </rdf:Seq>',
+          '   </crs:ToneCurvePV2012>',
+        ]
+      : []),
     '  </rdf:Description>',
     ' </rdf:RDF>',
     '</x:xmpmeta>',
