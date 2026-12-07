@@ -161,11 +161,11 @@ export function ClientEventRow({
   const buildSessionCullHref = (bookingSessionId = '', sessionLabel = '', sessionDate = '', deliveryId = '') => {
     const existing = findSessionCull(bookingSessionId, deliveryId);
     if (existing?.id) {
-      return createRecordUrl('/cull/', { session: existing.id });
+      return createRecordUrl('/edit/', { session: existing.id });
     }
     const baseName = String(row.delivery?.folder_name || row.name || name || 'Untitled Event').trim();
     const fullTitle = sessionLabel ? `${baseName} · ${sessionLabel}` : baseName;
-    return createRecordUrl('/cull/', {
+    return createRecordUrl('/edit/', {
       eventKey: rowEventKey || undefined,
       invoiceId: row.invoice?.id || undefined,
       clientId: parentClientId || undefined,

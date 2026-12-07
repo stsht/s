@@ -1327,7 +1327,7 @@ export function RecordRow({
   eventVendorInvoiceHref,
   eventVendorDeliveryHref,
   eventCullSession = null,
-  eventCullHref = '/cull/',
+  eventCullHref = '/edit/',
   findSessionCull = null,
   buildSessionCullHref = null,
   onDelete,
@@ -1667,13 +1667,13 @@ export function RecordRow({
               rel="noopener noreferrer"
               title={
                 eventCullSession
-                  ? `Open Cull (${eventCullSession.picked}/${eventCullSession.total} picked)`
-                  : 'Start Culling in /cull'
+                  ? `Open Edits (${eventCullSession.picked}/${eventCullSession.total} picked)`
+                  : 'Start Edits in /edit'
               }
               onClick={(event) => event.stopPropagation()}
             >
               <span className="record-row-status-dot" aria-hidden="true" />
-              <span>Cull</span>
+              <span>{eventCullSession ? 'Edits' : 'Start Edits'}</span>
               {eventCullSession && eventCullSession.total > 0 ? (
                 <span className="record-row-count">{eventCullSession.picked}/{eventCullSession.total}</span>
               ) : null}
@@ -1718,11 +1718,11 @@ export function RecordRow({
                         href={sCullHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title={sCull ? `Open Cull (${sCull.picked}/${sCull.total} picked)` : `Start Culling ${sTitle}`}
+                        title={sCull ? `Open Edits (${sCull.picked}/${sCull.total} picked)` : `Start Edits ${sTitle}`}
                         onClick={(event) => event.stopPropagation()}
                       >
                         <span className="record-row-status-dot" aria-hidden="true" />
-                        <span>Cull</span>
+                        <span>{sCull ? 'Edits' : 'Start Edits'}</span>
                         {sCull && sCull.total > 0 ? <span className="record-row-count">{sCull.picked}/{sCull.total}</span> : null}
                       </a>
                       {match ? (
