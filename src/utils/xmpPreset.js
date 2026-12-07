@@ -206,3 +206,71 @@ export function formatSequentialExportName({
   const seq = String(start + Math.max(0, Math.floor(Number(index) || 0))).padStart(pad, '0');
   return `${cleanPrefix}${seq}.${cleanExt}`;
 }
+
+async function inflateRawBytes(bytes) {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('Browser does not support DEFLATE ZIP decompression.');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const ab = await new Response(stream).arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+/**
+ * Extracts all .xmp entries from a standard ZIP archive (supports STORE=0 and DEFLATE=8).
+ * Returns [{ name, text }] ignoring macOS __MACOSX/ resource forks.
+ */
+export async function extractXmpFilesFromZip(arrayBuffer) {
+  const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw new Error('Invalid ZIP archive.');
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const results = [];
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cdOffset + 46 > bytes.length || view.getUint32(cdOffset, true) !== 0x02014b50) break;
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localOffset = view.getUint32(cdOffset + 42, true);
+
+    const rawName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    const cleanName = rawName.split('/').pop() || '';
+    if (!cleanName || rawName.includes('__MACOSX/') || cleanName.startsWith('._')) continue;
+    if (!/\.xmp$/i.test(cleanName)) continue;
+
+    if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) continue;
+    const lNameLen = view.getUint16(localOffset + 26, true);
+    const lExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const compData = bytes.subarray(dataStart, dataStart + compSize);
+
+    let plainBytes = null;
+    if (method === 0) {
+      plainBytes = compData;
+    } else if (method === 8) {
+      plainBytes = await inflateRawBytes(compData);
+    } else {
+      continue;
+    }
+    results.push({ name: cleanName, text: decoder.decode(plainBytes) });
+  }
+  return results;
+}

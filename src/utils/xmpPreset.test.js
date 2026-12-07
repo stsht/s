@@ -4,7 +4,9 @@ import {
   buildXmpFromEditSettings,
   parseXmpToEditSettings,
   formatSequentialExportName,
+  extractXmpFilesFromZip,
 } from './xmpPreset.js';
+import { buildZipArchive } from './cullMedia.js';
 import { createDefaultEditSettings } from './webglPhotoEngine.js';
 
 test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip all sliders, HSL, and rating', () => {
@@ -109,4 +111,23 @@ test('formatSequentialExportName formats clean sequential filenames and preserve
     }),
     'DSCF1042.webp',
   );
+});
+
+test('extractXmpFilesFromZip unpacks multiple .xmp files and ignores __MACOSX junk', async () => {
+  const s1 = createDefaultEditSettings();
+  s1.exposure = 0.5;
+  const s2 = createDefaultEditSettings();
+  s2.temp = 15;
+  const zipBytes = buildZipArchive([
+    { name: 'event/LYR-001.xmp', content: buildXmpFromEditSettings(s1, { rating: 5 }) },
+    { name: 'event/LYR-002.xmp', content: buildXmpFromEditSettings(s2, { rating: 3 }) },
+    { name: '__MACOSX/._LYR-001.xmp', content: 'junk' },
+    { name: 'readme.txt', content: 'ignore' },
+  ]);
+  const extracted = await extractXmpFilesFromZip(zipBytes);
+  assert.equal(extracted.length, 2);
+  assert.equal(extracted[0].name, 'LYR-001.xmp');
+  assert.equal(parseXmpToEditSettings(extracted[0].text).settings.exposure, 0.5);
+  assert.equal(extracted[1].name, 'LYR-002.xmp');
+  assert.equal(parseXmpToEditSettings(extracted[1].text).settings.temp, 15);
 });
