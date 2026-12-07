@@ -176,6 +176,11 @@ export function EditPage() {
   const [activeTab, setActiveTab] = useState('light'); // 'light' | 'color' | 'effects'
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
   const [showOriginal, setShowOriginal] = useState(false);
+  const [photoFullscreen, setPhotoFullscreen] = useState(false);
+  const [actionHud, setActionHud] = useState(null);
+  const holdOriginalRef = useRef(false);
+  const hudTimerRef = useRef(null);
+  const hudSeqRef = useRef(0);
   const [copiedSettings, setCopiedSettings] = useState(null);
   const [loadProgress, setLoadProgress] = useState(null); // { done, total, skipped, label }
   const [exportOpen, setExportOpen] = useState(false);
@@ -216,6 +221,13 @@ export function EditPage() {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(''), 3000);
+  }, []);
+
+  const flashActionHud = useCallback((kind, value) => {
+    hudSeqRef.current += 1;
+    setActionHud({ id: hudSeqRef.current, kind, value });
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = setTimeout(() => setActionHud(null), 740);
   }, []);
 
   useEffect(() => {
@@ -1085,6 +1097,8 @@ export function EditPage() {
     const targets = explicitIds ? new Set(explicitIds) : getTargetIds();
     if (!targets.size) return;
 
+    flashActionHud('flag', flag);
+
     const changes = [];
     for (const p of photosRef.current) {
       if (targets.has(p.id) && p.flag !== flag) {
@@ -1100,13 +1114,17 @@ export function EditPage() {
     } else {
       persistBatchPhotosCloud(targets, { status: flag });
     }
-    const label = flag === 'picked' ? 'Picked' : flag === 'rejected' ? 'Rejected' : 'Unflagged';
-    showToast(targets.size > 1 ? `${label} ${targets.size} photos` : label);
-  }, [getTargetIds, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+    if (targets.size > 1) {
+      const label = flag === 'picked' ? 'Picked' : flag === 'rejected' ? 'Rejected' : 'Unflagged';
+      showToast(`${label} ${targets.size} photos`);
+    }
+  }, [getTargetIds, flashActionHud, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const applyRating = useCallback((rating, explicitIds = null) => {
     const targets = explicitIds ? new Set(explicitIds) : getTargetIds();
     if (!targets.size) return;
+
+    flashActionHud('rating', rating);
 
     const changes = [];
     for (const p of photosRef.current) {
@@ -1123,8 +1141,10 @@ export function EditPage() {
     } else {
       persistBatchPhotosCloud(targets, { rating });
     }
-    showToast(rating > 0 ? `Rated ${rating}★${targets.size > 1 ? ` (${targets.size} photos)` : ''}` : 'Cleared rating');
-  }, [getTargetIds, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+    if (targets.size > 1) {
+      showToast(rating > 0 ? `Rated ${rating}★ (${targets.size} photos)` : `Cleared rating (${targets.size} photos)`);
+    }
+  }, [getTargetIds, flashActionHud, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const applyHistoryEntry = useCallback((entry, direction) => {
     if (!entry?.changes?.length) return;
@@ -1307,7 +1327,18 @@ export function EditPage() {
 
       if (e.key === 'Tab') {
         e.preventDefault();
-        setInspectorHidden((v) => !v);
+        if (viewMode === 'grid') {
+          setViewMode('single');
+          setPhotoFullscreen(true);
+        } else {
+          setPhotoFullscreen((v) => !v);
+        }
+      } else if (e.key === '\\' || e.code === 'Backslash') {
+        e.preventDefault();
+        if (!holdOriginalRef.current) {
+          holdOriginalRef.current = true;
+          setShowOriginal(true);
+        }
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (viewMode === 'compare' && compareTargetSlot === 'right') stepCompareRight(1);
@@ -1342,14 +1373,36 @@ export function EditPage() {
       } else if (e.key === 'Escape') {
         if (zoomScale > 1) {
           cycleZoom(1);
+        } else if (photoFullscreen) {
+          setPhotoFullscreen(false);
         } else if (selectedIds.size > 0) {
           setSelectedIds(new Set());
         }
       }
     };
 
+    const onKeyUp = (e) => {
+      if ((e.key === '\\' || e.code === 'Backslash') && holdOriginalRef.current) {
+        holdOriginalRef.current = false;
+        setShowOriginal(false);
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (holdOriginalRef.current) {
+        holdOriginalRef.current = false;
+        setShowOriginal(false);
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, [
     workspaceMode,
     exportOpen,
@@ -1358,6 +1411,7 @@ export function EditPage() {
     viewMode,
     compareTargetSlot,
     zoomScale,
+    photoFullscreen,
     handleUndo,
     handleRedo,
     handleCopySettings,
@@ -2026,7 +2080,7 @@ export function EditPage() {
 
   // Editor & Culling Workspace View
   return (
-    <div className="edit-app">
+    <div className={`edit-app ${photoFullscreen ? 'is-photo-fullscreen' : ''}`}>
       {hiddenInputs}
       <header className="edit-topbar">
         <div className="edit-topbar-left">
@@ -2282,7 +2336,7 @@ export function EditPage() {
                   type="button"
                   className={`edit-chip ${inspectorHidden ? 'is-active' : ''}`}
                   onClick={() => setInspectorHidden((v) => !v)}
-                  title="Toggle Sliders Panel (Tab)"
+                  title="Toggle Sliders Panel"
                 >
                   {inspectorHidden ? 'Show Panel' : 'Hide Panel'}
                 </button>
@@ -2489,8 +2543,22 @@ export function EditPage() {
                           ? `Zoom ${zoomScale * 100}% · Drag to pan · Double-tap or Z to fit`
                           : showOriginal
                             ? 'Original (Before)'
-                            : 'Hold for Before / After · Double-tap or Z to Zoom'}
+                            : 'Hold \\ for Original · Tab for Fullscreen · Z to Zoom'}
                       </div>
+                      {photoFullscreen ? (
+                        <button
+                          type="button"
+                          className="edit-fs-exit"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPhotoFullscreen(false);
+                          }}
+                          title="Exit Fullscreen (Tab or Esc)"
+                        >
+                          Exit Fullscreen · Tab
+                        </button>
+                      ) : null}
                     </>
                   ) : (
                     <div className="edit-grid-empty">No photos match this filter.</div>
@@ -2977,6 +3045,34 @@ export function EditPage() {
         </div>
       ) : null}
 
+      {actionHud ? (
+        <div key={actionHud.id} className="edit-action-hud" role="status" aria-live="polite">
+          {actionHud.kind === 'rating' ? (
+            <div className="edit-hud-rating">
+              <div className="edit-hud-stars" aria-label={`Rated ${actionHud.value} of 5 stars`}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <span
+                    key={n}
+                    className={`edit-hud-star ${n <= actionHud.value ? 'is-filled' : 'is-dim'}`}
+                  >
+                    ★
+                  </span>
+                ))}
+              </div>
+              {actionHud.value === 0 ? <span className="edit-hud-sub">Cleared</span> : null}
+            </div>
+          ) : (
+            <div className={`edit-hud-flag is-${actionHud.value}`}>
+              <span className="edit-hud-flag-icon" aria-hidden="true">
+                {actionHud.value === 'picked' ? '⚑' : actionHud.value === 'rejected' ? '✕' : '⚐'}
+              </span>
+              <span className="edit-hud-flag-label">
+                {actionHud.value === 'picked' ? 'Picked' : actionHud.value === 'rejected' ? 'Rejected' : 'Unflagged'}
+              </span>
+            </div>
+          )}
+        </div>
+      ) : null}
       {toast ? <div className="edit-toast">{toast}</div> : null}
     </div>
   );
