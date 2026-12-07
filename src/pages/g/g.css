@@ -121,7 +121,7 @@
   flex:0 0 auto;
   margin:0 auto 26px;
   padding-inline:2px;
-  color:color-mix(in srgb,var(--ink) 58%,transparent);
+  color:color-mix(in srgb,var(--ink) 68%,transparent);
   font-family:var(--font),sans-serif;
   font-size:clamp(21px,2.7vw,25px);
   font-weight:400;
@@ -251,7 +251,7 @@ button.public-delivery-row{appearance:none;width:100%;font:inherit;background:#f
 }
 .public-delivery-greeting,.public-delivery-card h1{
   max-width:390px;
-  color:color-mix(in srgb,var(--ink) 58%,transparent);
+  color:color-mix(in srgb,var(--ink) 68%,transparent);
   font-size:clamp(25px,3.2vw,30px);
   font-weight:400;
   letter-spacing:-.032em;
