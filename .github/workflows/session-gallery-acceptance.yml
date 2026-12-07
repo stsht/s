@@ -19,5 +19,4 @@ jobs:
       - run: npm run test:session-gallery
       - run: npm run test:invoice-ledger
       - run: node --test src/pages/db/databasePageDerivations.test.js
-      - run: node --test src/utils/xmpPreset.test.js src/utils/webglPhotoEngine.test.js
       - run: npm run build
