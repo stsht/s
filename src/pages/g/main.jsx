@@ -1987,8 +1987,8 @@ function GalleryGate() {
           <span className="client-delivery-greeting-text">
             {clientName ? (
               <>
-                {greetingPrefix}
-                <span className="gate-greeting-name">{clientName}</span>
+                {'Hello, '}
+                <span className="gate-greeting-name">{honorific ? `${honorific} ${clientName}` : clientName}</span>
               </>
             ) : greeting}
           </span>
