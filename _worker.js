@@ -6727,9 +6727,8 @@ export default {
         return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
       }
       if (request.method === 'GET' && ['/cull', '/cull/', '/cull/index.html'].includes(url.pathname)) {
-        const assetUrl = new URL(request.url);
-        assetUrl.pathname = '/cull/';
-        return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+        const redirectUrl = new URL(`/edit/${url.search}`, url.origin);
+        return Response.redirect(redirectUrl.toString(), 302);
       }
       if (request.method === 'GET' && ['/edit', '/edit/', '/edit/index.html'].includes(url.pathname)) {
         const assetUrl = new URL(request.url);
