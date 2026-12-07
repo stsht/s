@@ -26,6 +26,7 @@ import { LrSlider } from './LrSlider.jsx';
 const EXPORT_CHUNK_SIZE = 50;
 const UPLOAD_CONCURRENCY = 2;
 const EDIT_SAVE_DEBOUNCE_MS = 550;
+const MAX_UNDO_STACK = 40;
 
 const stripFileExtension = (name = '') => String(name).replace(/\.[^.]+$/, '');
 const normalizeFileKey = (name = '') => cleanCullFilename(name).toLowerCase();
@@ -53,6 +54,22 @@ function formatShortDate(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function extractEventDateSortKey(ev) {
+  const rawDate = String(ev?.event_date || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(rawDate)) return rawDate.slice(0, 10);
+  const title = String(ev?.title || '').trim();
+  const yymmdd = title.match(/^(\d{2})(\d{2})(\d{2})\b/);
+  if (yymmdd) return `20${yymmdd[1]}-${yymmdd[2]}-${yymmdd[3]}`;
+  return '';
+}
+
+function compareEventsNewestFirst(a, b) {
+  const ka = extractEventDateSortKey(a);
+  const kb = extractEventDateSortKey(b);
+  if (ka !== kb) return kb.localeCompare(ka);
+  return String(b?.title || '').localeCompare(String(a?.title || ''), undefined, { numeric: true });
 }
 
 function isLinkedDbSession(session) {
@@ -143,10 +160,17 @@ export function EditPage() {
   const [cleaningR2, setCleaningR2] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
 
-  // Editor state
+  // Editor & Culling state
   const [photos, setPhotos] = useState([]);
   const [activeId, setActiveId] = useState(null);
-  const [viewMode, setViewMode] = useState('single'); // 'single' | 'grid'
+  const [viewMode, setViewMode] = useState('single'); // 'single' | 'compare' | 'grid'
+  const [compareRightId, setCompareRightId] = useState(null);
+  const [compareTargetSlot, setCompareTargetSlot] = useState('right'); // 'left' | 'right'
+  const [inspectorHidden, setInspectorHidden] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1); // 1 | 2 | 3
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'picked' | 'rejected' | 'edited'
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [activeTab, setActiveTab] = useState('light'); // 'light' | 'color' | 'effects'
@@ -180,6 +204,7 @@ export function EditPage() {
   const toastTimerRef = useRef(null);
   const deepLinkHandledRef = useRef(false);
   const uploadAbortRef = useRef(false);
+  const panDragRef = useRef(null);
   const saveTimersRef = useRef(new Map());
   const localFilesRef = useRef(new Map());
   const photosRef = useRef([]);
@@ -284,7 +309,12 @@ export function EditPage() {
       setActiveSession(data.session || { id: cleanId, title: 'Event Session' });
       setPhotos(mapped);
       setActiveId(mapped[0]?.id || null);
+      setCompareRightId(mapped[1]?.id || null);
       setSelectedIds(new Set());
+      setUndoStack([]);
+      setRedoStack([]);
+      setZoomScale(1);
+      setPanOffset({ x: 0, y: 0 });
       setFilterMode('all');
       setViewMode('single');
       setSyncStatus('saved');
@@ -336,7 +366,6 @@ export function EditPage() {
     return null;
   }, [openCloudSession]);
 
-  // Initial load: handle deep-links from /db (?session=... or ?eventKey=...&title=...) or load Home
   useEffect(() => {
     if (deepLinkHandledRef.current) return;
     deepLinkHandledRef.current = true;
@@ -386,6 +415,12 @@ export function EditPage() {
     })();
   }, [loadSessionsList, openCloudSession, createAndOpenCloudSession]);
 
+  // Sorted newest event date first (YYYY-MM-DD desc, fallback YYMMDD title prefix)
+  const sortedReadyEvents = useMemo(
+    () => [...readyEvents].sort(compareEventsNewestFirst),
+    [readyEvents],
+  );
+
   const selectableDbEvents = useMemo(() => {
     const out = [];
     const seen = new Set();
@@ -422,6 +457,7 @@ export function EditPage() {
         booking_session_id: null,
       });
     }
+    out.sort(compareEventsNewestFirst);
     return out;
   }, [readyEvents, dbEvents]);
 
@@ -553,7 +589,12 @@ export function EditPage() {
     setActiveSession(null);
     setPhotos([]);
     setActiveId(null);
+    setCompareRightId(null);
     setSelectedIds(new Set());
+    setUndoStack([]);
+    setRedoStack([]);
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
     setLoadProgress(null);
     setSyncStatus('idle');
     setWorkspaceMode('home');
@@ -566,7 +607,12 @@ export function EditPage() {
     setActiveSession(null);
     setPhotos([]);
     setActiveId(null);
+    setCompareRightId(null);
     setSelectedIds(new Set());
+    setUndoStack([]);
+    setRedoStack([]);
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
     setSyncStatus('idle');
     setWorkspaceMode('local');
     writeSessionIdToUrl('');
@@ -668,14 +714,33 @@ export function EditPage() {
     [visiblePhotos, photos, activeId],
   );
 
+  const compareRightPhoto = useMemo(() => {
+    if (!visiblePhotos.length) return null;
+    if (compareRightId && compareRightId !== activePhoto?.id) {
+      const hit = visiblePhotos.find((p) => p.id === compareRightId);
+      if (hit) return hit;
+    }
+    const idx = visiblePhotos.findIndex((p) => p.id === activePhoto?.id);
+    if (idx >= 0 && visiblePhotos[idx + 1]) return visiblePhotos[idx + 1];
+    if (idx > 0 && visiblePhotos[idx - 1]) return visiblePhotos[idx - 1];
+    return visiblePhotos.find((p) => p.id !== activePhoto?.id) || activePhoto || null;
+  }, [visiblePhotos, compareRightId, activePhoto]);
+
   useEffect(() => {
     if (visiblePhotos.length && !visiblePhotos.some((p) => p.id === activeId)) {
       setActiveId(visiblePhotos[0].id);
     }
   }, [visiblePhotos, activeId]);
 
+  // Reset zoom & pan when switching photos or view mode
   useEffect(() => {
-    if (viewMode !== 'single' || !activePhoto || !filmstripRef.current) return;
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
+    setShowOriginal(false);
+  }, [activePhoto?.id, viewMode]);
+
+  useEffect(() => {
+    if ((viewMode !== 'single' && viewMode !== 'compare') || !activePhoto || !filmstripRef.current) return;
     const activeBtn = filmstripRef.current.querySelector(`[data-photo-id="${activePhoto.id}"]`);
     if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
       activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
@@ -727,12 +792,54 @@ export function EditPage() {
     rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
   }, [activePhoto?.settings, showOriginal, viewMode]);
 
+  // Destroy WebGL renderer whenever single canvas is unmounted
   useEffect(() => {
-    if ((viewMode === 'grid' || workspaceMode === 'home') && rendererRef.current) {
+    if ((viewMode !== 'single' || workspaceMode === 'home') && rendererRef.current) {
       rendererRef.current.destroy();
       rendererRef.current = null;
     }
   }, [viewMode, workspaceMode]);
+
+  const cycleZoom = useCallback((explicitScale = null) => {
+    setZoomScale((prev) => {
+      const next = explicitScale !== null
+        ? explicitScale
+        : (prev === 1 ? 2 : prev === 2 ? 3 : 1);
+      if (next === 1) setPanOffset({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
+  const handleStagePointerDown = (e) => {
+    if (zoomScale > 1) {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      panDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        originX: panOffset.x,
+        originY: panOffset.y,
+      };
+    } else {
+      setShowOriginal(true);
+    }
+  };
+
+  const handleStagePointerMove = (e) => {
+    const drag = panDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setPanOffset({
+      x: drag.originX + (e.clientX - drag.startX),
+      y: drag.originY + (e.clientY - drag.startY),
+    });
+  };
+
+  const handleStagePointerUp = (e) => {
+    if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
+      panDragRef.current = null;
+    }
+    setShowOriginal(false);
+  };
 
   const handleFilesSelected = async (e) => {
     const rawFiles = Array.from(e.target.files || []).filter((f) => {
@@ -746,7 +853,6 @@ export function EditPage() {
     setError('');
     uploadAbortRef.current = false;
 
-    // Cloud Session Upload mode (incremental & duplicate-safe for 500+ photo batches)
     if (workspaceMode === 'cloud' && activeSession?.id) {
       const sessionId = activeSession.id;
       const existingNames = new Set(
@@ -866,7 +972,6 @@ export function EditPage() {
       return;
     }
 
-    // Quick Local (RAM-only) mode
     setLoadProgress({ done: 0, total: rawFiles.length, skipped: 0, label: 'Loading local' });
     let loadedCount = 0;
 
@@ -970,9 +1075,25 @@ export function EditPage() {
     if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
   }, [activePhoto, scheduleCloudEditSave]);
 
-  const applyFlag = useCallback((flag) => {
-    const targets = getTargetIds();
+  const pushUndoEntry = useCallback((entry) => {
+    if (!entry?.changes?.length) return;
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), entry]);
+    setRedoStack([]);
+  }, []);
+
+  const applyFlag = useCallback((flag, explicitIds = null) => {
+    const targets = explicitIds ? new Set(explicitIds) : getTargetIds();
     if (!targets.size) return;
+
+    const changes = [];
+    for (const p of photosRef.current) {
+      if (targets.has(p.id) && p.flag !== flag) {
+        changes.push({ id: p.id, prevFlag: p.flag, nextFlag: flag });
+      }
+    }
+    if (!changes.length) return;
+
+    pushUndoEntry({ type: 'flag', changes });
     setPhotos((prev) => prev.map((p) => (targets.has(p.id) ? { ...p, flag } : p)));
     if (targets.size === 1) {
       persistSinglePhotoCloud(Array.from(targets)[0], { status: flag });
@@ -981,11 +1102,21 @@ export function EditPage() {
     }
     const label = flag === 'picked' ? 'Picked' : flag === 'rejected' ? 'Rejected' : 'Unflagged';
     showToast(targets.size > 1 ? `${label} ${targets.size} photos` : label);
-  }, [getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+  }, [getTargetIds, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
-  const applyRating = useCallback((rating) => {
-    const targets = getTargetIds();
+  const applyRating = useCallback((rating, explicitIds = null) => {
+    const targets = explicitIds ? new Set(explicitIds) : getTargetIds();
     if (!targets.size) return;
+
+    const changes = [];
+    for (const p of photosRef.current) {
+      if (targets.has(p.id) && p.rating !== rating) {
+        changes.push({ id: p.id, prevRating: p.rating, nextRating: rating });
+      }
+    }
+    if (!changes.length) return;
+
+    pushUndoEntry({ type: 'rating', changes });
     setPhotos((prev) => prev.map((p) => (targets.has(p.id) ? { ...p, rating } : p)));
     if (targets.size === 1) {
       persistSinglePhotoCloud(Array.from(targets)[0], { rating });
@@ -993,7 +1124,66 @@ export function EditPage() {
       persistBatchPhotosCloud(targets, { rating });
     }
     showToast(rating > 0 ? `Rated ${rating}★${targets.size > 1 ? ` (${targets.size} photos)` : ''}` : 'Cleared rating');
-  }, [getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+  }, [getTargetIds, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+
+  const applyHistoryEntry = useCallback((entry, direction) => {
+    if (!entry?.changes?.length) return;
+    const isUndo = direction === 'undo';
+    const byId = new Map(entry.changes.map((c) => [c.id, c]));
+
+    if (entry.type === 'flag') {
+      setPhotos((prev) => prev.map((p) => {
+        const c = byId.get(p.id);
+        if (!c) return p;
+        return { ...p, flag: isUndo ? c.prevFlag : c.nextFlag };
+      }));
+      // Group by target flag for clean cloud sync
+      const byFlag = new Map();
+      for (const c of entry.changes) {
+        const val = isUndo ? c.prevFlag : c.nextFlag;
+        if (!byFlag.has(val)) byFlag.set(val, []);
+        byFlag.get(val).push(c.id);
+      }
+      for (const [val, ids] of byFlag.entries()) {
+        if (ids.length === 1) persistSinglePhotoCloud(ids[0], { status: val });
+        else persistBatchPhotosCloud(ids, { status: val });
+      }
+      showToast(isUndo ? 'Undid flag change' : 'Redid flag change');
+    } else if (entry.type === 'rating') {
+      setPhotos((prev) => prev.map((p) => {
+        const c = byId.get(p.id);
+        if (!c) return p;
+        return { ...p, rating: isUndo ? c.prevRating : c.nextRating };
+      }));
+      const byRating = new Map();
+      for (const c of entry.changes) {
+        const val = isUndo ? c.prevRating : c.nextRating;
+        if (!byRating.has(val)) byRating.set(val, []);
+        byRating.get(val).push(c.id);
+      }
+      for (const [val, ids] of byRating.entries()) {
+        if (ids.length === 1) persistSinglePhotoCloud(ids[0], { rating: val });
+        else persistBatchPhotosCloud(ids, { rating: val });
+      }
+      showToast(isUndo ? 'Undid star rating' : 'Redid star rating');
+    }
+  }, [persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+
+  const handleUndo = useCallback(() => {
+    if (!undoStack.length) return;
+    const entry = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), entry]);
+    applyHistoryEntry(entry, 'undo');
+  }, [undoStack, applyHistoryEntry]);
+
+  const handleRedo = useCallback(() => {
+    if (!redoStack.length) return;
+    const entry = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), entry]);
+    applyHistoryEntry(entry, 'redo');
+  }, [redoStack, applyHistoryEntry]);
 
   const handleResetPhoto = useCallback(() => {
     const targets = getTargetIds();
@@ -1050,6 +1240,24 @@ export function EditPage() {
     }
   }, [visiblePhotos, activePhoto?.id]);
 
+  const stepCompareRight = useCallback((delta) => {
+    if (visiblePhotos.length < 2) return;
+    const idx = visiblePhotos.findIndex((p) => p.id === compareRightPhoto?.id);
+    let nextIdx = idx < 0 ? 0 : (idx + delta + visiblePhotos.length) % visiblePhotos.length;
+    if (visiblePhotos[nextIdx]?.id === activePhoto?.id) {
+      nextIdx = (nextIdx + (delta >= 0 ? 1 : -1) + visiblePhotos.length) % visiblePhotos.length;
+    }
+    if (visiblePhotos[nextIdx]) setCompareRightId(visiblePhotos[nextIdx].id);
+  }, [visiblePhotos, compareRightPhoto?.id, activePhoto?.id]);
+
+  const handleSwapCompare = useCallback(() => {
+    if (!activePhoto || !compareRightPhoto || activePhoto.id === compareRightPhoto.id) return;
+    const prevLeft = activePhoto.id;
+    const prevRight = compareRightPhoto.id;
+    setActiveId(prevRight);
+    setCompareRightId(prevLeft);
+  }, [activePhoto, compareRightPhoto]);
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if (workspaceMode === 'home') return;
@@ -1068,6 +1276,17 @@ export function EditPage() {
       if (e.target?.getAttribute?.('role') === 'slider') return;
 
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         handleCopySettings();
@@ -1086,15 +1305,28 @@ export function EditPage() {
       }
       if (mod || e.altKey) return;
 
-      if (e.key === 'ArrowRight') {
+      if (e.key === 'Tab') {
         e.preventDefault();
-        stepPhoto(1);
+        setInspectorHidden((v) => !v);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (viewMode === 'compare' && compareTargetSlot === 'right') stepCompareRight(1);
+        else stepPhoto(1);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        stepPhoto(-1);
+        if (viewMode === 'compare' && compareTargetSlot === 'right') stepCompareRight(-1);
+        else stepPhoto(-1);
       } else if (e.key.toLowerCase() === 'g') {
         e.preventDefault();
-        setViewMode((m) => (m === 'single' ? 'grid' : 'single'));
+        setViewMode((m) => (m === 'grid' ? 'single' : 'grid'));
+      } else if (e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        if (visiblePhotos.length >= 2) {
+          setViewMode((m) => (m === 'compare' ? 'single' : 'compare'));
+        }
+      } else if (e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (viewMode === 'single') cycleZoom(zoomScale === 1 ? 2 : 1);
       } else if (e.key.toLowerCase() === 'p') {
         e.preventDefault();
         applyFlag('picked');
@@ -1107,8 +1339,12 @@ export function EditPage() {
       } else if (/^[0-5]$/.test(e.key)) {
         e.preventDefault();
         applyRating(Number(e.key));
-      } else if (e.key === 'Escape' && selectedIds.size > 0) {
-        setSelectedIds(new Set());
+      } else if (e.key === 'Escape') {
+        if (zoomScale > 1) {
+          cycleZoom(1);
+        } else if (selectedIds.size > 0) {
+          setSelectedIds(new Set());
+        }
       }
     };
 
@@ -1119,9 +1355,16 @@ export function EditPage() {
     exportOpen,
     newSessionOpen,
     deleteTarget,
+    viewMode,
+    compareTargetSlot,
+    zoomScale,
+    handleUndo,
+    handleRedo,
     handleCopySettings,
     handlePasteSettings,
     stepPhoto,
+    stepCompareRight,
+    cycleZoom,
     applyFlag,
     applyRating,
     visiblePhotos,
@@ -1614,14 +1857,14 @@ export function EditPage() {
                   )}
                 </section>
 
-                {readyEvents.length > 0 ? (
+                {sortedReadyEvents.length > 0 ? (
                   <section className="edit-home-section">
                     <div className="edit-section-head">
-                      <h2>Ready from /db ({readyEvents.length})</h2>
-                      <span className="edit-section-sub">Bookings without an edit folder yet — click Start Edits to begin</span>
+                      <h2>Ready from /db ({sortedReadyEvents.length})</h2>
+                      <span className="edit-section-sub">Newest events first — click Start Edits to begin</span>
                     </div>
                     <div className="edit-ready-grid">
-                      {readyEvents.slice(0, 12).map((ev) => {
+                      {sortedReadyEvents.slice(0, 12).map((ev) => {
                         const evKey = ev.key || ev.event_key || ev.delivery_id || ev.title;
                         const busy = startingEventKey === evKey;
                         return (
@@ -1689,7 +1932,7 @@ export function EditPage() {
 
                 {newSessionKind === 'db' ? (
                   <div className="edit-field">
-                    <label htmlFor="edit-db-event-select">Select Event from /db</label>
+                    <label htmlFor="edit-db-event-select">Select Event from /db (Newest First)</label>
                     <select
                       id="edit-db-event-select"
                       className="edit-input"
@@ -1781,7 +2024,7 @@ export function EditPage() {
     );
   }
 
-  // Editor Workspace View (Cloud Session or Quick Local)
+  // Editor & Culling Workspace View
   return (
     <div className="edit-app">
       {hiddenInputs}
@@ -1907,7 +2150,7 @@ export function EditPage() {
               </button>
             </div>
             <p className="edit-empty-tip">
-              Shortcuts: ←/→ navigate · P Pick · X Reject · G Grid · Ctrl+C / Ctrl+V Copy-Paste · Tap right/left of slider = +5 / −5
+              Shortcuts: ←/→ navigate · P Pick · X Reject · Z Zoom · C Compare · G Grid · Tab Hide Panel · Ctrl+Z Undo
             </p>
           </div>
         </main>
@@ -1925,11 +2168,31 @@ export function EditPage() {
                 </button>
                 <button
                   type="button"
+                  className={`edit-chip ${viewMode === 'compare' ? 'is-active' : ''}`}
+                  disabled={visiblePhotos.length < 2}
+                  onClick={() => setViewMode((m) => (m === 'compare' ? 'single' : 'compare'))}
+                  title="Side-by-Side Compare (C)"
+                >
+                  Compare
+                </button>
+                <button
+                  type="button"
                   className={`edit-chip ${viewMode === 'grid' ? 'is-active' : ''}`}
                   onClick={() => setViewMode('grid')}
+                  title="Grid View (G)"
                 >
                   Grid
                 </button>
+                {viewMode === 'single' ? (
+                  <button
+                    type="button"
+                    className={`edit-chip ${zoomScale > 1 ? 'is-active' : ''}`}
+                    onClick={() => cycleZoom()}
+                    title="Cycle Zoom 100% / 200% / 300% (Z)"
+                  >
+                    {zoomScale === 1 ? 'Zoom' : `${zoomScale * 100}%`}
+                  </button>
+                ) : null}
                 <span className="edit-sep" />
                 {[
                   { id: 'all', label: `All (${counts.total})` },
@@ -1970,6 +2233,24 @@ export function EditPage() {
                 ) : null}
                 <button
                   type="button"
+                  className="edit-chip"
+                  disabled={!undoStack.length}
+                  onClick={handleUndo}
+                  title="Undo Cull (Ctrl+Z)"
+                >
+                  ↶
+                </button>
+                <button
+                  type="button"
+                  className="edit-chip"
+                  disabled={!redoStack.length}
+                  onClick={handleRedo}
+                  title="Redo Cull (Ctrl+Y)"
+                >
+                  ↷
+                </button>
+                <button
+                  type="button"
                   className={`edit-chip ${activePhoto?.flag === 'picked' ? 'is-picked' : ''}`}
                   onClick={() => applyFlag(activePhoto?.flag === 'picked' ? 'unflagged' : 'picked')}
                   title="Pick (P)"
@@ -1997,6 +2278,14 @@ export function EditPage() {
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  className={`edit-chip ${inspectorHidden ? 'is-active' : ''}`}
+                  onClick={() => setInspectorHidden((v) => !v)}
+                  title="Toggle Sliders Panel (Tab)"
+                >
+                  {inspectorHidden ? 'Show Panel' : 'Hide Panel'}
+                </button>
               </div>
             </div>
 
@@ -2054,20 +2343,153 @@ export function EditPage() {
                   </div>
                 )}
               </div>
+            ) : viewMode === 'compare' ? (
+              <>
+                <div className="edit-compare-bar">
+                  <div className="edit-subbar-group">
+                    <button
+                      type="button"
+                      className={`edit-chip ${compareTargetSlot === 'left' ? 'is-active' : ''}`}
+                      onClick={() => setCompareTargetSlot('left')}
+                    >
+                      Filmstrip → Left (A)
+                    </button>
+                    <button
+                      type="button"
+                      className={`edit-chip ${compareTargetSlot === 'right' ? 'is-active' : ''}`}
+                      onClick={() => setCompareTargetSlot('right')}
+                    >
+                      Filmstrip → Right (B)
+                    </button>
+                  </div>
+                  <div className="edit-subbar-group">
+                    <button type="button" className="edit-chip" onClick={handleSwapCompare}>
+                      Swap A ↔ B
+                    </button>
+                    <button type="button" className="edit-chip" onClick={() => stepCompareRight(1)}>
+                      Next B →
+                    </button>
+                  </div>
+                </div>
+                <div className="edit-compare-grid">
+                  {[
+                    { slot: 'left', label: 'A', photo: activePhoto },
+                    { slot: 'right', label: 'B', photo: compareRightPhoto },
+                  ].map(({ slot, label, photo }) => (
+                    <div
+                      key={slot}
+                      className={`edit-compare-pane ${compareTargetSlot === slot ? 'is-focused' : ''}`}
+                      onClick={() => setCompareTargetSlot(slot)}
+                    >
+                      {photo ? (
+                        <>
+                          <div className="edit-compare-img-wrap">
+                            {photo.proxyUrl ? <img src={photo.proxyUrl} alt={photo.name} /> : null}
+                            <span className="edit-compare-tag">{label}</span>
+                            {photo.flag === 'picked' ? <span className="edit-badge is-picked">PICKED</span> : null}
+                            {photo.flag === 'rejected' ? <span className="edit-badge is-rejected">REJECTED</span> : null}
+                          </div>
+                          <div className="edit-compare-foot">
+                            <span className="edit-compare-name" title={photo.name}>{photo.name}</span>
+                            <div className="edit-compare-actions">
+                              <button
+                                type="button"
+                                className={`edit-chip ${photo.flag === 'picked' ? 'is-picked' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  applyFlag(photo.flag === 'picked' ? 'unflagged' : 'picked', [photo.id]);
+                                }}
+                              >
+                                ✓ Pick
+                              </button>
+                              <button
+                                type="button"
+                                className={`edit-chip ${photo.flag === 'rejected' ? 'is-rejected' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  applyFlag(photo.flag === 'rejected' ? 'unflagged' : 'rejected', [photo.id]);
+                                }}
+                              >
+                                ✕ Reject
+                              </button>
+                              <button
+                                type="button"
+                                className="edit-chip"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveId(photo.id);
+                                  setViewMode('single');
+                                }}
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="edit-grid-empty">Select another photo to compare.</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {visiblePhotos.length > 1 ? (
+                  <div ref={filmstripRef} className="edit-filmstrip" role="listbox" aria-label="Loaded photos">
+                    {visiblePhotos.map((p) => {
+                      const isLeft = p.id === activePhoto?.id;
+                      const isRight = p.id === compareRightPhoto?.id;
+                      const edited = hasActiveEdits(p.settings);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          data-photo-id={p.id}
+                          className={`edit-thumb ${isLeft ? 'is-active' : ''} ${isRight ? 'is-selected' : ''} ${p.flag === 'rejected' ? 'is-rejected' : ''}`}
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            if (compareTargetSlot === 'left') setActiveId(p.id);
+                            else setCompareRightId(p.id);
+                          }}
+                          title={p.name}
+                        >
+                          {p.thumbUrl ? <img src={p.thumbUrl} alt={p.name} loading="lazy" /> : null}
+                          {p.flag === 'picked' ? <span className="edit-strip-flag is-picked" /> : null}
+                          {p.flag === 'rejected' ? <span className="edit-strip-flag is-rejected" /> : null}
+                          {edited ? <span className="edit-thumb-dot" title="Edited" /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </>
             ) : (
               <>
                 <div
-                  className="edit-canvas-wrap"
-                  onPointerDown={() => setShowOriginal(true)}
-                  onPointerUp={() => setShowOriginal(false)}
-                  onPointerLeave={() => setShowOriginal(false)}
-                  onPointerCancel={() => setShowOriginal(false)}
+                  className={`edit-canvas-wrap ${zoomScale > 1 ? 'is-zoomed' : ''}`}
+                  onPointerDown={handleStagePointerDown}
+                  onPointerMove={handleStagePointerMove}
+                  onPointerUp={handleStagePointerUp}
+                  onPointerLeave={handleStagePointerUp}
+                  onPointerCancel={handleStagePointerUp}
+                  onDoubleClick={() => cycleZoom(zoomScale === 1 ? 2 : 1)}
                 >
                   {visiblePhotos.length ? (
                     <>
-                      <canvas ref={canvasRef} className="edit-canvas" />
+                      <canvas
+                        ref={canvasRef}
+                        className="edit-canvas"
+                        style={
+                          zoomScale > 1
+                            ? { transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})` }
+                            : undefined
+                        }
+                      />
                       <div className={`edit-ba-pill ${showOriginal ? 'is-before' : ''}`}>
-                        {showOriginal ? 'Original (Before)' : 'Hold image for Before / After'}
+                        {zoomScale > 1
+                          ? `Zoom ${zoomScale * 100}% · Drag to pan · Double-tap or Z to fit`
+                          : showOriginal
+                            ? 'Original (Before)'
+                            : 'Hold for Before / After · Double-tap or Z to Zoom'}
                       </div>
                     </>
                   ) : (
@@ -2111,197 +2533,199 @@ export function EditPage() {
             )}
           </section>
 
-          <aside className="edit-inspector">
-            <div className="edit-quick-actions">
-              <button type="button" className="edit-btn edit-btn-ghost" onClick={handleCopySettings} title="Copy Settings (Ctrl+C)">
-                Copy
-              </button>
-              <button
-                type="button"
-                className="edit-btn edit-btn-ghost"
-                disabled={!copiedSettings}
-                onClick={handlePasteSettings}
-                title="Paste Settings (Ctrl+V)"
-              >
-                {selectedIds.size > 0 ? `Paste (${selectedIds.size})` : 'Paste'}
-              </button>
-              {photos.length > 1 ? (
+          {!inspectorHidden ? (
+            <aside className="edit-inspector">
+              <div className="edit-quick-actions">
+                <button type="button" className="edit-btn edit-btn-ghost" onClick={handleCopySettings} title="Copy Settings (Ctrl+C)">
+                  Copy
+                </button>
                 <button
                   type="button"
                   className="edit-btn edit-btn-ghost"
                   disabled={!copiedSettings}
-                  onClick={handlePasteAll}
+                  onClick={handlePasteSettings}
+                  title="Paste Settings (Ctrl+V)"
                 >
-                  Paste All
+                  {selectedIds.size > 0 ? `Paste (${selectedIds.size})` : 'Paste'}
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="edit-btn edit-btn-ghost"
-                onClick={handleExportXmp}
-                title="Export active settings as Lightroom .xmp preset"
-              >
-                .XMP
-              </button>
-              <button
-                type="button"
-                className="edit-btn edit-btn-ghost"
-                disabled={!hasActiveEdits(activeSettings) && selectedIds.size === 0}
-                onClick={handleResetPhoto}
-              >
-                Reset
-              </button>
-            </div>
-
-            <div className="edit-tabs" role="tablist">
-              {[
-                { id: 'light', label: 'Light' },
-                { id: 'color', label: 'Color & HSL' },
-                { id: 'effects', label: 'Effects' },
-              ].map((t) => (
+                {photos.length > 1 ? (
+                  <button
+                    type="button"
+                    className="edit-btn edit-btn-ghost"
+                    disabled={!copiedSettings}
+                    onClick={handlePasteAll}
+                  >
+                    Paste All
+                  </button>
+                ) : null}
                 <button
-                  key={t.id}
                   type="button"
-                  role="tab"
-                  aria-selected={activeTab === t.id}
-                  className={`edit-tab ${activeTab === t.id ? 'is-active' : ''}`}
-                  onClick={() => setActiveTab(t.id)}
+                  className="edit-btn edit-btn-ghost"
+                  onClick={handleExportXmp}
+                  title="Export active settings as Lightroom .xmp preset"
                 >
-                  {t.label}
+                  .XMP
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-ghost"
+                  disabled={!hasActiveEdits(activeSettings) && selectedIds.size === 0}
+                  onClick={handleResetPhoto}
+                >
+                  Reset
+                </button>
+              </div>
 
-            <div className="edit-sliders-scroll">
-              {activeTab === 'light' ? (
-                <div className="edit-slider-group">
-                  <LrSlider
-                    label="Exposure"
-                    value={activeSettings.exposure}
-                    min={-4}
-                    max={4}
-                    step={0.05}
-                    tapStep={0.1}
-                    formatValue={(v) => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))}
-                    onChange={(v) => updateSetting('exposure', v)}
-                  />
-                  <LrSlider
-                    label="Contrast"
-                    value={activeSettings.contrast}
-                    onChange={(v) => updateSetting('contrast', v)}
-                  />
-                  <LrSlider
-                    label="Highlights"
-                    value={activeSettings.highlights}
-                    onChange={(v) => updateSetting('highlights', v)}
-                  />
-                  <LrSlider
-                    label="Shadows"
-                    value={activeSettings.shadows}
-                    onChange={(v) => updateSetting('shadows', v)}
-                  />
-                  <LrSlider
-                    label="Whites"
-                    value={activeSettings.whites}
-                    onChange={(v) => updateSetting('whites', v)}
-                  />
-                  <LrSlider
-                    label="Blacks"
-                    value={activeSettings.blacks}
-                    onChange={(v) => updateSetting('blacks', v)}
-                  />
-                </div>
-              ) : null}
+              <div className="edit-tabs" role="tablist">
+                {[
+                  { id: 'light', label: 'Light' },
+                  { id: 'color', label: 'Color & HSL' },
+                  { id: 'effects', label: 'Effects' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === t.id}
+                    className={`edit-tab ${activeTab === t.id ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
 
-              {activeTab === 'color' ? (
-                <div className="edit-slider-group">
-                  <LrSlider
-                    label="Temp"
-                    value={activeSettings.temp}
-                    trackGradient="linear-gradient(90deg, #3b82f6 0%, #64748b 50%, #f59e0b 100%)"
-                    onChange={(v) => updateSetting('temp', v)}
-                  />
-                  <LrSlider
-                    label="Tint"
-                    value={activeSettings.tint}
-                    trackGradient="linear-gradient(90deg, #22c55e 0%, #64748b 50%, #ec4899 100%)"
-                    onChange={(v) => updateSetting('tint', v)}
-                  />
-                  <LrSlider
-                    label="Vibrance"
-                    value={activeSettings.vibrance}
-                    onChange={(v) => updateSetting('vibrance', v)}
-                  />
-                  <LrSlider
-                    label="Saturation"
-                    value={activeSettings.saturation}
-                    onChange={(v) => updateSetting('saturation', v)}
-                  />
-
-                  <div className="edit-hsl-block">
-                    <div className="edit-hsl-head">
-                      <span>Color Mix (HSL)</span>
-                      <span className="edit-hsl-active-name" style={{ color: activeChannelMeta.swatch }}>
-                        {activeChannelMeta.label}
-                      </span>
-                    </div>
-                    <div className="edit-hsl-swatches">
-                      {HSL_CHANNELS.map((ch) => {
-                        const cVal = activeSettings.hsl?.[ch.key];
-                        const touched = cVal && (cVal.h !== 0 || cVal.s !== 0 || cVal.l !== 0);
-                        return (
-                          <button
-                            key={ch.key}
-                            type="button"
-                            className={`edit-swatch ${activeHslChannel === ch.key ? 'is-active' : ''} ${touched ? 'is-touched' : ''}`}
-                            style={{ '--swatch': ch.swatch }}
-                            title={ch.label}
-                            aria-label={ch.label}
-                            onClick={() => setActiveHslChannel(ch.key)}
-                          />
-                        );
-                      })}
-                    </div>
+              <div className="edit-sliders-scroll">
+                {activeTab === 'light' ? (
+                  <div className="edit-slider-group">
                     <LrSlider
-                      label={`${activeChannelMeta.label} Hue`}
-                      value={activeHsl.h}
-                      onChange={(v) => updateHslSetting(activeHslChannel, 'h', v)}
+                      label="Exposure"
+                      value={activeSettings.exposure}
+                      min={-4}
+                      max={4}
+                      step={0.05}
+                      tapStep={0.1}
+                      formatValue={(v) => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))}
+                      onChange={(v) => updateSetting('exposure', v)}
                     />
                     <LrSlider
-                      label={`${activeChannelMeta.label} Saturation`}
-                      value={activeHsl.s}
-                      onChange={(v) => updateHslSetting(activeHslChannel, 's', v)}
+                      label="Contrast"
+                      value={activeSettings.contrast}
+                      onChange={(v) => updateSetting('contrast', v)}
                     />
                     <LrSlider
-                      label={`${activeChannelMeta.label} Luminance`}
-                      value={activeHsl.l}
-                      onChange={(v) => updateHslSetting(activeHslChannel, 'l', v)}
+                      label="Highlights"
+                      value={activeSettings.highlights}
+                      onChange={(v) => updateSetting('highlights', v)}
+                    />
+                    <LrSlider
+                      label="Shadows"
+                      value={activeSettings.shadows}
+                      onChange={(v) => updateSetting('shadows', v)}
+                    />
+                    <LrSlider
+                      label="Whites"
+                      value={activeSettings.whites}
+                      onChange={(v) => updateSetting('whites', v)}
+                    />
+                    <LrSlider
+                      label="Blacks"
+                      value={activeSettings.blacks}
+                      onChange={(v) => updateSetting('blacks', v)}
                     />
                   </div>
-                </div>
-              ) : null}
+                ) : null}
 
-              {activeTab === 'effects' ? (
-                <div className="edit-slider-group">
-                  <LrSlider
-                    label="Texture"
-                    value={activeSettings.texture}
-                    onChange={(v) => updateSetting('texture', v)}
-                  />
-                  <LrSlider
-                    label="Clarity"
-                    value={activeSettings.clarity}
-                    onChange={(v) => updateSetting('clarity', v)}
-                  />
-                  <LrSlider
-                    label="Dehaze"
-                    value={activeSettings.dehaze}
-                    onChange={(v) => updateSetting('dehaze', v)}
-                  />
-                </div>
-              ) : null}
-            </div>
-          </aside>
+                {activeTab === 'color' ? (
+                  <div className="edit-slider-group">
+                    <LrSlider
+                      label="Temp"
+                      value={activeSettings.temp}
+                      trackGradient="linear-gradient(90deg, #3b82f6 0%, #64748b 50%, #f59e0b 100%)"
+                      onChange={(v) => updateSetting('temp', v)}
+                    />
+                    <LrSlider
+                      label="Tint"
+                      value={activeSettings.tint}
+                      trackGradient="linear-gradient(90deg, #22c55e 0%, #64748b 50%, #ec4899 100%)"
+                      onChange={(v) => updateSetting('tint', v)}
+                    />
+                    <LrSlider
+                      label="Vibrance"
+                      value={activeSettings.vibrance}
+                      onChange={(v) => updateSetting('vibrance', v)}
+                    />
+                    <LrSlider
+                      label="Saturation"
+                      value={activeSettings.saturation}
+                      onChange={(v) => updateSetting('saturation', v)}
+                    />
+
+                    <div className="edit-hsl-block">
+                      <div className="edit-hsl-head">
+                        <span>Color Mix (HSL)</span>
+                        <span className="edit-hsl-active-name" style={{ color: activeChannelMeta.swatch }}>
+                          {activeChannelMeta.label}
+                        </span>
+                      </div>
+                      <div className="edit-hsl-swatches">
+                        {HSL_CHANNELS.map((ch) => {
+                          const cVal = activeSettings.hsl?.[ch.key];
+                          const touched = cVal && (cVal.h !== 0 || cVal.s !== 0 || cVal.l !== 0);
+                          return (
+                            <button
+                              key={ch.key}
+                              type="button"
+                              className={`edit-swatch ${activeHslChannel === ch.key ? 'is-active' : ''} ${touched ? 'is-touched' : ''}`}
+                              style={{ '--swatch': ch.swatch }}
+                              title={ch.label}
+                              aria-label={ch.label}
+                              onClick={() => setActiveHslChannel(ch.key)}
+                            />
+                          );
+                        })}
+                      </div>
+                      <LrSlider
+                        label={`${activeChannelMeta.label} Hue`}
+                        value={activeHsl.h}
+                        onChange={(v) => updateHslSetting(activeHslChannel, 'h', v)}
+                      />
+                      <LrSlider
+                        label={`${activeChannelMeta.label} Saturation`}
+                        value={activeHsl.s}
+                        onChange={(v) => updateHslSetting(activeHslChannel, 's', v)}
+                      />
+                      <LrSlider
+                        label={`${activeChannelMeta.label} Luminance`}
+                        value={activeHsl.l}
+                        onChange={(v) => updateHslSetting(activeHslChannel, 'l', v)}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                {activeTab === 'effects' ? (
+                  <div className="edit-slider-group">
+                    <LrSlider
+                      label="Texture"
+                      value={activeSettings.texture}
+                      onChange={(v) => updateSetting('texture', v)}
+                    />
+                    <LrSlider
+                      label="Clarity"
+                      value={activeSettings.clarity}
+                      onChange={(v) => updateSetting('clarity', v)}
+                    />
+                    <LrSlider
+                      label="Dehaze"
+                      value={activeSettings.dehaze}
+                      onChange={(v) => updateSetting('dehaze', v)}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </aside>
+          ) : null}
         </div>
       )}
 
