@@ -16,7 +16,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --check _worker.js
+      - run: node --test src/utils/webglPhotoEngine.test.js src/utils/cullMedia.test.js
+      - run: npm run build
       - run: npm run test:session-gallery
       - run: npm run test:invoice-ledger
       - run: node --test src/pages/db/databasePageDerivations.test.js
-      - run: npm run build
