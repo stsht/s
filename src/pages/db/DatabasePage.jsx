@@ -108,12 +108,12 @@ export function DatabasePage() {
           />
           <a
             className="db-cull-shortcut"
-            href="/cull/"
+            href="/edit/"
             target="_blank"
             rel="noopener noreferrer"
-            title="Open Photo Culling Workspace"
+            title="Open Photo Editor & Culling Studio"
           >
-            Cull
+            Edit
           </a>
         </div>
       }

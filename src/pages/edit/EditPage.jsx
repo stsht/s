@@ -20,6 +20,7 @@ import {
   formatBytes,
   processCullUploadFile,
 } from '../../utils/cullMedia.js';
+import { notifyDbRefresh } from '../../utils/dbSync.js';
 import { LrSlider } from './LrSlider.jsx';
 
 const EXPORT_CHUNK_SIZE = 50;
@@ -50,8 +51,12 @@ function guessRenamePrefix(filename = '') {
 function formatShortDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
+  if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function isLinkedDbSession(session) {
+  return Boolean(session && (session.event_key || session.delivery_id || session.invoice_id || session.client_id));
 }
 
 function mapCloudPhotoToState(row) {
@@ -74,20 +79,41 @@ function mapCloudPhotoToState(row) {
   };
 }
 
-function readSessionIdFromUrl() {
+function readUrlDeepLinkParams() {
   try {
     const params = new URLSearchParams(window.location.search);
-    return String(params.get('session') || '').trim();
+    return {
+      session: String(params.get('session') || '').trim(),
+      eventKey: String(params.get('eventKey') || '').trim(),
+      deliveryId: String(params.get('deliveryId') || '').trim(),
+      invoiceId: String(params.get('invoiceId') || '').trim(),
+      clientId: String(params.get('clientId') || '').trim(),
+      bookingSessionId: String(params.get('bookingSessionId') || '').trim(),
+      title: String(params.get('title') || params.get('clientName') || '').trim(),
+    };
   } catch {
-    return '';
+    return {
+      session: '',
+      eventKey: '',
+      deliveryId: '',
+      invoiceId: '',
+      clientId: '',
+      bookingSessionId: '',
+      title: '',
+    };
   }
 }
 
 function writeSessionIdToUrl(sessionId) {
   try {
     const url = new URL(window.location.href);
+    for (const key of [
+      'session', 'eventKey', 'deliveryId', 'invoiceId', 'clientId',
+      'bookingSessionId', 'title', 'clientName', 'clientTitle', 'contact', 'eventDate',
+    ]) {
+      url.searchParams.delete(key);
+    }
     if (sessionId) url.searchParams.set('session', sessionId);
-    else url.searchParams.delete('session');
     window.history.replaceState({}, '', url.toString());
   } catch {
     // ignore history errors
@@ -95,16 +121,26 @@ function writeSessionIdToUrl(sessionId) {
 }
 
 export function EditPage() {
-  // Workspace / Cloud Session state
-  const [workspaceMode, setWorkspaceMode] = useState(() => (readSessionIdFromUrl() ? 'cloud' : 'home')); // 'home' | 'cloud' | 'local'
+  const [workspaceMode, setWorkspaceMode] = useState(() => {
+    const p = readUrlDeepLinkParams();
+    return (p.session || p.eventKey || p.deliveryId || p.invoiceId) ? 'cloud' : 'home';
+  }); // 'home' | 'cloud' | 'local'
   const [sessions, setSessions] = useState([]);
+  const [readyEvents, setReadyEvents] = useState([]);
+  const [dbEvents, setDbEvents] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [activeSession, setActiveSession] = useState(null);
   const [sessionLoading, setSessionLoading] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [newSessionKind, setNewSessionKind] = useState('db'); // 'db' | 'test'
+  const [selectedDbEventKey, setSelectedDbEventKey] = useState('');
   const [newSessionTitle, setNewSessionTitle] = useState('');
   const [creatingSession, setCreatingSession] = useState(false);
+  const [startingEventKey, setStartingEventKey] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingSession, setDeletingSession] = useState(false);
+  const [cleaningR2, setCleaningR2] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
 
   // Editor state
@@ -117,7 +153,7 @@ export function EditPage() {
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
   const [showOriginal, setShowOriginal] = useState(false);
   const [copiedSettings, setCopiedSettings] = useState(null);
-  const [loadProgress, setLoadProgress] = useState(null); // { done, total, label }
+  const [loadProgress, setLoadProgress] = useState(null); // { done, total, skipped, label }
   const [exportOpen, setExportOpen] = useState(false);
   const [exportScope, setExportScope] = useState('all'); // 'active' | 'picked' | 'selected' | 'all'
   const [useSequentialRename, setUseSequentialRename] = useState(false);
@@ -142,8 +178,10 @@ export function EditPage() {
   const filmstripRef = useRef(null);
   const lastClickedIdRef = useRef(null);
   const toastTimerRef = useRef(null);
-  const saveTimersRef = useRef(new Map()); // photoId -> timeoutId
-  const localFilesRef = useRef(new Map()); // normalized key -> original File
+  const deepLinkHandledRef = useRef(false);
+  const uploadAbortRef = useRef(false);
+  const saveTimersRef = useRef(new Map());
+  const localFilesRef = useRef(new Map());
   const photosRef = useRef([]);
   photosRef.current = photos;
   const activeSessionRef = useRef(null);
@@ -152,8 +190,18 @@ export function EditPage() {
   const showToast = useCallback((msg) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(''), 2800);
+    toastTimerRef.current = setTimeout(() => setToast(''), 3000);
   }, []);
+
+  useEffect(() => {
+    if (!loadProgress) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [loadProgress]);
 
   const registerLocalFile = useCallback((file) => {
     if (!file || !file.name) return;
@@ -188,14 +236,23 @@ export function EditPage() {
       if (res.status === 401) {
         setAuthRequired(true);
         setSessions([]);
-        return;
+        setReadyEvents([]);
+        setDbEvents([]);
+        return { sessions: [], readyEvents: [], events: [], unauthorized: true };
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const nextSessions = Array.isArray(data.sessions) ? data.sessions : [];
+      const nextReady = Array.isArray(data.readyEvents) ? data.readyEvents : [];
+      const nextEvents = Array.isArray(data.events) ? data.events : [];
       setAuthRequired(false);
-      setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+      setSessions(nextSessions);
+      setReadyEvents(nextReady);
+      setDbEvents(nextEvents);
+      return { sessions: nextSessions, readyEvents: nextReady, events: nextEvents, unauthorized: false };
     } catch (err) {
       setError(err?.message || 'Could not load cloud sessions.');
+      return { sessions: [], readyEvents: [], events: [], unauthorized: false };
     } finally {
       setSessionsLoading(false);
     }
@@ -246,38 +303,187 @@ export function EditPage() {
     }
   }, [revokeLocalObjectUrls]);
 
-  // Initial load: open URL ?session=<id> if present, otherwise load sessions list
-  useEffect(() => {
-    const initialSessionId = readSessionIdFromUrl();
-    if (initialSessionId) {
-      openCloudSession(initialSessionId);
-    } else {
-      loadSessionsList();
+  const createAndOpenCloudSession = useCallback(async ({
+    title,
+    deliveryId = null,
+    clientId = null,
+    invoiceId = null,
+    eventKey = null,
+    bookingSessionId = null,
+  }) => {
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) return null;
+    const res = await fetch('/api/cull-sessions-create', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: cleanTitle,
+        deliveryId: deliveryId || null,
+        clientId: clientId || null,
+        invoiceId: invoiceId || null,
+        eventKey: eventKey || null,
+        bookingSessionId: bookingSessionId || null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    notifyDbRefresh('edit-create');
+    if (data.session?.id) {
+      await openCloudSession(data.session.id);
+      return data.session;
     }
-  }, [openCloudSession, loadSessionsList]);
+    return null;
+  }, [openCloudSession]);
+
+  // Initial load: handle deep-links from /db (?session=... or ?eventKey=...&title=...) or load Home
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    deepLinkHandledRef.current = true;
+
+    const params = readUrlDeepLinkParams();
+    if (params.session) {
+      openCloudSession(params.session);
+      return;
+    }
+
+    (async () => {
+      const loaded = await loadSessionsList();
+      if (loaded.unauthorized) return;
+      if (params.eventKey || params.deliveryId || params.invoiceId) {
+        const existing =
+          (params.deliveryId && loaded.sessions.find((s) => String(s.delivery_id || '') === params.deliveryId))
+          || (params.eventKey && loaded.sessions.find(
+            (s) => String(s.event_key || '') === params.eventKey
+              && String(s.booking_session_id || '') === params.bookingSessionId,
+          ))
+          || (!params.bookingSessionId && params.invoiceId && loaded.sessions.find(
+            (s) => String(s.invoice_id || '') === params.invoiceId && !String(s.booking_session_id || ''),
+          ))
+          || null;
+
+        if (existing?.id) {
+          await openCloudSession(existing.id);
+          return;
+        }
+        try {
+          setSessionLoading(true);
+          await createAndOpenCloudSession({
+            title: params.title || 'Untitled Event',
+            deliveryId: params.deliveryId || null,
+            clientId: params.clientId || null,
+            invoiceId: params.invoiceId || null,
+            eventKey: params.eventKey || null,
+            bookingSessionId: params.bookingSessionId || null,
+          });
+        } catch (err) {
+          setError(err?.message || 'Could not start edit session for this event.');
+          setWorkspaceMode('home');
+          writeSessionIdToUrl('');
+          setSessionLoading(false);
+        }
+      }
+    })();
+  }, [loadSessionsList, openCloudSession, createAndOpenCloudSession]);
+
+  const selectableDbEvents = useMemo(() => {
+    const out = [];
+    const seen = new Set();
+    for (const ev of readyEvents) {
+      const key = `ready:${ev.key || ev.event_key || ev.delivery_id || ev.title}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        optionKey: key,
+        title: ev.title || ev.client_name || 'Untitled Event',
+        event_date: ev.event_date || null,
+        session_label: ev.session_label || null,
+        delivery_id: ev.delivery_id || null,
+        client_id: ev.client_id || null,
+        invoice_id: ev.invoice_id || null,
+        event_key: ev.event_key || null,
+        booking_session_id: ev.booking_session_id || null,
+      });
+    }
+    for (const d of dbEvents) {
+      const key = `del:${d.id}`;
+      if (seen.has(key)) continue;
+      if (out.some((x) => x.delivery_id && String(x.delivery_id) === String(d.id))) continue;
+      seen.add(key);
+      out.push({
+        optionKey: key,
+        title: d.title || d.client_name || 'Untitled Event',
+        event_date: d.event_date || null,
+        session_label: null,
+        delivery_id: d.id,
+        client_id: d.client_id || null,
+        invoice_id: null,
+        event_key: d.event_key || null,
+        booking_session_id: null,
+      });
+    }
+    return out;
+  }, [readyEvents, dbEvents]);
+
+  const openNewSessionModal = (defaultKind = 'db') => {
+    const hasDbChoices = selectableDbEvents.length > 0;
+    const nextKind = defaultKind === 'db' && hasDbChoices ? 'db' : 'test';
+    setNewSessionKind(nextKind);
+    if (nextKind === 'db' && selectableDbEvents[0]) {
+      setSelectedDbEventKey(selectableDbEvents[0].optionKey);
+      setNewSessionTitle(selectableDbEvents[0].title);
+    } else {
+      setSelectedDbEventKey('');
+      setNewSessionTitle('');
+    }
+    setNewSessionOpen(true);
+  };
+
+  const handleStartReadyEvent = async (ev) => {
+    if (!ev || startingEventKey) return;
+    const key = ev.key || ev.event_key || ev.delivery_id || ev.title;
+    setStartingEventKey(key);
+    setError('');
+    try {
+      const created = await createAndOpenCloudSession({
+        title: ev.title || ev.client_name || 'Untitled Event',
+        deliveryId: ev.delivery_id || null,
+        clientId: ev.client_id || null,
+        invoiceId: ev.invoice_id || null,
+        eventKey: ev.event_key || null,
+        bookingSessionId: ev.booking_session_id || null,
+      });
+      if (created) showToast(`Started edits for "${created.title}"`);
+    } catch (err) {
+      setError(err?.message || 'Could not start edits for this event.');
+    } finally {
+      setStartingEventKey('');
+    }
+  };
 
   const handleCreateSession = async (e) => {
     e.preventDefault();
-    const title = newSessionTitle.trim();
-    if (!title || creatingSession) return;
+    if (creatingSession) return;
+    const chosenDb = newSessionKind === 'db'
+      ? selectableDbEvents.find((ev) => ev.optionKey === selectedDbEventKey) || null
+      : null;
+    const title = (newSessionTitle.trim() || chosenDb?.title || '').trim();
+    if (!title) return;
+
     setCreatingSession(true);
     setError('');
     try {
-      const res = await fetch('/api/cull-sessions-create', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title }),
+      const created = await createAndOpenCloudSession({
+        title,
+        deliveryId: chosenDb?.delivery_id || null,
+        clientId: chosenDb?.client_id || null,
+        invoiceId: chosenDb?.invoice_id || null,
+        eventKey: chosenDb?.event_key || null,
+        bookingSessionId: chosenDb?.booking_session_id || null,
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      const created = data.session;
       setNewSessionTitle('');
       setNewSessionOpen(false);
-      if (created?.id) {
-        await openCloudSession(created.id);
-        showToast(`Created event "${created.title}"`);
-      }
+      if (created) showToast(`Opened "${created.title}"`);
     } catch (err) {
       setError(err?.message || 'Could not create event session.');
     } finally {
@@ -285,8 +491,62 @@ export function EditPage() {
     }
   };
 
+  const handleConfirmDeleteSession = async () => {
+    if (!deleteTarget || deletingSession) return;
+    setDeletingSession(true);
+    setError('');
+    try {
+      const res = await fetch('/api/cull-sessions-delete', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: deleteTarget.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const deletedTitle = deleteTarget.title || 'session';
+      setDeleteTarget(null);
+      notifyDbRefresh('edit-delete');
+      await loadSessionsList();
+      showToast(`Deleted "${deletedTitle}" & freed R2 previews`);
+    } catch (err) {
+      setError(err?.message || 'Could not delete session.');
+    } finally {
+      setDeletingSession(false);
+    }
+  };
+
+  const handleRunR2Cleanup = async () => {
+    if (cleaningR2) return;
+    setCleaningR2(true);
+    setError('');
+    try {
+      const res = await fetch('/api/cull-cleanup', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ includeOrphans: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const expired = Number(data.clearedSessions || 0);
+      const orphans = Number(data.deletedOrphanKeys || 0);
+      const freed = Number(data.freedBytes || 0);
+      if (expired > 0) await loadSessionsList();
+      if (expired === 0 && orphans === 0) {
+        showToast('R2 storage is clean · 0 expired, 0 orphans');
+      } else {
+        showToast(`Cleaned R2 · ${expired} expired, ${orphans} orphans (${formatBytes(freed)} freed)`);
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not run R2 cleanup.');
+    } finally {
+      setCleaningR2(false);
+    }
+  };
+
   const handleBackToSessions = () => {
-    // Flush any pending timers safely
+    uploadAbortRef.current = true;
     for (const timer of saveTimersRef.current.values()) clearTimeout(timer);
     saveTimersRef.current.clear();
     revokeLocalObjectUrls(photosRef.current);
@@ -294,6 +554,7 @@ export function EditPage() {
     setPhotos([]);
     setActiveId(null);
     setSelectedIds(new Set());
+    setLoadProgress(null);
     setSyncStatus('idle');
     setWorkspaceMode('home');
     writeSessionIdToUrl('');
@@ -332,6 +593,7 @@ export function EditPage() {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       setSyncStatus('saved');
+      if (payload.status !== undefined) notifyDbRefresh('edit-flag');
     } catch (err) {
       setSyncStatus('error');
       setError(`Cloud save failed: ${err?.message || 'Network error'}`);
@@ -363,6 +625,7 @@ export function EditPage() {
         }
       }
       setSyncStatus('saved');
+      if (payload.status !== undefined) notifyDbRefresh('edit-flag');
     } catch (err) {
       setSyncStatus('error');
       setError(`Cloud batch save failed: ${err?.message || 'Network error'}`);
@@ -405,14 +668,12 @@ export function EditPage() {
     [visiblePhotos, photos, activeId],
   );
 
-  // Keep activeId synced when filter narrows the visible list
   useEffect(() => {
     if (visiblePhotos.length && !visiblePhotos.some((p) => p.id === activeId)) {
       setActiveId(visiblePhotos[0].id);
     }
   }, [visiblePhotos, activeId]);
 
-  // Auto-scroll active thumb into view in filmstrip
   useEffect(() => {
     if (viewMode !== 'single' || !activePhoto || !filmstripRef.current) return;
     const activeBtn = filmstripRef.current.querySelector(`[data-photo-id="${activePhoto.id}"]`);
@@ -421,8 +682,8 @@ export function EditPage() {
     }
   }, [activePhoto?.id, viewMode]);
 
-  // Cleanup WebGL, timers & object URLs on unmount
   useEffect(() => () => {
+    uploadAbortRef.current = true;
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     for (const timer of saveTimersRef.current.values()) clearTimeout(timer);
     saveTimersRef.current.clear();
@@ -433,7 +694,6 @@ export function EditPage() {
     revokeLocalObjectUrls(photosRef.current);
   }, [revokeLocalObjectUrls]);
 
-  // Load active photo proxy texture into WebGL renderer
   useEffect(() => {
     if (viewMode !== 'single' || !activePhoto?.proxyUrl || !canvasRef.current) return undefined;
     let cancelled = false;
@@ -462,13 +722,11 @@ export function EditPage() {
     };
   }, [activePhoto?.id, activePhoto?.proxyUrl, viewMode]);
 
-  // Re-render WebGL instantly on slider change or Before/After toggle
   useEffect(() => {
     if (viewMode !== 'single' || !activePhoto || !rendererRef.current) return;
     rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
   }, [activePhoto?.settings, showOriginal, viewMode]);
 
-  // Reset WebGL renderer when switching to Grid or Home (canvas unmounts)
   useEffect(() => {
     if ((viewMode === 'grid' || workspaceMode === 'home') && rendererRef.current) {
       rendererRef.current.destroy();
@@ -486,19 +744,47 @@ export function EditPage() {
 
     rawFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     setError('');
+    uploadAbortRef.current = false;
 
-    // Cloud Session Upload mode
+    // Cloud Session Upload mode (incremental & duplicate-safe for 500+ photo batches)
     if (workspaceMode === 'cloud' && activeSession?.id) {
       const sessionId = activeSession.id;
+      const existingNames = new Set(
+        photosRef.current
+          .filter((p) => p.hasPreview)
+          .map((p) => normalizeFileKey(p.name)),
+      );
+
+      const toUpload = [];
+      let skippedCount = 0;
+      for (const file of rawFiles) {
+        registerLocalFile(file);
+        if (existingNames.has(normalizeFileKey(file.name))) {
+          skippedCount += 1;
+        } else {
+          toUpload.push(file);
+        }
+      }
+      setRelinkVersion((v) => v + 1);
+
+      if (!toUpload.length) {
+        showToast(`All ${skippedCount} photos already in Cloud (originals relinked)`);
+        return;
+      }
+
       const baseOrder = photosRef.current.length;
-      setLoadProgress({ done: 0, total: rawFiles.length, label: 'Uploading WebP to Cloud' });
+      setLoadProgress({
+        done: 0,
+        total: toUpload.length,
+        skipped: skippedCount,
+        label: 'Uploading WebP',
+      });
 
       let cursor = 0;
       let done = 0;
       let uploadedCount = 0;
 
       const uploadOne = async (file, order) => {
-        registerLocalFile(file);
         const processed = await processCullUploadFile(file);
         const cleanName = cleanCullFilename(file.name);
         const form = new FormData();
@@ -524,10 +810,10 @@ export function EditPage() {
       };
 
       const worker = async () => {
-        while (cursor < rawFiles.length) {
+        while (cursor < toUpload.length && !uploadAbortRef.current) {
           const idx = cursor;
           cursor += 1;
-          const file = rawFiles[idx];
+          const file = toUpload[idx];
           try {
             const item = await uploadOne(file, baseOrder + idx);
             if (item) {
@@ -544,31 +830,48 @@ export function EditPage() {
               setActiveId((prev) => prev || item.id);
             }
           } catch (err) {
-            setError(`Upload failed for ${file.name}: ${err?.message || 'Error'}`);
+            if (!uploadAbortRef.current) {
+              setError(`Upload failed for ${file.name}: ${err?.message || 'Error'}`);
+            }
           } finally {
             done += 1;
-            setLoadProgress({ done, total: rawFiles.length, label: 'Uploading WebP to Cloud' });
+            setLoadProgress({
+              done,
+              total: toUpload.length,
+              skipped: skippedCount,
+              label: 'Uploading WebP',
+            });
           }
         }
       };
 
       await Promise.all(
-        Array.from({ length: Math.min(UPLOAD_CONCURRENCY, rawFiles.length) }, () => worker()),
+        Array.from({ length: Math.min(UPLOAD_CONCURRENCY, toUpload.length) }, () => worker()),
       );
+      const wasAborted = uploadAbortRef.current;
       setLoadProgress(null);
       setRelinkVersion((v) => v + 1);
       if (uploadedCount > 0) {
         setSyncStatus('saved');
-        showToast(`Uploaded ${uploadedCount} WebP ${uploadedCount === 1 ? 'preview' : 'previews'} to Cloud`);
+        notifyDbRefresh('edit-upload');
+        const skipNote = skippedCount > 0 ? ` (${skippedCount} existing skipped)` : '';
+        showToast(
+          wasAborted
+            ? `Paused · Uploaded ${uploadedCount} of ${toUpload.length} photos${skipNote}`
+            : `Uploaded ${uploadedCount} WebP ${uploadedCount === 1 ? 'preview' : 'previews'}${skipNote}`,
+        );
+      } else if (wasAborted) {
+        showToast('Upload stopped');
       }
       return;
     }
 
     // Quick Local (RAM-only) mode
-    setLoadProgress({ done: 0, total: rawFiles.length, label: 'Loading local photos' });
+    setLoadProgress({ done: 0, total: rawFiles.length, skipped: 0, label: 'Loading local' });
     let loadedCount = 0;
 
     for (let i = 0; i < rawFiles.length; i += 1) {
+      if (uploadAbortRef.current) break;
       const file = rawFiles[i];
       try {
         registerLocalFile(file);
@@ -598,7 +901,7 @@ export function EditPage() {
       } catch (err) {
         setError(`Could not decode ${file.name}: ${err?.message || 'Unsupported image'}`);
       }
-      setLoadProgress({ done: i + 1, total: rawFiles.length, label: 'Loading local photos' });
+      setLoadProgress({ done: i + 1, total: rawFiles.length, skipped: 0, label: 'Loading local' });
     }
 
     setLoadProgress(null);
@@ -621,7 +924,6 @@ export function EditPage() {
     }
     setRelinkVersion((v) => v + 1);
 
-    // Count how many current photos now have a linked original
     let linkedCount = 0;
     for (const p of photosRef.current) {
       if (findLinkedLocalFile(p)) linkedCount += 1;
@@ -748,14 +1050,14 @@ export function EditPage() {
     }
   }, [visiblePhotos, activePhoto?.id]);
 
-  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
       if (workspaceMode === 'home') return;
-      if (exportOpen || newSessionOpen) {
+      if (exportOpen || newSessionOpen || deleteTarget) {
         if (e.key === 'Escape') {
           setExportOpen(false);
           setNewSessionOpen(false);
+          setDeleteTarget(null);
         }
         return;
       }
@@ -816,6 +1118,7 @@ export function EditPage() {
     workspaceMode,
     exportOpen,
     newSessionOpen,
+    deleteTarget,
     handleCopySettings,
     handlePasteSettings,
     stepPhoto,
@@ -849,14 +1152,13 @@ export function EditPage() {
     lastClickedIdRef.current = id;
   };
 
-  // Supports 1 .xmp preset, multiple .xmp sidecars, OR 1+ .zip archives containing .xmp files
   const handleImportXmpFiles = async (e) => {
     const pickedFiles = Array.from(e.target.files || []);
     e.target.value = '';
     if (!pickedFiles.length || !photos.length) return;
 
     try {
-      const xmpEntries = []; // { name, text }
+      const xmpEntries = [];
       let cameFromZip = false;
 
       for (const f of pickedFiles) {
@@ -876,7 +1178,6 @@ export function EditPage() {
         return;
       }
 
-      // Single standalone .xmp file -> preset mode (or exact match)
       if (!cameFromZip && xmpEntries.length === 1) {
         const entry = xmpEntries[0];
         const { settings, rating } = parseXmpToEditSettings(entry.text);
@@ -907,7 +1208,6 @@ export function EditPage() {
         return;
       }
 
-      // Multi-file or ZIP sidecar import: auto-match each .xmp by filename
       const parsedByBase = new Map();
       for (const entry of xmpEntries) {
         parsedByBase.set(stripFileExtension(entry.name).toLowerCase(), parseXmpToEditSettings(entry.text));
@@ -981,7 +1281,6 @@ export function EditPage() {
     return photos;
   }, [exportScope, photos, activePhoto, selectedIds]);
 
-  // Check which target photos have local full-res originals linked (ignores rejected/unselected photos!)
   const missingLocalOriginals = useMemo(() => {
     void relinkVersion;
     if (exportFormat !== 'jpeg') return [];
@@ -1000,7 +1299,6 @@ export function EditPage() {
       }
       return localFile;
     }
-    // WebP export: prefer local file if already in memory, otherwise fetch Cloud R2 WebP proxy directly!
     if (localFile) return localFile;
     if (!item.proxyUrl) throw new Error(`Cloud preview unavailable for "${item.name}".`);
     const res = await fetch(item.proxyUrl, { credentials: 'include' });
@@ -1103,7 +1401,6 @@ export function EditPage() {
   const activeHsl = activeSettings.hsl?.[activeHslChannel] || { h: 0, s: 0, l: 0 };
   const activeChannelMeta = HSL_CHANNELS.find((c) => c.key === activeHslChannel) || HSL_CHANNELS[1];
 
-  // Shared hidden file inputs
   const hiddenInputs = (
     <>
       <input
@@ -1151,20 +1448,31 @@ export function EditPage() {
     </>
   );
 
-  // Cloud Sessions Home View
+  // Cloud Event Sessions Home View
   if (workspaceMode === 'home') {
     return (
       <div className="edit-app">
         {hiddenInputs}
         <header className="edit-topbar">
           <div className="edit-topbar-left">
-            <a className="edit-btn edit-btn-ghost" href="/cull">← Cull</a>
+            <a className="edit-btn edit-btn-ghost" href="/db/">← /db</a>
             <div className="edit-brand">
               <span className="edit-brand-title">StarShots Editor</span>
-              <span className="edit-brand-sub">Cloud Smart-Preview Studio · WebP Cloud + Local Full-Res Export</span>
+              <span className="edit-brand-sub">Event Folders · WebP Cloud + Full-Res Relink Export</span>
             </div>
           </div>
           <div className="edit-topbar-right">
+            {!authRequired ? (
+              <button
+                type="button"
+                className="edit-btn edit-btn-ghost edit-hide-sm"
+                disabled={cleaningR2}
+                onClick={handleRunR2Cleanup}
+                title="Remove expired previews & orphan files from R2"
+              >
+                {cleaningR2 ? 'Cleaning…' : 'Clean R2'}
+              </button>
+            ) : null}
             <button
               type="button"
               className="edit-btn edit-btn-ghost"
@@ -1176,12 +1484,12 @@ export function EditPage() {
               <button
                 type="button"
                 className="edit-btn edit-btn-primary"
-                onClick={() => setNewSessionOpen(true)}
+                onClick={() => openNewSessionModal('db')}
               >
-                + New Event
+                + New Event / Test
               </button>
             ) : (
-              <a className="edit-btn edit-btn-primary" href="/admin">Sign In</a>
+              <a className="edit-btn edit-btn-primary" href="/db/">Sign In</a>
             )}
           </div>
         </header>
@@ -1199,74 +1507,146 @@ export function EditPage() {
               <div>
                 <h1>Event Sessions</h1>
                 <p>
-                  Lightweight WebP previews sync to R2 &amp; all sliders/culls auto-save to Supabase.
-                  Close or refresh anytime — relink your local JPEG folder only when exporting full-res.
+                  Pick an event folder to continue culling, editing, or uploading more batches (duplicates auto-skip).
+                  All previews sync to R2 and every slider auto-saves to Supabase.
                 </p>
               </div>
               <div className="edit-home-actions">
                 {!authRequired ? (
-                  <button
-                    type="button"
-                    className="edit-btn edit-btn-primary"
-                    onClick={() => setNewSessionOpen(true)}
-                  >
-                    + New Event
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="edit-btn edit-btn-primary"
+                      onClick={() => openNewSessionModal('db')}
+                    >
+                      + From /db Event
+                    </button>
+                    <button
+                      type="button"
+                      className="edit-btn edit-btn-soft"
+                      onClick={() => openNewSessionModal('test')}
+                    >
+                      + Test Folder
+                    </button>
+                  </>
                 ) : null}
-                <button
-                  type="button"
-                  className="edit-btn edit-btn-soft"
-                  onClick={handleStartQuickLocal}
-                >
-                  Quick Local (No Cloud)
-                </button>
               </div>
             </div>
 
             {authRequired ? (
               <div className="edit-home-card is-notice">
-                <strong>Admin sign-in required for Cloud Sessions.</strong>
-                <span>Sign in via Admin to sync sessions across refreshes, or use Quick Local mode for RAM-only editing.</span>
-                <a className="edit-btn edit-btn-primary" href="/admin">Open Admin Login</a>
+                <strong>Admin sign-in required for Cloud Event Sessions.</strong>
+                <span>Sign in via /db to sync sessions across devices and refreshes, or use Quick Local mode for RAM-only editing.</span>
+                <a className="edit-btn edit-btn-primary" href="/db/">Open /db Login</a>
               </div>
             ) : sessionsLoading ? (
-              <div className="edit-home-empty">Loading cloud sessions…</div>
-            ) : !sessions.length ? (
-              <div className="edit-home-empty">
-                <p>No cloud event sessions yet. Create your first event to start culling &amp; editing.</p>
-                <button
-                  type="button"
-                  className="edit-btn edit-btn-primary"
-                  onClick={() => setNewSessionOpen(true)}
-                >
-                  + Create First Event
-                </button>
-              </div>
+              <div className="edit-home-empty">Loading cloud event sessions…</div>
             ) : (
-              <div className="edit-session-grid">
-                {sessions.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="edit-session-card"
-                    onClick={() => openCloudSession(s.id)}
-                  >
-                    <div className="edit-session-top">
-                      <span className="edit-session-title">{s.title || 'Untitled Event'}</span>
-                      <span className="edit-session-date">{formatShortDate(s.updated_at || s.created_at)}</span>
+              <>
+                <section className="edit-home-section">
+                  <div className="edit-section-head">
+                    <h2>Active Folders ({sessions.length})</h2>
+                  </div>
+                  {!sessions.length ? (
+                    <div className="edit-home-empty">
+                      <p>No active edit folders yet. Start an event from /db below or create a Test folder.</p>
+                      <button
+                        type="button"
+                        className="edit-btn edit-btn-primary"
+                        onClick={() => openNewSessionModal(selectableDbEvents.length ? 'db' : 'test')}
+                      >
+                        + Create First Folder
+                      </button>
                     </div>
-                    <div className="edit-session-stats">
-                      <span>{s.total_count ?? s.photo_count ?? 0} photos</span>
-                      {Number(s.picked_count || 0) > 0 ? (
-                        <span className="is-picked">{s.picked_count} picked</span>
-                      ) : null}
-                      {Number(s.rejected_count || 0) > 0 ? (
-                        <span className="is-rejected">{s.rejected_count} rejected</span>
-                      ) : null}
+                  ) : (
+                    <div className="edit-session-grid">
+                      {sessions.map((s) => {
+                        const total = Number(s.total || 0);
+                        const picked = Number(s.picked || 0);
+                        const rejected = Number(s.rejected || 0);
+                        const bytes = Number(s.bytes || 0);
+                        const linked = isLinkedDbSession(s);
+                        return (
+                          <div
+                            key={s.id}
+                            className="edit-session-card"
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openCloudSession(s.id)}
+                            onKeyDown={(ev) => {
+                              if (ev.key === 'Enter' || ev.key === ' ') {
+                                ev.preventDefault();
+                                openCloudSession(s.id);
+                              }
+                            }}
+                          >
+                            <div className="edit-session-top">
+                              <span className="edit-session-title">{s.title || 'Untitled Event'}</span>
+                              <button
+                                type="button"
+                                className="edit-session-del"
+                                title="Delete session & R2 previews"
+                                aria-label={`Delete ${s.title || 'session'}`}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  setDeleteTarget(s);
+                                }}
+                              >
+                                ×
+                              </button>
+                            </div>
+                            <div className="edit-session-badges">
+                              <span className={`edit-kind-pill ${linked ? 'is-db' : 'is-test'}`}>
+                                {linked ? '/db Event' : 'Test Folder'}
+                              </span>
+                              <span className="edit-session-date">{formatShortDate(s.updated_at || s.created_at)}</span>
+                            </div>
+                            <div className="edit-session-stats">
+                              <span>{total} {total === 1 ? 'photo' : 'photos'}</span>
+                              {picked > 0 ? <span className="is-picked">{picked} picked</span> : null}
+                              {rejected > 0 ? <span className="is-rejected">{rejected} rejected</span> : null}
+                              {bytes > 0 ? <span className="edit-session-bytes">{formatBytes(bytes)}</span> : null}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  </button>
-                ))}
-              </div>
+                  )}
+                </section>
+
+                {readyEvents.length > 0 ? (
+                  <section className="edit-home-section">
+                    <div className="edit-section-head">
+                      <h2>Ready from /db ({readyEvents.length})</h2>
+                      <span className="edit-section-sub">Bookings without an edit folder yet — click Start Edits to begin</span>
+                    </div>
+                    <div className="edit-ready-grid">
+                      {readyEvents.slice(0, 12).map((ev) => {
+                        const evKey = ev.key || ev.event_key || ev.delivery_id || ev.title;
+                        const busy = startingEventKey === evKey;
+                        return (
+                          <div key={evKey} className="edit-ready-card">
+                            <div className="edit-ready-meta">
+                              <span className="edit-ready-title">{ev.title || ev.client_name || 'Untitled Event'}</span>
+                              <span className="edit-ready-sub">
+                                {[ev.event_date ? formatShortDate(ev.event_date) : '', ev.session_label || ''].filter(Boolean).join(' · ') || 'Event in /db'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="edit-btn edit-btn-soft"
+                              disabled={Boolean(startingEventKey)}
+                              onClick={() => handleStartReadyEvent(ev)}
+                            >
+                              {busy ? 'Opening…' : 'Start Edits'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null}
+              </>
             )}
           </div>
         </main>
@@ -1275,20 +1655,73 @@ export function EditPage() {
           <div className="edit-modal-backdrop" onClick={() => setNewSessionOpen(false)}>
             <form className="edit-modal" onClick={(e) => e.stopPropagation()} onSubmit={handleCreateSession}>
               <div className="edit-modal-head">
-                <h2>New Event Session</h2>
+                <h2>New Edit Folder</h2>
                 <button type="button" className="edit-banner-close" onClick={() => setNewSessionOpen(false)}>×</button>
               </div>
               <div className="edit-modal-body">
+                <div className="edit-scope-row">
+                  <button
+                    type="button"
+                    className={`edit-chip ${newSessionKind === 'db' ? 'is-active' : ''}`}
+                    disabled={!selectableDbEvents.length}
+                    onClick={() => {
+                      setNewSessionKind('db');
+                      if (!selectedDbEventKey && selectableDbEvents[0]) {
+                        setSelectedDbEventKey(selectableDbEvents[0].optionKey);
+                        setNewSessionTitle(selectableDbEvents[0].title);
+                      }
+                    }}
+                  >
+                    Link /db Event ({selectableDbEvents.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`edit-chip ${newSessionKind === 'test' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setNewSessionKind('test');
+                      setSelectedDbEventKey('');
+                      setNewSessionTitle('');
+                    }}
+                  >
+                    Test / Standalone Folder
+                  </button>
+                </div>
+
+                {newSessionKind === 'db' ? (
+                  <div className="edit-field">
+                    <label htmlFor="edit-db-event-select">Select Event from /db</label>
+                    <select
+                      id="edit-db-event-select"
+                      className="edit-input"
+                      value={selectedDbEventKey}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedDbEventKey(val);
+                        const found = selectableDbEvents.find((ev) => ev.optionKey === val);
+                        if (found) setNewSessionTitle(found.title);
+                      }}
+                    >
+                      {selectableDbEvents.map((ev) => (
+                        <option key={ev.optionKey} value={ev.optionKey}>
+                          {ev.title}{ev.event_date ? ` (${ev.event_date})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+
                 <div className="edit-field">
-                  <label htmlFor="edit-new-session-title">Event Name</label>
+                  <label htmlFor="edit-new-session-title">
+                    {newSessionKind === 'db' ? 'Folder Name' : 'Test / Standalone Name'}
+                  </label>
                   <input
                     id="edit-new-session-title"
                     type="text"
                     className="edit-input"
-                    placeholder="e.g. Lyra 1st Birthday"
+                    placeholder={newSessionKind === 'db' ? 'e.g. Lyra 1st Birthday' : 'e.g. Test Shoot — 50 Photos'}
                     value={newSessionTitle}
                     onChange={(e) => setNewSessionTitle(e.target.value)}
-                    autoFocus
+                    autoFocus={newSessionKind === 'test'}
                   />
                 </div>
               </div>
@@ -1301,10 +1734,45 @@ export function EditPage() {
                   className="edit-btn edit-btn-primary"
                   disabled={!newSessionTitle.trim() || creatingSession}
                 >
-                  {creatingSession ? 'Creating…' : 'Create & Open'}
+                  {creatingSession ? 'Opening…' : 'Start Edits'}
                 </button>
               </div>
             </form>
+          </div>
+        ) : null}
+
+        {deleteTarget ? (
+          <div className="edit-modal-backdrop" onClick={() => !deletingSession && setDeleteTarget(null)}>
+            <div className="edit-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="edit-modal-head">
+                <h2>Delete Edit Folder?</h2>
+                <button type="button" className="edit-banner-close" onClick={() => !deletingSession && setDeleteTarget(null)}>×</button>
+              </div>
+              <div className="edit-modal-body">
+                <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--edit-muted)', lineHeight: 1.5 }}>
+                  This will delete <strong style={{ color: 'var(--edit-text)' }}>{deleteTarget.title}</strong>,
+                  all saved slider edits, and its R2 WebP previews. Your local original JPEGs on MatePad are untouched.
+                </p>
+              </div>
+              <div className="edit-modal-foot">
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-ghost"
+                  disabled={deletingSession}
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-danger"
+                  disabled={deletingSession}
+                  onClick={handleConfirmDeleteSession}
+                >
+                  {deletingSession ? 'Deleting…' : 'Delete Folder'}
+                </button>
+              </div>
+            </div>
           </div>
         ) : null}
 
@@ -1320,7 +1788,7 @@ export function EditPage() {
       <header className="edit-topbar">
         <div className="edit-topbar-left">
           <button type="button" className="edit-btn edit-btn-ghost" onClick={handleBackToSessions}>
-            ← Sessions
+            ← Events
           </button>
           <div className="edit-brand">
             <div className="edit-brand-row">
@@ -1341,34 +1809,46 @@ export function EditPage() {
             </div>
             <span className="edit-brand-sub">
               {loadProgress
-                ? `${loadProgress.label} ${loadProgress.done} / ${loadProgress.total}…`
+                ? `${loadProgress.label} ${loadProgress.done} / ${loadProgress.total}${loadProgress.skipped ? ` (${loadProgress.skipped} skipped)` : ''}…`
                 : sessionLoading
-                  ? 'Loading session from Cloud…'
+                  ? 'Loading event from Cloud…'
                   : activePhoto
                     ? `${activePhoto.name}${activePhoto.width ? ` · ${activePhoto.width}×${activePhoto.height}` : ''}${activePhoto.proxyBytes ? ` (WebP ${formatBytes(activePhoto.proxyBytes)})` : ''}`
                     : activeSession
-                      ? 'Upload JPEG photos — lightweight WebP previews sync to R2'
+                      ? 'Upload JPEG batches (100–200 at a time or whole folder; duplicates auto-skip)'
                       : 'Local WebGL Editor · WebP Preview → JPEG Fine Export'}
             </span>
           </div>
         </div>
         <div className="edit-topbar-right">
-          <button
-            type="button"
-            className="edit-btn edit-btn-ghost"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={Boolean(exportState) || Boolean(loadProgress)}
-          >
-            + Photos
-          </button>
-          <button
-            type="button"
-            className="edit-btn edit-btn-ghost edit-hide-sm"
-            onClick={() => folderInputRef.current?.click()}
-            disabled={Boolean(exportState) || Boolean(loadProgress)}
-          >
-            + Folder
-          </button>
+          {loadProgress ? (
+            <button
+              type="button"
+              className="edit-btn edit-btn-danger"
+              onClick={() => { uploadAbortRef.current = true; }}
+            >
+              Stop Upload
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="edit-btn edit-btn-ghost"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={Boolean(exportState)}
+              >
+                + Photos
+              </button>
+              <button
+                type="button"
+                className="edit-btn edit-btn-ghost edit-hide-sm"
+                onClick={() => folderInputRef.current?.click()}
+                disabled={Boolean(exportState)}
+              >
+                + Folder
+              </button>
+            </>
+          )}
           {photos.length > 0 ? (
             <>
               <button
@@ -1405,7 +1885,7 @@ export function EditPage() {
       {sessionLoading ? (
         <main className="edit-empty">
           <div className="edit-empty-card">
-            <h1>Loading Session…</h1>
+            <h1>Loading Event…</h1>
             <p>Fetching cloud previews, flags, ratings, and saved WebGL slider settings.</p>
           </div>
         </main>
@@ -1415,7 +1895,7 @@ export function EditPage() {
             <h1>{activeSession ? activeSession.title : 'Quick Local Editor'}</h1>
             <p>
               {activeSession
-                ? 'Select JPEG photos or a folder from your MatePad. Lightweight WebP previews upload to Cloud R2 (~150 KB each) and every cull, rating, and slider auto-saves to Supabase.'
+                ? 'Select JPEG photos (in batches of 100–200 or the whole folder). Lightweight WebP previews upload to Cloud R2 (~150 KB each), duplicates auto-skip on future imports, and every edit auto-saves to Supabase.'
                 : 'Load local JPEG files from your MatePad for instant RAM-only WebGL editing (not saved to Cloud).'}
             </p>
             <div className="edit-empty-actions">
@@ -1975,7 +2455,6 @@ export function EditPage() {
                 </div>
               </div>
 
-              {/* Smart Preview Relink Status Box */}
               {exportFormat === 'webp' ? (
                 <div className="edit-relink-box is-ok">
                   <strong>Cloud Smart-Preview Ready</strong>
