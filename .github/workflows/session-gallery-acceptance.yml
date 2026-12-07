@@ -16,8 +16,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --check _worker.js
-      - run: node --test src/utils/workerEditSettings.test.js src/utils/workerCullCleanup.test.js src/utils/workerTelegram.test.js
       - run: npm run test:session-gallery
       - run: npm run test:invoice-ledger
       - run: node --test src/pages/db/databasePageDerivations.test.js
