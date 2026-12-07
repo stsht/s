@@ -881,3 +881,222 @@ html, body, #root {
     border-top: 1px solid var(--edit-border);
   }
 }
+
+/* Cloud Event Sessions Home & Smart-Preview Relink */
+.edit-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.edit-sync-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--edit-muted);
+}
+
+.edit-sync-pill.is-saved {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.edit-sync-pill.is-saving {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+.edit-sync-pill.is-error {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.edit-home {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 20px 40px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.edit-home-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.edit-home-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.edit-home-head h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.edit-home-head p {
+  margin: 0;
+  max-width: 560px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--edit-muted);
+}
+
+.edit-home-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.edit-home-card.is-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--edit-surface);
+  border: 1px solid var(--edit-border);
+  font-size: 13.5px;
+}
+
+.edit-home-card.is-notice span {
+  color: var(--edit-muted);
+}
+
+.edit-home-empty {
+  padding: 40px 20px;
+  border-radius: 14px;
+  background: var(--edit-surface);
+  border: 1px dashed var(--edit-border);
+  text-align: center;
+  color: var(--edit-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.edit-session-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.edit-session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--edit-surface);
+  border: 1px solid var(--edit-border);
+  color: var(--edit-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.edit-session-card:hover {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: var(--edit-surface-2);
+}
+
+.edit-session-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.edit-session-title {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edit-session-date {
+  font-size: 11px;
+  color: var(--edit-muted);
+  flex-shrink: 0;
+}
+
+.edit-session-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--edit-muted);
+}
+
+.edit-session-stats .is-picked {
+  color: #86efac;
+}
+
+.edit-session-stats .is-rejected {
+  color: #fca5a5;
+}
+
+.edit-relink-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 1px solid var(--edit-border);
+}
+
+.edit-relink-box.is-ok {
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #bbf7d0;
+}
+
+.edit-relink-box.is-ok span {
+  color: #86efac;
+  opacity: 0.9;
+}
+
+.edit-relink-box.is-warn {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+.edit-relink-box.is-warn span {
+  color: #fcd34d;
+  opacity: 0.92;
+}
+
+.edit-relink-missing-list {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #fef3c7;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 6px 8px;
+  border-radius: 6px;
+  word-break: break-word;
+}
+
+.edit-relink-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}

@@ -10,14 +10,25 @@ import {
 } from '../../utils/webglPhotoEngine.js';
 import {
   buildXmpFromEditSettings,
+  extractXmpFilesFromZip,
   formatSequentialExportName,
   parseXmpToEditSettings,
 } from '../../utils/xmpPreset.js';
-import { buildZipArchive, formatBytes } from '../../utils/cullMedia.js';
+import {
+  buildZipArchive,
+  cleanCullFilename,
+  formatBytes,
+  processCullUploadFile,
+} from '../../utils/cullMedia.js';
 import { LrSlider } from './LrSlider.jsx';
 
 const EXPORT_CHUNK_SIZE = 50;
+const UPLOAD_CONCURRENCY = 2;
+const EDIT_SAVE_DEBOUNCE_MS = 550;
+
 const stripFileExtension = (name = '') => String(name).replace(/\.[^.]+$/, '');
+const normalizeFileKey = (name = '') => cleanCullFilename(name).toLowerCase();
+const normalizeBaseKey = (name = '') => stripFileExtension(cleanCullFilename(name)).toLowerCase();
 
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -36,7 +47,67 @@ function guessRenamePrefix(filename = '') {
   return match ? match[1] : 'IMG-';
 }
 
+function formatShortDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function mapCloudPhotoToState(row) {
+  return {
+    id: String(row.id),
+    cloudId: String(row.id),
+    file: null,
+    name: String(row.filename || 'photo.jpg'),
+    size: Number(row.bytes || 0),
+    width: 0,
+    height: 0,
+    proxyUrl: row.imageUrl || null,
+    thumbUrl: row.thumbUrl || row.imageUrl || null,
+    proxyBytes: Number(row.bytes || 0),
+    hasPreview: Boolean(row.hasPreview && row.imageUrl),
+    flag: row.status === 'picked' || row.status === 'rejected' ? row.status : 'unflagged',
+    rating: Number.isFinite(Number(row.rating)) ? Number(row.rating) : 0,
+    settings: cloneEditSettings(row.edit_settings),
+    isCloud: true,
+  };
+}
+
+function readSessionIdFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return String(params.get('session') || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function writeSessionIdToUrl(sessionId) {
+  try {
+    const url = new URL(window.location.href);
+    if (sessionId) url.searchParams.set('session', sessionId);
+    else url.searchParams.delete('session');
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // ignore history errors
+  }
+}
+
 export function EditPage() {
+  // Workspace / Cloud Session state
+  const [workspaceMode, setWorkspaceMode] = useState(() => (readSessionIdFromUrl() ? 'cloud' : 'home')); // 'home' | 'cloud' | 'local'
+  const [sessions, setSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [activeSession, setActiveSession] = useState(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [newSessionTitle, setNewSessionTitle] = useState('');
+  const [creatingSession, setCreatingSession] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+
+  // Editor state
   const [photos, setPhotos] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [viewMode, setViewMode] = useState('single'); // 'single' | 'grid'
@@ -46,7 +117,7 @@ export function EditPage() {
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
   const [showOriginal, setShowOriginal] = useState(false);
   const [copiedSettings, setCopiedSettings] = useState(null);
-  const [loadProgress, setLoadProgress] = useState(null); // { done, total }
+  const [loadProgress, setLoadProgress] = useState(null); // { done, total, label }
   const [exportOpen, setExportOpen] = useState(false);
   const [exportScope, setExportScope] = useState('all'); // 'active' | 'picked' | 'selected' | 'all'
   const [useSequentialRename, setUseSequentialRename] = useState(false);
@@ -57,25 +128,258 @@ export function EditPage() {
   const [exportMaxEdge, setExportMaxEdge] = useState(0); // 0 = Original, 1200, 1600, 2048
   const [exportQuality, setExportQuality] = useState(0.9);
   const [exportState, setExportState] = useState(null); // { done, total, part }
+  const [relinkVersion, setRelinkVersion] = useState(0);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
 
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
   const xmpInputRef = useRef(null);
+  const relinkFolderInputRef = useRef(null);
+  const relinkFilesInputRef = useRef(null);
   const canvasRef = useRef(null);
   const rendererRef = useRef(null);
   const filmstripRef = useRef(null);
   const lastClickedIdRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const saveTimersRef = useRef(new Map()); // photoId -> timeoutId
+  const localFilesRef = useRef(new Map()); // normalized key -> original File
   const photosRef = useRef([]);
   photosRef.current = photos;
+  const activeSessionRef = useRef(null);
+  activeSessionRef.current = activeSession;
 
   const showToast = useCallback((msg) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(''), 2600);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2800);
   }, []);
+
+  const registerLocalFile = useCallback((file) => {
+    if (!file || !file.name) return;
+    localFilesRef.current.set(normalizeFileKey(file.name), file);
+    localFilesRef.current.set(normalizeBaseKey(file.name), file);
+  }, []);
+
+  const findLinkedLocalFile = useCallback((photo) => {
+    if (!photo) return null;
+    if (photo.file) return photo.file;
+    const byExact = localFilesRef.current.get(normalizeFileKey(photo.name));
+    if (byExact) return byExact;
+    return localFilesRef.current.get(normalizeBaseKey(photo.name)) || null;
+  }, []);
+
+  const revokeLocalObjectUrls = useCallback((list) => {
+    for (const p of list || []) {
+      if (!p.isCloud) {
+        if (p.proxyUrl && p.proxyUrl.startsWith('blob:')) URL.revokeObjectURL(p.proxyUrl);
+        if (p.thumbUrl && p.thumbUrl !== p.proxyUrl && p.thumbUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(p.thumbUrl);
+        }
+      }
+    }
+  }, []);
+
+  const loadSessionsList = useCallback(async () => {
+    setSessionsLoading(true);
+    setError('');
+    try {
+      const res = await fetch('/api/cull-sessions', { credentials: 'include' });
+      if (res.status === 401) {
+        setAuthRequired(true);
+        setSessions([]);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setAuthRequired(false);
+      setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+    } catch (err) {
+      setError(err?.message || 'Could not load cloud sessions.');
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  const openCloudSession = useCallback(async (sessionId) => {
+    const cleanId = String(sessionId || '').trim();
+    if (!cleanId) return;
+    setSessionLoading(true);
+    setError('');
+    setWorkspaceMode('cloud');
+    writeSessionIdToUrl(cleanId);
+
+    try {
+      const res = await fetch(`/api/cull-photos?sessionId=${encodeURIComponent(cleanId)}`, {
+        credentials: 'include',
+      });
+      if (res.status === 401) {
+        setAuthRequired(true);
+        setWorkspaceMode('home');
+        writeSessionIdToUrl('');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      revokeLocalObjectUrls(photosRef.current);
+      const mapped = (Array.isArray(data.photos) ? data.photos : []).map(mapCloudPhotoToState);
+      setActiveSession(data.session || { id: cleanId, title: 'Event Session' });
+      setPhotos(mapped);
+      setActiveId(mapped[0]?.id || null);
+      setSelectedIds(new Set());
+      setFilterMode('all');
+      setViewMode('single');
+      setSyncStatus('saved');
+      if (mapped.length > 0) {
+        setRenamePrefix(guessRenamePrefix(mapped[0].name));
+      }
+      if (data.editMigrationMissing) {
+        setError('Cloud edit_settings column is not migrated yet. Edits will stay local until migration runs.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not open cloud session.');
+      setWorkspaceMode('home');
+      writeSessionIdToUrl('');
+    } finally {
+      setSessionLoading(false);
+    }
+  }, [revokeLocalObjectUrls]);
+
+  // Initial load: open URL ?session=<id> if present, otherwise load sessions list
+  useEffect(() => {
+    const initialSessionId = readSessionIdFromUrl();
+    if (initialSessionId) {
+      openCloudSession(initialSessionId);
+    } else {
+      loadSessionsList();
+    }
+  }, [openCloudSession, loadSessionsList]);
+
+  const handleCreateSession = async (e) => {
+    e.preventDefault();
+    const title = newSessionTitle.trim();
+    if (!title || creatingSession) return;
+    setCreatingSession(true);
+    setError('');
+    try {
+      const res = await fetch('/api/cull-sessions-create', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const created = data.session;
+      setNewSessionTitle('');
+      setNewSessionOpen(false);
+      if (created?.id) {
+        await openCloudSession(created.id);
+        showToast(`Created event "${created.title}"`);
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not create event session.');
+    } finally {
+      setCreatingSession(false);
+    }
+  };
+
+  const handleBackToSessions = () => {
+    // Flush any pending timers safely
+    for (const timer of saveTimersRef.current.values()) clearTimeout(timer);
+    saveTimersRef.current.clear();
+    revokeLocalObjectUrls(photosRef.current);
+    setActiveSession(null);
+    setPhotos([]);
+    setActiveId(null);
+    setSelectedIds(new Set());
+    setSyncStatus('idle');
+    setWorkspaceMode('home');
+    writeSessionIdToUrl('');
+    loadSessionsList();
+  };
+
+  const handleStartQuickLocal = () => {
+    revokeLocalObjectUrls(photosRef.current);
+    setActiveSession(null);
+    setPhotos([]);
+    setActiveId(null);
+    setSelectedIds(new Set());
+    setSyncStatus('idle');
+    setWorkspaceMode('local');
+    writeSessionIdToUrl('');
+  };
+
+  // Cloud persistence helpers
+  const persistSinglePhotoCloud = useCallback(async (photoId, payload) => {
+    const session = activeSessionRef.current;
+    if (!session?.id || !photoId) return;
+    setSyncStatus('saving');
+    try {
+      const res = await fetch('/api/cull-photo-status', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session.id,
+          photoId,
+          ...payload,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setSyncStatus('saved');
+    } catch (err) {
+      setSyncStatus('error');
+      setError(`Cloud save failed: ${err?.message || 'Network error'}`);
+    }
+  }, []);
+
+  const persistBatchPhotosCloud = useCallback(async (photoIds, payload) => {
+    const session = activeSessionRef.current;
+    const ids = Array.from(photoIds || []).filter(Boolean);
+    if (!session?.id || !ids.length) return;
+    setSyncStatus('saving');
+    try {
+      const chunkSize = 100;
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const slice = ids.slice(i, i + chunkSize);
+        const res = await fetch('/api/cull-photo-batch', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: session.id,
+            photoIds: slice,
+            ...payload,
+          }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+      }
+      setSyncStatus('saved');
+    } catch (err) {
+      setSyncStatus('error');
+      setError(`Cloud batch save failed: ${err?.message || 'Network error'}`);
+    }
+  }, []);
+
+  const scheduleCloudEditSave = useCallback((photoId, nextSettings) => {
+    if (!activeSessionRef.current?.id || !photoId) return;
+    const prevTimer = saveTimersRef.current.get(photoId);
+    if (prevTimer) clearTimeout(prevTimer);
+    setSyncStatus('saving');
+    const timer = setTimeout(() => {
+      saveTimersRef.current.delete(photoId);
+      persistSinglePhotoCloud(photoId, { editSettings: nextSettings });
+    }, EDIT_SAVE_DEBOUNCE_MS);
+    saveTimersRef.current.set(photoId, timer);
+  }, [persistSinglePhotoCloud]);
 
   const counts = useMemo(() => {
     let picked = 0;
@@ -117,22 +421,21 @@ export function EditPage() {
     }
   }, [activePhoto?.id, viewMode]);
 
-  // Cleanup WebGL & object URLs on unmount
+  // Cleanup WebGL, timers & object URLs on unmount
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    for (const timer of saveTimersRef.current.values()) clearTimeout(timer);
+    saveTimersRef.current.clear();
     if (rendererRef.current) {
       rendererRef.current.destroy();
       rendererRef.current = null;
     }
-    for (const p of photosRef.current) {
-      if (p.proxyUrl) URL.revokeObjectURL(p.proxyUrl);
-      if (p.thumbUrl && p.thumbUrl !== p.proxyUrl) URL.revokeObjectURL(p.thumbUrl);
-    }
-  }, []);
+    revokeLocalObjectUrls(photosRef.current);
+  }, [revokeLocalObjectUrls]);
 
   // Load active photo proxy texture into WebGL renderer
   useEffect(() => {
-    if (viewMode !== 'single' || !activePhoto || !canvasRef.current) return undefined;
+    if (viewMode !== 'single' || !activePhoto?.proxyUrl || !canvasRef.current) return undefined;
     let cancelled = false;
 
     const img = new Image();
@@ -149,6 +452,9 @@ export function EditPage() {
         setError(err?.message || 'WebGL initialization failed.');
       }
     };
+    img.onerror = () => {
+      if (!cancelled) setError(`Could not load preview for ${activePhoto.name}.`);
+    };
     img.src = activePhoto.proxyUrl;
 
     return () => {
@@ -162,13 +468,13 @@ export function EditPage() {
     rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
   }, [activePhoto?.settings, showOriginal, viewMode]);
 
-  // Reset WebGL renderer when switching to Grid (canvas unmounts)
+  // Reset WebGL renderer when switching to Grid or Home (canvas unmounts)
   useEffect(() => {
-    if (viewMode === 'grid' && rendererRef.current) {
+    if ((viewMode === 'grid' || workspaceMode === 'home') && rendererRef.current) {
       rendererRef.current.destroy();
       rendererRef.current = null;
     }
-  }, [viewMode]);
+  }, [viewMode, workspaceMode]);
 
   const handleFilesSelected = async (e) => {
     const rawFiles = Array.from(e.target.files || []).filter((f) => {
@@ -180,14 +486,92 @@ export function EditPage() {
 
     rawFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     setError('');
-    setLoadProgress({ done: 0, total: rawFiles.length });
 
+    // Cloud Session Upload mode
+    if (workspaceMode === 'cloud' && activeSession?.id) {
+      const sessionId = activeSession.id;
+      const baseOrder = photosRef.current.length;
+      setLoadProgress({ done: 0, total: rawFiles.length, label: 'Uploading WebP to Cloud' });
+
+      let cursor = 0;
+      let done = 0;
+      let uploadedCount = 0;
+
+      const uploadOne = async (file, order) => {
+        registerLocalFile(file);
+        const processed = await processCullUploadFile(file);
+        const cleanName = cleanCullFilename(file.name);
+        const form = new FormData();
+        form.append('sessionId', sessionId);
+        form.append('filename', cleanName);
+        form.append('sortOrder', String(order));
+        form.append('file', processed.previewBlob, cleanName);
+        if (processed.thumbBlob) form.append('thumb', processed.thumbBlob, `thumb-${cleanName}`);
+        if (processed.capturedAt) form.append('capturedAt', processed.capturedAt);
+        if (processed.exif) form.append('exif', JSON.stringify(processed.exif));
+        if (processed.sharpness !== null && processed.sharpness !== undefined) {
+          form.append('sharpness', String(processed.sharpness));
+        }
+
+        const res = await fetch('/api/cull-photo-upload', {
+          method: 'POST',
+          credentials: 'include',
+          body: form,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        return data.photo ? mapCloudPhotoToState(data.photo) : null;
+      };
+
+      const worker = async () => {
+        while (cursor < rawFiles.length) {
+          const idx = cursor;
+          cursor += 1;
+          const file = rawFiles[idx];
+          try {
+            const item = await uploadOne(file, baseOrder + idx);
+            if (item) {
+              item.file = file;
+              if (uploadedCount === 0 && photosRef.current.length === 0) {
+                setRenamePrefix(guessRenamePrefix(file.name));
+              }
+              uploadedCount += 1;
+              setPhotos((prev) => {
+                const exists = prev.some((p) => p.id === item.id);
+                if (exists) return prev.map((p) => (p.id === item.id ? { ...p, ...item } : p));
+                return [...prev, item];
+              });
+              setActiveId((prev) => prev || item.id);
+            }
+          } catch (err) {
+            setError(`Upload failed for ${file.name}: ${err?.message || 'Error'}`);
+          } finally {
+            done += 1;
+            setLoadProgress({ done, total: rawFiles.length, label: 'Uploading WebP to Cloud' });
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(UPLOAD_CONCURRENCY, rawFiles.length) }, () => worker()),
+      );
+      setLoadProgress(null);
+      setRelinkVersion((v) => v + 1);
+      if (uploadedCount > 0) {
+        setSyncStatus('saved');
+        showToast(`Uploaded ${uploadedCount} WebP ${uploadedCount === 1 ? 'preview' : 'previews'} to Cloud`);
+      }
+      return;
+    }
+
+    // Quick Local (RAM-only) mode
+    setLoadProgress({ done: 0, total: rawFiles.length, label: 'Loading local photos' });
     let loadedCount = 0;
-    let firstAddedId = null;
 
     for (let i = 0; i < rawFiles.length; i += 1) {
       const file = rawFiles[i];
       try {
+        registerLocalFile(file);
         const proxy = await createPreviewProxy(file, 1600);
         const item = {
           id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
@@ -199,28 +583,50 @@ export function EditPage() {
           proxyUrl: proxy.proxyUrl,
           thumbUrl: proxy.thumbUrl,
           proxyBytes: proxy.proxyBytes,
-          flag: 'unflagged', // 'picked' | 'rejected' | 'unflagged'
+          hasPreview: true,
+          flag: 'unflagged',
           rating: 0,
           settings: createDefaultEditSettings(),
+          isCloud: false,
         };
-        if (!firstAddedId) {
-          firstAddedId = item.id;
-          setRenamePrefix((prev) => (prev === 'LYR-' && photosRef.current.length === 0 ? guessRenamePrefix(file.name) : prev));
+        if (loadedCount === 0 && photosRef.current.length === 0) {
+          setRenamePrefix(guessRenamePrefix(file.name));
         }
-        // Stream each photo into state immediately so photo #1 is editable right away
         setPhotos((prev) => [...prev, item]);
         setActiveId((prev) => prev || item.id);
         loadedCount += 1;
       } catch (err) {
         setError(`Could not decode ${file.name}: ${err?.message || 'Unsupported image'}`);
       }
-      setLoadProgress({ done: i + 1, total: rawFiles.length });
+      setLoadProgress({ done: i + 1, total: rawFiles.length, label: 'Loading local photos' });
     }
 
     setLoadProgress(null);
+    setRelinkVersion((v) => v + 1);
     if (loadedCount > 0) {
-      showToast(`Loaded ${loadedCount} ${loadedCount === 1 ? 'photo' : 'photos'} (WebP preview ready)`);
+      showToast(`Loaded ${loadedCount} ${loadedCount === 1 ? 'photo' : 'photos'} (Local WebP preview ready)`);
     }
+  };
+
+  const handleRelinkOriginals = (e) => {
+    const rawFiles = Array.from(e.target.files || []).filter((f) => {
+      const name = (f.name || '').toLowerCase();
+      return !name.startsWith('.') && (f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(name));
+    });
+    e.target.value = '';
+    if (!rawFiles.length) return;
+
+    for (const file of rawFiles) {
+      registerLocalFile(file);
+    }
+    setRelinkVersion((v) => v + 1);
+
+    // Count how many current photos now have a linked original
+    let linkedCount = 0;
+    for (const p of photosRef.current) {
+      if (findLinkedLocalFile(p)) linkedCount += 1;
+    }
+    showToast(`Linked ${linkedCount} of ${photosRef.current.length} local originals`);
   };
 
   const getTargetIds = useCallback(() => {
@@ -232,57 +638,75 @@ export function EditPage() {
   const updateSetting = useCallback((key, value) => {
     if (!activePhoto) return;
     const targetId = activePhoto.id;
-    setPhotos((prev) => prev.map((p) => (
-      p.id === targetId
-        ? { ...p, settings: { ...p.settings, [key]: value } }
-        : p
-    )));
-  }, [activePhoto]);
+    let nextSettings = null;
+    setPhotos((prev) => prev.map((p) => {
+      if (p.id !== targetId) return p;
+      nextSettings = { ...p.settings, [key]: value };
+      return { ...p, settings: nextSettings };
+    }));
+    if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
+  }, [activePhoto, scheduleCloudEditSave]);
 
   const updateHslSetting = useCallback((channelKey, prop, value) => {
     if (!activePhoto) return;
     const targetId = activePhoto.id;
+    let nextSettings = null;
     setPhotos((prev) => prev.map((p) => {
       if (p.id !== targetId) return p;
-      return {
-        ...p,
-        settings: {
-          ...p.settings,
-          hsl: {
-            ...p.settings.hsl,
-            [channelKey]: {
-              ...p.settings.hsl[channelKey],
-              [prop]: value,
-            },
+      nextSettings = {
+        ...p.settings,
+        hsl: {
+          ...p.settings.hsl,
+          [channelKey]: {
+            ...p.settings.hsl[channelKey],
+            [prop]: value,
           },
         },
       };
+      return { ...p, settings: nextSettings };
     }));
-  }, [activePhoto]);
+    if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
+  }, [activePhoto, scheduleCloudEditSave]);
 
   const applyFlag = useCallback((flag) => {
     const targets = getTargetIds();
     if (!targets.size) return;
     setPhotos((prev) => prev.map((p) => (targets.has(p.id) ? { ...p, flag } : p)));
+    if (targets.size === 1) {
+      persistSinglePhotoCloud(Array.from(targets)[0], { status: flag });
+    } else {
+      persistBatchPhotosCloud(targets, { status: flag });
+    }
     const label = flag === 'picked' ? 'Picked' : flag === 'rejected' ? 'Rejected' : 'Unflagged';
     showToast(targets.size > 1 ? `${label} ${targets.size} photos` : label);
-  }, [getTargetIds, showToast]);
+  }, [getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const applyRating = useCallback((rating) => {
     const targets = getTargetIds();
     if (!targets.size) return;
     setPhotos((prev) => prev.map((p) => (targets.has(p.id) ? { ...p, rating } : p)));
+    if (targets.size === 1) {
+      persistSinglePhotoCloud(Array.from(targets)[0], { rating });
+    } else {
+      persistBatchPhotosCloud(targets, { rating });
+    }
     showToast(rating > 0 ? `Rated ${rating}★${targets.size > 1 ? ` (${targets.size} photos)` : ''}` : 'Cleared rating');
-  }, [getTargetIds, showToast]);
+  }, [getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const handleResetPhoto = useCallback(() => {
     const targets = getTargetIds();
     if (!targets.size) return;
+    const resetSettings = createDefaultEditSettings();
     setPhotos((prev) => prev.map((p) => (
       targets.has(p.id) ? { ...p, settings: createDefaultEditSettings() } : p
     )));
+    if (targets.size === 1) {
+      persistSinglePhotoCloud(Array.from(targets)[0], { editSettings: resetSettings });
+    } else {
+      persistBatchPhotosCloud(targets, { editSettings: resetSettings });
+    }
     showToast(targets.size > 1 ? `Reset ${targets.size} photos` : 'Reset photo adjustments');
-  }, [getTargetIds, showToast]);
+  }, [getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const handleCopySettings = useCallback(() => {
     if (!activePhoto) return;
@@ -297,14 +721,21 @@ export function EditPage() {
     setPhotos((prev) => prev.map((p) => (
       targets.has(p.id) ? { ...p, settings: cloneEditSettings(copiedSettings) } : p
     )));
+    if (targets.size === 1) {
+      persistSinglePhotoCloud(Array.from(targets)[0], { editSettings: copiedSettings });
+    } else {
+      persistBatchPhotosCloud(targets, { editSettings: copiedSettings });
+    }
     showToast(targets.size > 1 ? `Pasted settings to ${targets.size} selected photos` : 'Pasted settings');
-  }, [copiedSettings, getTargetIds, showToast]);
+  }, [copiedSettings, getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const handlePasteAll = useCallback(() => {
     if (!copiedSettings || !photos.length) return;
+    const allIds = photos.map((p) => p.id);
     setPhotos((prev) => prev.map((p) => ({ ...p, settings: cloneEditSettings(copiedSettings) })));
+    persistBatchPhotosCloud(allIds, { editSettings: copiedSettings });
     showToast(`Applied settings to all ${photos.length} photos`);
-  }, [copiedSettings, photos.length, showToast]);
+  }, [copiedSettings, photos, persistBatchPhotosCloud, showToast]);
 
   const stepPhoto = useCallback((delta) => {
     if (!visiblePhotos.length) return;
@@ -317,18 +748,21 @@ export function EditPage() {
     }
   }, [visiblePhotos, activePhoto?.id]);
 
-  // Global keyboard shortcuts (Left/Right navigate photos, Ctrl+C/V copy-paste, P/X/U cull, 0-5 stars, G grid)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (exportOpen) {
-        if (e.key === 'Escape') setExportOpen(false);
+      if (workspaceMode === 'home') return;
+      if (exportOpen || newSessionOpen) {
+        if (e.key === 'Escape') {
+          setExportOpen(false);
+          setNewSessionOpen(false);
+        }
         return;
       }
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) {
         return;
       }
-      // Let focused LrSlider handle its own Left/Right fine stepping
       if (e.target?.getAttribute?.('role') === 'slider') return;
 
       const mod = e.ctrlKey || e.metaKey;
@@ -378,7 +812,19 @@ export function EditPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [exportOpen, handleCopySettings, handlePasteSettings, stepPhoto, applyFlag, applyRating, visiblePhotos, selectedIds.size, showToast]);
+  }, [
+    workspaceMode,
+    exportOpen,
+    newSessionOpen,
+    handleCopySettings,
+    handlePasteSettings,
+    stepPhoto,
+    applyFlag,
+    applyRating,
+    visiblePhotos,
+    selectedIds.size,
+    showToast,
+  ]);
 
   const toggleSelectPhoto = (id, event = null) => {
     const isShift = Boolean(event?.shiftKey);
@@ -403,16 +849,38 @@ export function EditPage() {
     lastClickedIdRef.current = id;
   };
 
+  // Supports 1 .xmp preset, multiple .xmp sidecars, OR 1+ .zip archives containing .xmp files
   const handleImportXmpFiles = async (e) => {
-    const xmpFiles = Array.from(e.target.files || []).filter((f) => /\.xmp$/i.test(f.name || ''));
+    const pickedFiles = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!xmpFiles.length || !photos.length) return;
+    if (!pickedFiles.length || !photos.length) return;
 
     try {
-      if (xmpFiles.length === 1) {
-        const text = await xmpFiles[0].text();
-        const { settings, rating } = parseXmpToEditSettings(text);
-        const baseName = stripFileExtension(xmpFiles[0].name).toLowerCase();
+      const xmpEntries = []; // { name, text }
+      let cameFromZip = false;
+
+      for (const f of pickedFiles) {
+        const lower = (f.name || '').toLowerCase();
+        if (lower.endsWith('.zip')) {
+          cameFromZip = true;
+          const ab = await f.arrayBuffer();
+          const extracted = await extractXmpFilesFromZip(ab);
+          xmpEntries.push(...extracted);
+        } else if (lower.endsWith('.xmp')) {
+          xmpEntries.push({ name: f.name, text: await f.text() });
+        }
+      }
+
+      if (!xmpEntries.length) {
+        showToast('No .xmp files found');
+        return;
+      }
+
+      // Single standalone .xmp file -> preset mode (or exact match)
+      if (!cameFromZip && xmpEntries.length === 1) {
+        const entry = xmpEntries[0];
+        const { settings, rating } = parseXmpToEditSettings(entry.text);
+        const baseName = stripFileExtension(entry.name).toLowerCase();
         const exactMatch = photos.find((p) => stripFileExtension(p.name).toLowerCase() === baseName);
         const targets = selectedIds.size > 0
           ? new Set(selectedIds)
@@ -427,30 +895,61 @@ export function EditPage() {
             }
             : p
         )));
-        showToast(`Applied ${xmpFiles[0].name} to ${targets.size} ${targets.size === 1 ? 'photo' : 'photos'}`);
-      } else {
-        // Multi-file per-photo sidecar XMP import: auto-match by filename
-        const parsedByBase = new Map();
-        for (const f of xmpFiles) {
-          const text = await f.text();
-          parsedByBase.set(stripFileExtension(f.name).toLowerCase(), parseXmpToEditSettings(text));
+
+        const payload = { editSettings: settings };
+        if (rating !== null) payload.rating = rating;
+        if (targets.size === 1) {
+          persistSinglePhotoCloud(Array.from(targets)[0], payload);
+        } else {
+          persistBatchPhotosCloud(targets, payload);
         }
-        let matched = 0;
-        setPhotos((prev) => prev.map((p) => {
-          const key = stripFileExtension(p.name).toLowerCase();
-          const hit = parsedByBase.get(key);
-          if (!hit) return p;
-          matched += 1;
-          return {
-            ...p,
-            settings: cloneEditSettings(hit.settings),
-            rating: hit.rating !== null ? hit.rating : p.rating,
-          };
-        }));
-        showToast(`Matched ${matched} of ${xmpFiles.length} XMP sidecar files`);
+        showToast(`Applied ${entry.name} to ${targets.size} ${targets.size === 1 ? 'photo' : 'photos'}`);
+        return;
       }
+
+      // Multi-file or ZIP sidecar import: auto-match each .xmp by filename
+      const parsedByBase = new Map();
+      for (const entry of xmpEntries) {
+        parsedByBase.set(stripFileExtension(entry.name).toLowerCase(), parseXmpToEditSettings(entry.text));
+      }
+
+      const updatesToSync = [];
+      setPhotos((prev) => prev.map((p) => {
+        const key = stripFileExtension(p.name).toLowerCase();
+        const hit = parsedByBase.get(key);
+        if (!hit) return p;
+        const nextSettings = cloneEditSettings(hit.settings);
+        const nextRating = hit.rating !== null ? hit.rating : p.rating;
+        updatesToSync.push({
+          id: p.id,
+          editSettings: nextSettings,
+          rating: hit.rating !== null ? hit.rating : undefined,
+        });
+        return {
+          ...p,
+          settings: nextSettings,
+          rating: nextRating,
+        };
+      }));
+
+      if (activeSessionRef.current?.id && updatesToSync.length > 0) {
+        setSyncStatus('saving');
+        let idx = 0;
+        const syncWorker = async () => {
+          while (idx < updatesToSync.length) {
+            const item = updatesToSync[idx];
+            idx += 1;
+            const payload = { editSettings: item.editSettings };
+            if (item.rating !== undefined) payload.rating = item.rating;
+            await persistSinglePhotoCloud(item.id, payload);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(4, updatesToSync.length) }, () => syncWorker()));
+      }
+
+      showToast(`Matched ${updatesToSync.length} of ${xmpEntries.length} XMP files${cameFromZip ? ' (from ZIP)' : ''}`);
     } catch (err) {
-      setError(err?.message || 'Could not import XMP file.');
+      setError(err?.message || 'Could not import XMP / ZIP file.');
     }
   };
 
@@ -482,9 +981,41 @@ export function EditPage() {
     return photos;
   }, [exportScope, photos, activePhoto, selectedIds]);
 
+  // Check which target photos have local full-res originals linked (ignores rejected/unselected photos!)
+  const missingLocalOriginals = useMemo(() => {
+    void relinkVersion;
+    if (exportFormat !== 'jpeg') return [];
+    const missing = [];
+    for (const p of exportTargetPhotos) {
+      if (!findLinkedLocalFile(p)) missing.push(p);
+    }
+    return missing;
+  }, [exportFormat, exportTargetPhotos, findLinkedLocalFile, relinkVersion]);
+
+  const resolveSourceBlobForExport = async (item, format) => {
+    const localFile = findLinkedLocalFile(item);
+    if (format === 'jpeg') {
+      if (!localFile) {
+        throw new Error(`Original file "${item.name}" is not linked. Please relink your original folder first.`);
+      }
+      return localFile;
+    }
+    // WebP export: prefer local file if already in memory, otherwise fetch Cloud R2 WebP proxy directly!
+    if (localFile) return localFile;
+    if (!item.proxyUrl) throw new Error(`Cloud preview unavailable for "${item.name}".`);
+    const res = await fetch(item.proxyUrl, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Could not fetch cloud preview for ${item.name} (HTTP ${res.status}).`);
+    return res.blob();
+  };
+
   const handleRunExport = async () => {
     const list = exportTargetPhotos;
     if (!list.length || exportState) return;
+    if (exportFormat === 'jpeg' && missingLocalOriginals.length > 0) {
+      setError(`Missing ${missingLocalOriginals.length} original local JPEG ${missingLocalOriginals.length === 1 ? 'file' : 'files'}. Click "Relink Original Folder" first.`);
+      return;
+    }
+
     setExportOpen(false);
     setError('');
     const ext = exportFormat === 'webp' ? 'webp' : 'jpg';
@@ -494,7 +1025,8 @@ export function EditPage() {
       setExportState({ done: 0, total: 1, part: 1 });
       try {
         const item = list[0];
-        const blob = await renderEditedImageBlob(item.file, item.settings, {
+        const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
+        const blob = await renderEditedImageBlob(sourceBlob, item.settings, {
           format: exportFormat,
           quality: exportQuality,
           maxEdge: exportMaxEdge,
@@ -528,7 +1060,8 @@ export function EditPage() {
         const entries = [];
         for (const item of slice) {
           setExportState({ done, total, part: part + 1 });
-          const blob = await renderEditedImageBlob(item.file, item.settings, {
+          const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
+          const blob = await renderEditedImageBlob(sourceBlob, item.settings, {
             format: exportFormat,
             quality: exportQuality,
             maxEdge: exportMaxEdge,
@@ -570,53 +1103,261 @@ export function EditPage() {
   const activeHsl = activeSettings.hsl?.[activeHslChannel] || { h: 0, s: 0, l: 0 };
   const activeChannelMeta = HSL_CHANNELS.find((c) => c.key === activeHslChannel) || HSL_CHANNELS[1];
 
+  // Shared hidden file inputs
+  const hiddenInputs = (
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        multiple
+        hidden
+        onChange={handleFilesSelected}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        webkitdirectory=""
+        directory=""
+        multiple
+        hidden
+        onChange={handleFilesSelected}
+      />
+      <input
+        ref={xmpInputRef}
+        type="file"
+        accept=".xmp,.zip,application/rdf+xml,text/xml,application/zip"
+        multiple
+        hidden
+        onChange={handleImportXmpFiles}
+      />
+      <input
+        ref={relinkFolderInputRef}
+        type="file"
+        webkitdirectory=""
+        directory=""
+        multiple
+        hidden
+        onChange={handleRelinkOriginals}
+      />
+      <input
+        ref={relinkFilesInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        multiple
+        hidden
+        onChange={handleRelinkOriginals}
+      />
+    </>
+  );
+
+  // Cloud Sessions Home View
+  if (workspaceMode === 'home') {
+    return (
+      <div className="edit-app">
+        {hiddenInputs}
+        <header className="edit-topbar">
+          <div className="edit-topbar-left">
+            <a className="edit-btn edit-btn-ghost" href="/cull">← Cull</a>
+            <div className="edit-brand">
+              <span className="edit-brand-title">StarShots Editor</span>
+              <span className="edit-brand-sub">Cloud Smart-Preview Studio · WebP Cloud + Local Full-Res Export</span>
+            </div>
+          </div>
+          <div className="edit-topbar-right">
+            <button
+              type="button"
+              className="edit-btn edit-btn-ghost"
+              onClick={handleStartQuickLocal}
+            >
+              Quick Local
+            </button>
+            {!authRequired ? (
+              <button
+                type="button"
+                className="edit-btn edit-btn-primary"
+                onClick={() => setNewSessionOpen(true)}
+              >
+                + New Event
+              </button>
+            ) : (
+              <a className="edit-btn edit-btn-primary" href="/admin">Sign In</a>
+            )}
+          </div>
+        </header>
+
+        {error ? (
+          <div className="edit-banner is-error">
+            <span>{error}</span>
+            <button type="button" className="edit-banner-close" onClick={() => setError('')}>×</button>
+          </div>
+        ) : null}
+
+        <main className="edit-home">
+          <div className="edit-home-inner">
+            <div className="edit-home-head">
+              <div>
+                <h1>Event Sessions</h1>
+                <p>
+                  Lightweight WebP previews sync to R2 &amp; all sliders/culls auto-save to Supabase.
+                  Close or refresh anytime — relink your local JPEG folder only when exporting full-res.
+                </p>
+              </div>
+              <div className="edit-home-actions">
+                {!authRequired ? (
+                  <button
+                    type="button"
+                    className="edit-btn edit-btn-primary"
+                    onClick={() => setNewSessionOpen(true)}
+                  >
+                    + New Event
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-soft"
+                  onClick={handleStartQuickLocal}
+                >
+                  Quick Local (No Cloud)
+                </button>
+              </div>
+            </div>
+
+            {authRequired ? (
+              <div className="edit-home-card is-notice">
+                <strong>Admin sign-in required for Cloud Sessions.</strong>
+                <span>Sign in via Admin to sync sessions across refreshes, or use Quick Local mode for RAM-only editing.</span>
+                <a className="edit-btn edit-btn-primary" href="/admin">Open Admin Login</a>
+              </div>
+            ) : sessionsLoading ? (
+              <div className="edit-home-empty">Loading cloud sessions…</div>
+            ) : !sessions.length ? (
+              <div className="edit-home-empty">
+                <p>No cloud event sessions yet. Create your first event to start culling &amp; editing.</p>
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-primary"
+                  onClick={() => setNewSessionOpen(true)}
+                >
+                  + Create First Event
+                </button>
+              </div>
+            ) : (
+              <div className="edit-session-grid">
+                {sessions.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className="edit-session-card"
+                    onClick={() => openCloudSession(s.id)}
+                  >
+                    <div className="edit-session-top">
+                      <span className="edit-session-title">{s.title || 'Untitled Event'}</span>
+                      <span className="edit-session-date">{formatShortDate(s.updated_at || s.created_at)}</span>
+                    </div>
+                    <div className="edit-session-stats">
+                      <span>{s.total_count ?? s.photo_count ?? 0} photos</span>
+                      {Number(s.picked_count || 0) > 0 ? (
+                        <span className="is-picked">{s.picked_count} picked</span>
+                      ) : null}
+                      {Number(s.rejected_count || 0) > 0 ? (
+                        <span className="is-rejected">{s.rejected_count} rejected</span>
+                      ) : null}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </main>
+
+        {newSessionOpen ? (
+          <div className="edit-modal-backdrop" onClick={() => setNewSessionOpen(false)}>
+            <form className="edit-modal" onClick={(e) => e.stopPropagation()} onSubmit={handleCreateSession}>
+              <div className="edit-modal-head">
+                <h2>New Event Session</h2>
+                <button type="button" className="edit-banner-close" onClick={() => setNewSessionOpen(false)}>×</button>
+              </div>
+              <div className="edit-modal-body">
+                <div className="edit-field">
+                  <label htmlFor="edit-new-session-title">Event Name</label>
+                  <input
+                    id="edit-new-session-title"
+                    type="text"
+                    className="edit-input"
+                    placeholder="e.g. Lyra 1st Birthday"
+                    value={newSessionTitle}
+                    onChange={(e) => setNewSessionTitle(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+              </div>
+              <div className="edit-modal-foot">
+                <button type="button" className="edit-btn edit-btn-ghost" onClick={() => setNewSessionOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="edit-btn edit-btn-primary"
+                  disabled={!newSessionTitle.trim() || creatingSession}
+                >
+                  {creatingSession ? 'Creating…' : 'Create & Open'}
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : null}
+
+        {toast ? <div className="edit-toast">{toast}</div> : null}
+      </div>
+    );
+  }
+
+  // Editor Workspace View (Cloud Session or Quick Local)
   return (
     <div className="edit-app">
+      {hiddenInputs}
       <header className="edit-topbar">
         <div className="edit-topbar-left">
-          <a className="edit-btn edit-btn-ghost" href="/cull">← Cull</a>
+          <button type="button" className="edit-btn edit-btn-ghost" onClick={handleBackToSessions}>
+            ← Sessions
+          </button>
           <div className="edit-brand">
-            <span className="edit-brand-title">StarShots Editor</span>
+            <div className="edit-brand-row">
+              <span className="edit-brand-title">
+                {activeSession ? activeSession.title : 'Quick Local Editor'}
+              </span>
+              {activeSession ? (
+                <span className={`edit-sync-pill is-${syncStatus}`}>
+                  {syncStatus === 'saving'
+                    ? 'Saving…'
+                    : syncStatus === 'error'
+                      ? 'Sync Error'
+                      : 'Cloud Synced'}
+                </span>
+              ) : (
+                <span className="edit-sync-pill is-local">Local RAM</span>
+              )}
+            </div>
             <span className="edit-brand-sub">
               {loadProgress
-                ? `Loading ${loadProgress.done} / ${loadProgress.total} photos…`
-                : activePhoto
-                  ? `${activePhoto.name} · ${activePhoto.width}×${activePhoto.height} (WebP ${formatBytes(activePhoto.proxyBytes)})`
-                  : 'Local WebGL Editor · WebP Preview → JPEG Fine Export'}
+                ? `${loadProgress.label} ${loadProgress.done} / ${loadProgress.total}…`
+                : sessionLoading
+                  ? 'Loading session from Cloud…'
+                  : activePhoto
+                    ? `${activePhoto.name}${activePhoto.width ? ` · ${activePhoto.width}×${activePhoto.height}` : ''}${activePhoto.proxyBytes ? ` (WebP ${formatBytes(activePhoto.proxyBytes)})` : ''}`
+                    : activeSession
+                      ? 'Upload JPEG photos — lightweight WebP previews sync to R2'
+                      : 'Local WebGL Editor · WebP Preview → JPEG Fine Export'}
             </span>
           </div>
         </div>
         <div className="edit-topbar-right">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-            multiple
-            hidden
-            onChange={handleFilesSelected}
-          />
-          <input
-            ref={folderInputRef}
-            type="file"
-            webkitdirectory=""
-            directory=""
-            multiple
-            hidden
-            onChange={handleFilesSelected}
-          />
-          <input
-            ref={xmpInputRef}
-            type="file"
-            accept=".xmp,application/rdf+xml,text/xml"
-            multiple
-            hidden
-            onChange={handleImportXmpFiles}
-          />
           <button
             type="button"
             className="edit-btn edit-btn-ghost"
             onClick={() => fileInputRef.current?.click()}
-            disabled={Boolean(exportState)}
+            disabled={Boolean(exportState) || Boolean(loadProgress)}
           >
             + Photos
           </button>
@@ -624,7 +1365,7 @@ export function EditPage() {
             type="button"
             className="edit-btn edit-btn-ghost edit-hide-sm"
             onClick={() => folderInputRef.current?.click()}
-            disabled={Boolean(exportState)}
+            disabled={Boolean(exportState) || Boolean(loadProgress)}
           >
             + Folder
           </button>
@@ -635,9 +1376,9 @@ export function EditPage() {
                 className="edit-btn edit-btn-ghost edit-hide-sm"
                 onClick={() => xmpInputRef.current?.click()}
                 disabled={Boolean(exportState)}
-                title="Import 1 preset .xmp or multiple per-photo .xmp sidecars"
+                title="Import 1 .xmp preset, multiple .xmp sidecars, or a .zip of .xmp files"
               >
-                Import XMP
+                Import XMP / ZIP
               </button>
               <button
                 type="button"
@@ -661,13 +1402,21 @@ export function EditPage() {
         </div>
       ) : null}
 
-      {!photos.length ? (
+      {sessionLoading ? (
         <main className="edit-empty">
           <div className="edit-empty-card">
-            <h1>WebGL Photo Editor</h1>
+            <h1>Loading Session…</h1>
+            <p>Fetching cloud previews, flags, ratings, and saved WebGL slider settings.</p>
+          </div>
+        </main>
+      ) : !photos.length ? (
+        <main className="edit-empty">
+          <div className="edit-empty-card">
+            <h1>{activeSession ? activeSession.title : 'Quick Local Editor'}</h1>
             <p>
-              Load local JPEG files from your MatePad. Photos stream in immediately on lightweight WebP proxies,
-              with full Lights, WB, 8-channel HSL, XMP import/export, quick culling, and sequential-rename JPEG Fine export.
+              {activeSession
+                ? 'Select JPEG photos or a folder from your MatePad. Lightweight WebP previews upload to Cloud R2 (~150 KB each) and every cull, rating, and slider auto-saves to Supabase.'
+                : 'Load local JPEG files from your MatePad for instant RAM-only WebGL editing (not saved to Cloud).'}
             </p>
             <div className="edit-empty-actions">
               <button type="button" className="edit-btn edit-btn-primary" onClick={() => fileInputRef.current?.click()}>
@@ -799,7 +1548,7 @@ export function EditPage() {
                           }}
                         >
                           <div className="edit-grid-thumb">
-                            <img src={p.thumbUrl} alt={p.name} loading="lazy" />
+                            {p.thumbUrl ? <img src={p.thumbUrl} alt={p.name} loading="lazy" /> : null}
                             <button
                               type="button"
                               className={`edit-grid-check ${isSelected ? 'is-checked' : ''}`}
@@ -869,7 +1618,7 @@ export function EditPage() {
                           }}
                           title={p.name}
                         >
-                          <img src={p.thumbUrl} alt={p.name} loading="lazy" />
+                          {p.thumbUrl ? <img src={p.thumbUrl} alt={p.name} loading="lazy" /> : null}
                           {p.flag === 'picked' ? <span className="edit-strip-flag is-picked" /> : null}
                           {p.flag === 'rejected' ? <span className="edit-strip-flag is-rejected" /> : null}
                           {edited ? <span className="edit-thumb-dot" title="Edited" /> : null}
@@ -1226,6 +1975,49 @@ export function EditPage() {
                 </div>
               </div>
 
+              {/* Smart Preview Relink Status Box */}
+              {exportFormat === 'webp' ? (
+                <div className="edit-relink-box is-ok">
+                  <strong>Cloud Smart-Preview Ready</strong>
+                  <span>Exports directly from Cloud R2 WebP previews — no local folder needed.</span>
+                </div>
+              ) : missingLocalOriginals.length === 0 ? (
+                <div className="edit-relink-box is-ok">
+                  <strong>All {exportTargetPhotos.length} full-res originals linked</strong>
+                  <span>Ready to render full-resolution JPEG client exports.</span>
+                </div>
+              ) : (
+                <div className="edit-relink-box is-warn">
+                  <strong>
+                    Missing {missingLocalOriginals.length} of {exportTargetPhotos.length} local original{' '}
+                    {missingLocalOriginals.length === 1 ? 'JPEG' : 'JPEGs'}
+                  </strong>
+                  <span>
+                    Select your original JPEG folder on MatePad to relink (rejected/unselected photos are ignored).
+                  </span>
+                  <div className="edit-relink-missing-list">
+                    {missingLocalOriginals.slice(0, 5).map((m) => m.name).join(', ')}
+                    {missingLocalOriginals.length > 5 ? ` +${missingLocalOriginals.length - 5} more` : ''}
+                  </div>
+                  <div className="edit-relink-actions">
+                    <button
+                      type="button"
+                      className="edit-btn edit-btn-soft"
+                      onClick={() => relinkFolderInputRef.current?.click()}
+                    >
+                      Relink Original Folder
+                    </button>
+                    <button
+                      type="button"
+                      className="edit-btn edit-btn-ghost"
+                      onClick={() => relinkFilesInputRef.current?.click()}
+                    >
+                      Relink Files
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="edit-field">
                 <label>Resolution (Long Edge)</label>
                 <div className="edit-scope-row">
@@ -1270,7 +2062,7 @@ export function EditPage() {
               <button
                 type="button"
                 className="edit-btn edit-btn-primary"
-                disabled={!exportTargetPhotos.length}
+                disabled={!exportTargetPhotos.length || (exportFormat === 'jpeg' && missingLocalOriginals.length > 0)}
                 onClick={handleRunExport}
               >
                 {exportTargetPhotos.length > 1
