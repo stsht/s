@@ -5336,6 +5336,46 @@ async function maybeSweepExpiredCullPreviews(env) {
   }
 }
 
+const CULL_EDIT_RANGE_KEYS = [
+  'contrast', 'highlights', 'shadows', 'whites', 'blacks',
+  'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze'
+];
+const CULL_EDIT_HSL_KEYS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'];
+
+function sanitizeCullEditSettings(raw) {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+
+  const out = {};
+  if (raw.exposure !== undefined) {
+    const exp = Number(raw.exposure);
+    if (Number.isFinite(exp)) {
+      const clamped = Math.round(Math.min(4, Math.max(-4, exp)) * 100) / 100;
+      if (Math.abs(clamped) > 0.0001) out.exposure = clamped;
+    }
+  }
+  for (const key of CULL_EDIT_RANGE_KEYS) {
+    if (raw[key] === undefined) continue;
+    const val = Number(raw[key]);
+    if (!Number.isFinite(val)) continue;
+    const clamped = Math.round(Math.min(100, Math.max(-100, val)));
+    if (clamped !== 0) out[key] = clamped;
+  }
+  if (raw.hsl && typeof raw.hsl === 'object' && !Array.isArray(raw.hsl)) {
+    const hslOut = {};
+    for (const ch of CULL_EDIT_HSL_KEYS) {
+      const c = raw.hsl[ch];
+      if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+      const h = Number.isFinite(Number(c.h)) ? Math.round(Math.min(100, Math.max(-100, Number(c.h)))) : 0;
+      const s = Number.isFinite(Number(c.s)) ? Math.round(Math.min(100, Math.max(-100, Number(c.s)))) : 0;
+      const l = Number.isFinite(Number(c.l)) ? Math.round(Math.min(100, Math.max(-100, Number(c.l)))) : 0;
+      if (h !== 0 || s !== 0 || l !== 0) hslOut[ch] = { h, s, l };
+    }
+    if (Object.keys(hslOut).length) out.hsl = hslOut;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function serializeCullPhoto(row) {
   const id = String(row.id);
   const hasPreview = Boolean(row.r2_key);
@@ -5357,6 +5397,7 @@ function serializeCullPhoto(row) {
     exif: row.exif || null,
     sharpness: row.sharpness === null || row.sharpness === undefined ? null : Number(row.sharpness),
     bytes: Number(row.bytes || 0),
+    edit_settings: row.edit_settings || null,
     hasPreview,
     updated_at: row.updated_at || null,
     imageUrl,
@@ -5384,12 +5425,18 @@ async function loadCullPhotosForSession(env, sessionId) {
     return all;
   };
   try {
-    const rows = await fetchPaged('id,session_id,filename,r2_key,thumb_r2_key,sort_order,status,rating,color_label,captured_at,exif,sharpness,bytes,updated_at,created_at');
-    return { rows, upgradeMigrationMissing: false };
+    const rows = await fetchPaged('id,session_id,filename,r2_key,thumb_r2_key,sort_order,status,rating,color_label,captured_at,exif,sharpness,bytes,edit_settings,updated_at,created_at');
+    return { rows, upgradeMigrationMissing: false, editMigrationMissing: false };
   } catch (error) {
     if (!isSchemaError(error)) throw error;
-    const rows = await fetchPaged('id,session_id,filename,r2_key,sort_order,status,updated_at,created_at');
-    return { rows, upgradeMigrationMissing: true };
+    try {
+      const rows = await fetchPaged('id,session_id,filename,r2_key,thumb_r2_key,sort_order,status,rating,color_label,captured_at,exif,sharpness,bytes,updated_at,created_at');
+      return { rows, upgradeMigrationMissing: false, editMigrationMissing: true };
+    } catch (error2) {
+      if (!isSchemaError(error2)) throw error2;
+      const rows = await fetchPaged('id,session_id,filename,r2_key,sort_order,status,updated_at,created_at');
+      return { rows, upgradeMigrationMissing: true, editMigrationMissing: true };
+    }
   }
 }
 
@@ -5874,6 +5921,7 @@ async function handleCullPhotosGet(request, env) {
     return json({
       ok: true,
       upgradeMigrationMissing,
+      editMigrationMissing: Boolean(loaded.editMigrationMissing),
       session: {
         id: String(session.id),
         title: String(session.title || ''),
@@ -6124,6 +6172,11 @@ async function handleCullPhotoStatus(request, env) {
       if (color === false) return json({ error: 'Invalid color label.' }, 400);
       patch.color_label = color;
     }
+    if (body.editSettings !== undefined) {
+      const sanitized = sanitizeCullEditSettings(body.editSettings);
+      if (sanitized === false) return json({ error: 'Invalid editSettings payload.' }, 400);
+      patch.edit_settings = sanitized;
+    }
 
     if (Object.keys(patch).length === 1) {
       return json({ error: 'Nothing to update.' }, 400);
@@ -6137,6 +6190,12 @@ async function handleCullPhotoStatus(request, env) {
       });
     } catch (err) {
       if (isSchemaError(err)) {
+        if ('edit_settings' in patch) {
+          return json({
+            error: 'Run db-migration-part-22.sql in Supabase to save /edit adjustments.',
+            editMigrationMissing: true
+          }, 409);
+        }
         return json({
           error: 'Run db-migration-part-20.sql in Supabase to save ratings and color labels.',
           upgradeMigrationMissing: true
@@ -6189,6 +6248,11 @@ async function handleCullPhotoBatch(request, env) {
       if (color === false) return json({ error: 'Invalid color label.' }, 400);
       patch.color_label = color;
     }
+    if (body.editSettings !== undefined) {
+      const sanitized = sanitizeCullEditSettings(body.editSettings);
+      if (sanitized === false) return json({ error: 'Invalid editSettings payload.' }, 400);
+      patch.edit_settings = sanitized;
+    }
     if (Object.keys(patch).length === 1) {
       return json({ error: 'Nothing to update.' }, 400);
     }
@@ -6205,6 +6269,12 @@ async function handleCullPhotoBatch(request, env) {
       );
     } catch (err) {
       if (isSchemaError(err)) {
+        if ('edit_settings' in patch) {
+          return json({
+            error: 'Run db-migration-part-22.sql in Supabase to save /edit adjustments.',
+            editMigrationMissing: true
+          }, 409);
+        }
         return json({
           error: 'Run db-migration-part-20.sql in Supabase to save ratings and color labels.',
           upgradeMigrationMissing: true
@@ -6610,6 +6680,7 @@ export {
   sendTelegramNotification,
   runCullR2Cleanup,
   isAuthorizedCullCleanupRequest,
+  sanitizeCullEditSettings,
 };
 
 export default {
