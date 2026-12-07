@@ -479,3 +479,14 @@
     color:#fde68a;
   }
 }
+
+/* Prevent blue tap flash, selection, and callout during rapid client photo culling */
+.ppm-overlay,
+.ppm-overlay *,
+.ppm-lightbox,
+.ppm-lightbox * {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
