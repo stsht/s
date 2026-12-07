@@ -140,20 +140,7 @@ export function PasswordGate({ title, children }) {
     }
   }, [isPageLoaded, isLogoLoaded, revealed]);
 
-  // Trigger canonical logo bounce animation as soon as the logo and page are ready.
-  // We use a calm, Apple-like initial delay (300ms) before the animation starts,
-  // and then reveal the password gate almost instantly after the active animation
-  // finishes (at 3600ms total, i.e., 300ms delay + 3300ms active bounce).
-  useEffect(() => {
-    if (isPageLoaded && isLogoLoaded && logoRef.current) {
-      const timer = setTimeout(() => {
-        if (window.StarShotsReveal && typeof window.StarShotsReveal.bounceLogos === 'function') {
-          window.StarShotsReveal.bounceLogos(logoRef.current.parentNode);
-        }
-      }, 300);
-      return () => clearTimeout(timer);
-    }
-  }, [isPageLoaded, isLogoLoaded]);
+  // Splash choreography is driven purely by GPU-accelerated CSS keyframes in PasswordGate.css.
 
   // Keyboard skip for the intro splash. Pressing any key dismisses it straight to
   // the password gate, then tears down the listener so it doesn't intercept keystrokes
@@ -444,25 +431,41 @@ export function PasswordGate({ title, children }) {
     >
       <GlobalBackground />
 
-      {/* Stage 1: Apple-style splash. Position-absolute, fades out
-        * (and slides up subtly) when .gate-page.is-revealed flips on. */}
+      {/* Stage 1: Cinematic 2-layer stacked splash (aperture symbol + wordmark). */}
       <div className="gate-splash" aria-hidden={revealed ? 'true' : undefined}>
-        <picture className="gate-splash-logo-wrapper">
-          <source media="(prefers-color-scheme: dark)" srcSet="/logo-pre-white.png" />
-          <img 
-            ref={logoRef}
-            className={`gate-splash-logo ss-logo-hero ${(isPageLoaded && isLogoLoaded) ? 'is-loaded' : ''}`}
-            src="/logo-pre.png" 
-            alt="StarShots" 
-            width="1280"
-            height="311"
-            decoding="async"
-            fetchPriority="high"
-            loading="eager"
-            onLoad={markSplashLogoReady}
-            onError={() => setIsLogoLoaded(true)}
-          />
-        </picture>
+        <div className={`gate-splash-lockup ${(isPageLoaded && isLogoLoaded) ? 'is-loaded' : ''}`}>
+          <span className="gate-splash-aura" aria-hidden="true" />
+          <picture className="gate-splash-symbol-wrap">
+            <source media="(prefers-color-scheme: dark)" srcSet="/logo-symbol-white.png" />
+            <img
+              ref={logoRef}
+              className="gate-splash-symbol"
+              src="/logo-symbol.png"
+              alt="StarShots"
+              width="512"
+              height="512"
+              decoding="async"
+              fetchPriority="high"
+              loading="eager"
+              onLoad={markSplashLogoReady}
+              onError={() => setIsLogoLoaded(true)}
+            />
+          </picture>
+          <picture className="gate-splash-wordmark-wrap">
+            <source media="(prefers-color-scheme: dark)" srcSet="/logo-wordmark-white.png" />
+            <img
+              className="gate-splash-wordmark"
+              src="/logo-wordmark.png"
+              alt=""
+              width="1024"
+              height="128"
+              decoding="async"
+              fetchPriority="high"
+              loading="eager"
+            />
+          </picture>
+          <span className="gate-splash-sheen" aria-hidden="true" />
+        </div>
       </div>
 
       {/* Stage 2: the actual access-key form. Hidden (opacity 0,
