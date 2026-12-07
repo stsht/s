@@ -6,7 +6,7 @@ import {
   createDefaultEditSettings,
   createPreviewProxy,
   hasActiveEdits,
-  renderFullResJpegBlob,
+  renderEditedImageBlob,
 } from '../../utils/webglPhotoEngine.js';
 import {
   buildXmpFromEditSettings,
@@ -53,7 +53,9 @@ export function EditPage() {
   const [renamePrefix, setRenamePrefix] = useState('LYR-');
   const [renameStart, setRenameStart] = useState(1);
   const [renamePad, setRenamePad] = useState(3);
-  const [exportQuality, setExportQuality] = useState(0.94);
+  const [exportFormat, setExportFormat] = useState('jpeg'); // 'jpeg' | 'webp'
+  const [exportMaxEdge, setExportMaxEdge] = useState(0); // 0 = Original, 1200, 1600, 2048
+  const [exportQuality, setExportQuality] = useState(0.9);
   const [exportState, setExportState] = useState(null); // { done, total, part }
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
@@ -485,12 +487,18 @@ export function EditPage() {
     if (!list.length || exportState) return;
     setExportOpen(false);
     setError('');
+    const ext = exportFormat === 'webp' ? 'webp' : 'jpg';
+    const formatLabel = exportFormat === 'webp' ? 'WebP' : 'JPEG';
 
     if (list.length === 1) {
       setExportState({ done: 0, total: 1, part: 1 });
       try {
         const item = list[0];
-        const blob = await renderFullResJpegBlob(item.file, item.settings, exportQuality);
+        const blob = await renderEditedImageBlob(item.file, item.settings, {
+          format: exportFormat,
+          quality: exportQuality,
+          maxEdge: exportMaxEdge,
+        });
         const outName = formatSequentialExportName({
           useSequential: useSequentialRename,
           prefix: renamePrefix,
@@ -498,6 +506,7 @@ export function EditPage() {
           padLength: renamePad,
           index: 0,
           originalName: item.name,
+          extension: ext,
         });
         triggerDownload(blob, outName);
         showToast(`Exported ${outName} (${formatBytes(blob.size)})`);
@@ -519,7 +528,11 @@ export function EditPage() {
         const entries = [];
         for (const item of slice) {
           setExportState({ done, total, part: part + 1 });
-          const blob = await renderFullResJpegBlob(item.file, item.settings, exportQuality);
+          const blob = await renderEditedImageBlob(item.file, item.settings, {
+            format: exportFormat,
+            quality: exportQuality,
+            maxEdge: exportMaxEdge,
+          });
           const bytes = new Uint8Array(await blob.arrayBuffer());
           const outName = formatSequentialExportName({
             useSequential: useSequentialRename,
@@ -528,6 +541,7 @@ export function EditPage() {
             padLength: renamePad,
             index: done,
             originalName: item.name,
+            extension: ext,
           });
           entries.push({ name: outName, content: bytes });
           done += 1;
@@ -535,15 +549,16 @@ export function EditPage() {
         }
         const zipBytes = buildZipArchive(entries);
         const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
+        const suffix = exportFormat === 'webp' ? 'WebP' : 'JPEG';
         const zipName = totalParts > 1
-          ? `StarShots-Edited-Part${part + 1}of${totalParts}.zip`
-          : `StarShots-Edited-${total}photos.zip`;
+          ? `StarShots-${suffix}-Part${part + 1}of${totalParts}.zip`
+          : `StarShots-${suffix}-${total}photos.zip`;
         triggerDownload(zipBlob, zipName);
         if (part < totalParts - 1) {
           await new Promise((r) => setTimeout(r, 450));
         }
       }
-      showToast(`Exported ${total} JPEG Fine photos (${totalParts} ${totalParts === 1 ? 'ZIP' : 'ZIP parts'})`);
+      showToast(`Exported ${total} ${formatLabel} photos (${totalParts} ${totalParts === 1 ? 'ZIP' : 'ZIP parts'})`);
     } catch (err) {
       setError(err?.message || 'Batch export failed.');
     } finally {
@@ -1065,7 +1080,7 @@ export function EditPage() {
         <div className="edit-modal-backdrop" onClick={() => setExportOpen(false)}>
           <div className="edit-modal" onClick={(e) => e.stopPropagation()}>
             <div className="edit-modal-head">
-              <h2>Export JPEG Fine</h2>
+              <h2>Export Photos</h2>
               <button type="button" className="edit-banner-close" onClick={() => setExportOpen(false)}>×</button>
             </div>
             <div className="edit-modal-body">
@@ -1160,6 +1175,7 @@ export function EditPage() {
                         padLength: renamePad,
                         index: 0,
                         originalName: exportTargetPhotos[0].name,
+                        extension: exportFormat === 'webp' ? 'webp' : 'jpg',
                       })}
                     </code>
                     {exportTargetPhotos.length > 1 ? (
@@ -1173,6 +1189,7 @@ export function EditPage() {
                             padLength: renamePad,
                             index: exportTargetPhotos.length - 1,
                             originalName: exportTargetPhotos[exportTargetPhotos.length - 1].name,
+                            extension: exportFormat === 'webp' ? 'webp' : 'jpg',
                           })}
                         </code>
                       </>
@@ -1182,20 +1199,65 @@ export function EditPage() {
               </div>
 
               <div className="edit-field">
-                <label>JPEG Quality</label>
+                <label>Format</label>
+                <div className="edit-scope-row">
+                  <button
+                    type="button"
+                    className={`edit-chip ${exportFormat === 'jpeg' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setExportFormat('jpeg');
+                      setExportMaxEdge(0);
+                      setExportQuality(0.9);
+                    }}
+                  >
+                    JPEG (Client Delivery)
+                  </button>
+                  <button
+                    type="button"
+                    className={`edit-chip ${exportFormat === 'webp' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setExportFormat('webp');
+                      setExportMaxEdge(1200);
+                      setExportQuality(0.8);
+                    }}
+                  >
+                    WebP (AI / Lightweight)
+                  </button>
+                </div>
+              </div>
+
+              <div className="edit-field">
+                <label>Resolution (Long Edge)</label>
                 <div className="edit-scope-row">
                   {[
-                    { val: 0.90, label: 'High (90%)' },
-                    { val: 0.94, label: 'JPEG Fine (94%)' },
-                    { val: 0.98, label: 'Max (98%)' },
-                  ].map((q) => (
+                    { val: 0, label: 'Original' },
+                    { val: 2048, label: '2048px' },
+                    { val: 1600, label: '1600px' },
+                    { val: 1200, label: '1200px (AI)' },
+                  ].map((r) => (
                     <button
-                      key={q.val}
+                      key={r.val}
                       type="button"
-                      className={`edit-chip ${exportQuality === q.val ? 'is-active' : ''}`}
-                      onClick={() => setExportQuality(q.val)}
+                      className={`edit-chip ${exportMaxEdge === r.val ? 'is-active' : ''}`}
+                      onClick={() => setExportMaxEdge(r.val)}
                     >
-                      {q.label}
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="edit-field">
+                <label>Quality</label>
+                <div className="edit-scope-row">
+                  {[0.3, 0.6, 0.7, 0.8, 0.9, 1.0].map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`edit-chip ${exportQuality === val ? 'is-active' : ''}`}
+                      onClick={() => setExportQuality(val)}
+                    >
+                      {Math.round(val * 100)}%
                     </button>
                   ))}
                 </div>
@@ -1212,8 +1274,8 @@ export function EditPage() {
                 onClick={handleRunExport}
               >
                 {exportTargetPhotos.length > 1
-                  ? `Export ${exportTargetPhotos.length} Photos (ZIP)`
-                  : 'Export 1 JPEG'}
+                  ? `Export ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'WebP' : 'JPEG'} (ZIP)`
+                  : `Export 1 ${exportFormat === 'webp' ? 'WebP' : 'JPEG'}`}
               </button>
             </div>
           </div>

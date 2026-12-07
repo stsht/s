@@ -545,21 +545,26 @@ export async function createPreviewProxy(file, maxEdge = 1600) {
   }
 }
 
-export async function renderFullResJpegBlob(file, settings, quality = 0.94) {
+export async function renderEditedImageBlob(
+  file,
+  settings,
+  { format = 'jpeg', quality = 0.9, maxEdge = 0 } = {},
+) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const canvas = document.createElement('canvas');
   let renderer = null;
   try {
     renderer = new WebGLPhotoRenderer(canvas);
     const maxTex = renderer.maxTextureSize;
+    const targetLimit = maxEdge > 0 ? Math.min(maxEdge, maxTex) : maxTex;
     let source = bitmap;
     let downscaledCanvas = null;
 
-    if (bitmap.width > maxTex || bitmap.height > maxTex) {
-      const scale = maxTex / Math.max(bitmap.width, bitmap.height);
+    if (bitmap.width > targetLimit || bitmap.height > targetLimit) {
+      const scale = targetLimit / Math.max(bitmap.width, bitmap.height);
       downscaledCanvas = document.createElement('canvas');
-      downscaledCanvas.width = Math.max(1, Math.floor(bitmap.width * scale));
-      downscaledCanvas.height = Math.max(1, Math.floor(bitmap.height * scale));
+      downscaledCanvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      downscaledCanvas.height = Math.max(1, Math.round(bitmap.height * scale));
       downscaledCanvas.getContext('2d').drawImage(bitmap, 0, 0, downscaledCanvas.width, downscaledCanvas.height);
       source = downscaledCanvas;
     }
@@ -567,11 +572,14 @@ export async function renderFullResJpegBlob(file, settings, quality = 0.94) {
     renderer.setImage(source);
     renderer.render(settings);
 
+    const mime = format === 'webp' ? 'image/webp' : 'image/jpeg';
+    const clampedQuality = Math.min(1, Math.max(0.1, Number(quality) || 0.9));
+
     const blob = await new Promise((resolve, reject) => {
       canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('Could not encode JPEG output.'))),
-        'image/jpeg',
-        quality,
+        (b) => (b ? resolve(b) : reject(new Error(`Could not encode ${format.toUpperCase()} output.`))),
+        mime,
+        clampedQuality,
       );
     });
     return blob;
@@ -581,4 +589,8 @@ export async function renderFullResJpegBlob(file, settings, quality = 0.94) {
     canvas.height = 1;
     bitmap.close();
   }
+}
+
+export async function renderFullResJpegBlob(file, settings, quality = 0.9) {
+  return renderEditedImageBlob(file, settings, { format: 'jpeg', quality, maxEdge: 0 });
 }

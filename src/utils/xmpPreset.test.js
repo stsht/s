@@ -89,4 +89,24 @@ test('formatSequentialExportName formats clean sequential filenames and preserve
     }),
     'DSCF1042.jpg',
   );
+  assert.equal(
+    formatSequentialExportName({
+      useSequential: true,
+      prefix: 'LYR-',
+      startNumber: 1,
+      padLength: 3,
+      index: 4,
+      originalName: 'DSCF1042.JPG',
+      extension: 'webp',
+    }),
+    'LYR-005.webp',
+  );
+  assert.equal(
+    formatSequentialExportName({
+      useSequential: false,
+      originalName: 'DSCF1042.JPG',
+      extension: 'webp',
+    }),
+    'DSCF1042.webp',
+  );
 });

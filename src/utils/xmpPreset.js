@@ -193,14 +193,16 @@ export function formatSequentialExportName({
   padLength = 3,
   index = 0,
   originalName = 'photo.jpg',
+  extension = 'jpg',
 } = {}) {
+  const cleanExt = String(extension || 'jpg').replace(/^\.+/, '').toLowerCase() || 'jpg';
   if (!useSequential) {
     const base = String(originalName || 'photo').replace(/\.[^.]+$/, '');
-    return `${base}.jpg`;
+    return `${base}.${cleanExt}`;
   }
   const cleanPrefix = String(prefix || '').replace(/[\\/:*?"<>|]+/g, '').trim() || 'IMG-';
   const start = Math.max(0, Math.floor(Number(startNumber) || 1));
   const pad = Math.max(1, Math.min(6, Math.floor(Number(padLength) || 3)));
   const seq = String(start + Math.max(0, Math.floor(Number(index) || 0))).padStart(pad, '0');
-  return `${cleanPrefix}${seq}.jpg`;
+  return `${cleanPrefix}${seq}.${cleanExt}`;
 }
