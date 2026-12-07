@@ -19,6 +19,9 @@ const files = [
   'logo-pre-white.png',
   'logo.png',
   'logo.svg',
+  'favicon.png',
+  'favicon-32.png',
+  'apple-touch-icon.png',
   'payment-qr.png',
   'src/features/deliveries/deliveryMessages.js',
 ];
