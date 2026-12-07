@@ -22,6 +22,7 @@ import {
 } from '../../utils/cullMedia.js';
 import { notifyDbRefresh } from '../../utils/dbSync.js';
 import { LrSlider } from './LrSlider.jsx';
+import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 
 const EXPORT_CHUNK_SIZE = 50;
 const UPLOAD_CONCURRENCY = 2;
@@ -2700,6 +2701,10 @@ export function EditPage() {
                       label="Blacks"
                       value={activeSettings.blacks}
                       onChange={(v) => updateSetting('blacks', v)}
+                    />
+                    <ToneCurveEditor
+                      points={activeSettings.toneCurve}
+                      onChange={(pts) => updateSetting('toneCurve', pts)}
                     />
                   </div>
                 ) : null}
