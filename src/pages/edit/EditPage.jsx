@@ -128,7 +128,7 @@ function readUrlDeepLinkParams() {
   }
 }
 
-function writeSessionIdToUrl(sessionId) {
+function writeSessionIdToUrl(sessionId, { pushHistory = false } = {}) {
   try {
     const url = new URL(window.location.href);
     for (const key of [
@@ -138,7 +138,11 @@ function writeSessionIdToUrl(sessionId) {
       url.searchParams.delete(key);
     }
     if (sessionId) url.searchParams.set('session', sessionId);
-    window.history.replaceState({}, '', url.toString());
+    if (pushHistory && !window.history.state?.ssEditWorkspace) {
+      window.history.pushState({ ...(window.history.state || {}), ssEditWorkspace: true }, '', url.toString());
+    } else {
+      window.history.replaceState(window.history.state || {}, '', url.toString());
+    }
   } catch {
     // ignore history errors
   }
@@ -227,6 +231,8 @@ export function EditPage() {
   photosRef.current = photos;
   const activeSessionRef = useRef(null);
   activeSessionRef.current = activeSession;
+  const workspaceModeRef = useRef(workspaceMode);
+  workspaceModeRef.current = workspaceMode;
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -311,8 +317,9 @@ export function EditPage() {
     if (!cleanId) return;
     setSessionLoading(true);
     setError('');
+    const shouldPush = workspaceModeRef.current === 'home';
     setWorkspaceMode('cloud');
-    writeSessionIdToUrl(cleanId);
+    writeSessionIdToUrl(cleanId, { pushHistory: shouldPush });
 
     try {
       const res = await fetch(`/api/cull-photos?sessionId=${encodeURIComponent(cleanId)}`, {
@@ -604,7 +611,7 @@ export function EditPage() {
     }
   };
 
-  const handleBackToSessions = () => {
+  const resetWorkspaceToHome = useCallback(() => {
     uploadAbortRef.current = true;
     for (const timer of saveTimersRef.current.values()) clearTimeout(timer);
     saveTimersRef.current.clear();
@@ -623,9 +630,28 @@ export function EditPage() {
     setWorkspaceMode('home');
     writeSessionIdToUrl('');
     loadSessionsList();
+  }, [loadSessionsList, revokeLocalObjectUrls]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (workspaceModeRef.current !== 'home' && !window.history.state?.ssEditWorkspace) {
+        resetWorkspaceToHome();
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [resetWorkspaceToHome]);
+
+  const handleBackToSessions = () => {
+    if (typeof window !== 'undefined' && window.history.state?.ssEditWorkspace) {
+      window.history.back();
+      return;
+    }
+    resetWorkspaceToHome();
   };
 
   const handleStartQuickLocal = () => {
+    uploadAbortRef.current = true;
     revokeLocalObjectUrls(photosRef.current);
     setActiveSession(null);
     setPhotos([]);
@@ -637,8 +663,9 @@ export function EditPage() {
     setZoomScale(1);
     setPanOffset({ x: 0, y: 0 });
     setSyncStatus('idle');
+    const shouldPush = workspaceModeRef.current === 'home';
     setWorkspaceMode('local');
-    writeSessionIdToUrl('');
+    writeSessionIdToUrl('', { pushHistory: shouldPush });
   };
 
   // Cloud persistence helpers

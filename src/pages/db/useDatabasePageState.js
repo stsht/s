@@ -30,6 +30,9 @@ export function useDatabasePageState() {
   const [draft, setDraft] = useState({ title: 'Ms.', name: '', contact: '' });
   const [saveStatus, setSaveStatus] = useState('');
   const [mobileView, setMobileView] = useState('left');
+  const mobileViewRef = useRef(mobileView);
+  mobileViewRef.current = mobileView;
+  const handlingDbPopRef = useRef(false);
   useEffect(() => {
     if (!query.trim()) {
       setDebouncedQuery('');
@@ -94,17 +97,31 @@ export function useDatabasePageState() {
   );
 
   const back = useCallback(() => {
+    let leavingToMobileList = false;
     setSelected((cur) => {
       if (!cur) {
+        if (mobileViewRef.current === 'right') leavingToMobileList = true;
         setMobileView('left');
         return null;
       }
       if (cur.parent) {
         return cur.parent;
       }
+      leavingToMobileList = true;
       setMobileView('left');
       return null;
     });
+    if (
+      leavingToMobileList
+      && !handlingDbPopRef.current
+      && typeof window !== 'undefined'
+      && window.matchMedia?.('(max-width: 1023px)').matches
+      && window.history.state?.ssDbDetail
+    ) {
+      queueMicrotask(() => {
+        if (window.history.state?.ssDbDetail) window.history.back();
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -129,6 +146,41 @@ export function useDatabasePageState() {
   useEffect(() => {
     if (selected) setMobileView('right');
   }, [selected]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (
+      mobileView === 'right'
+      && window.matchMedia?.('(max-width: 1023px)').matches
+      && !window.history.state?.ssDbDetail
+    ) {
+      try {
+        window.history.pushState({ ...(window.history.state || {}), ssDbDetail: true }, '', window.location.href);
+      } catch {
+        // ignore history errors
+      }
+    }
+    return undefined;
+  }, [mobileView]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handlePopState = () => {
+      if (
+        mobileViewRef.current === 'right'
+        && window.matchMedia?.('(max-width: 1023px)').matches
+        && !window.history.state?.ssDbDetail
+      ) {
+        handlingDbPopRef.current = true;
+        back();
+        queueMicrotask(() => {
+          handlingDbPopRef.current = false;
+        });
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [back]);
 
   const {
     saveClient,
