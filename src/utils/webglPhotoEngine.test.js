@@ -5,7 +5,9 @@ import {
   TONE_CURVE_PRESETS,
   buildToneCurveLut,
   createDefaultEditSettings,
+  computeAutoWhiteBalanceFromPixels,
   isToneCurveActive,
+  solveWhiteBalanceFromRgb,
   cloneEditSettings,
   hasActiveEdits,
   clampSliderValue,
@@ -103,4 +105,29 @@ test('buildToneCurveLut produces linear identity and smooth S-curve / Matte LUTs
   const cloned = cloneEditSettings(s);
   cloned.toneCurve[1][1] = 10;
   assert.equal(s.toneCurve[1][1], 54, 'cloneEditSettings deep-clones toneCurve');
+});
+
+test('solveWhiteBalanceFromRgb and computeAutoWhiteBalanceFromPixels neutralize color casts accurately', () => {
+  const neutral = solveWhiteBalanceFromRgb(180, 180, 180);
+  assert.deepEqual(neutral, { temp: 0, tint: 0 });
+
+  const warmCast = solveWhiteBalanceFromRgb(230, 200, 155);
+  assert.ok(warmCast.temp < -20, 'Warm yellow cast requires negative (cooler) Temp');
+
+  const coolCast = solveWhiteBalanceFromRgb(160, 195, 235);
+  assert.ok(coolCast.temp > 20, 'Cool blue cast requires positive (warmer) Temp');
+
+  const greenCast = solveWhiteBalanceFromRgb(175, 215, 175);
+  assert.ok(greenCast.tint > 15, 'Green cast requires positive (magenta) Tint');
+
+  // 4x4 synthetic warm indoor image
+  const buf = new Uint8Array(4 * 4 * 4);
+  for (let i = 0; i < 16; i += 1) {
+    buf[i * 4] = 220;
+    buf[i * 4 + 1] = 195;
+    buf[i * 4 + 2] = 160;
+    buf[i * 4 + 3] = 255;
+  }
+  const autoWb = computeAutoWhiteBalanceFromPixels(buf, 4, 4);
+  assert.ok(autoWb.temp < -10, 'Auto WB cools down warm tungsten pixels');
 });

@@ -26,6 +26,139 @@ export const TONE_CURVE_PRESETS = [
   { id: 'bright', label: 'Bright', points: [[0, 0], [64, 78], [128, 146], [192, 206], [255, 255]] },
 ];
 
+export const WB_PRESETS = [
+  { id: 'as-shot', label: 'As Shot', temp: 0, tint: 0 },
+  { id: 'daylight', label: 'Daylight', temp: 6, tint: 2 },
+  { id: 'cloudy', label: 'Cloudy', temp: 16, tint: 4 },
+  { id: 'tungsten', label: 'Tungsten', temp: -28, tint: 4 },
+  { id: 'flash', label: 'Flash', temp: 10, tint: 3 },
+];
+
+/**
+ * Exact closed-form inverse of the linear-light WebGL WB gain formula:
+ *   wbGain = (1 + tWarm + 0.35*tTint, 1 - 0.55*tTint, 1 - tWarm + 0.35*tTint)
+ * Given an sRGB 0..255 sample (r, g, b) that should appear neutral gray,
+ * returns { temp, tint } in [-100, +100].
+ */
+export function solveWhiteBalanceFromRgb(r, g, b, strength = 1) {
+  const rLin = Math.pow(Math.max(0.015, Math.min(1, Number(r) / 255)), 2.2);
+  const gLin = Math.pow(Math.max(0.015, Math.min(1, Number(g) / 255)), 2.2);
+  const bLin = Math.pow(Math.max(0.015, Math.min(1, Number(b) / 255)), 2.2);
+
+  const gR = 1 / rLin;
+  const gG = 1 / gLin;
+  const gB = 1 / bLin;
+
+  // Normalize gains so (0.55 * (gR + gB)/2 + 0.35 * gG) / 0.90 = 1
+  const meanRB = (gR + gB) * 0.5;
+  const denom = (0.55 * meanRB + 0.35 * gG) / 0.9;
+  const scale = denom > 1e-6 ? 1 / denom : 1;
+
+  const nR = gR * scale;
+  const nG = gG * scale;
+  const nB = gB * scale;
+
+  const tWarm = ((nR - nB) * 0.5) * strength;
+  const tTint = (((nR + nB) * 0.5 - nG) / 0.9) * strength;
+
+  const temp = clampSliderValue(Math.round((tWarm / 0.24) * 100), -100, 100, 1);
+  const tint = clampSliderValue(Math.round((tTint / 0.18) * 100), -100, 100, 1);
+  return { temp, tint };
+}
+
+/**
+ * Neutral-biased Gray-World Auto White Balance estimator.
+ * Ignores clipped highlights, noisy deep shadows, and hyper-saturated pixels,
+ * weighting near-neutral mid-to-bright tones with gentle damping (0.78).
+ */
+export function computeAutoWhiteBalanceFromPixels(rgbaBytes, width, height) {
+  if (!rgbaBytes || !width || !height) return { temp: 0, tint: 0 };
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let weightSum = 0;
+
+  const total = width * height;
+  for (let i = 0; i < total; i += 1) {
+    const off = i * 4;
+    const r = rgbaBytes[off];
+    const g = rgbaBytes[off + 1];
+    const b = rgbaBytes[off + 2];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    if (maxC > 246 || maxC < 32) continue;
+
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (luma < 28) continue;
+
+    const sat = (maxC - minC) / Math.max(1, maxC);
+    if (sat > 0.55) continue;
+
+    // Favor near-neutral, well-lit surfaces (dresses, walls, highlights)
+    const neutralWeight = (1 - sat / 0.55) * (0.4 + 0.6 * (luma / 255));
+    sumR += r * neutralWeight;
+    sumG += g * neutralWeight;
+    sumB += b * neutralWeight;
+    weightSum += neutralWeight;
+  }
+
+  if (weightSum < 1) return { temp: 0, tint: 0 };
+  return solveWhiteBalanceFromRgb(sumR / weightSum, sumG / weightSum, sumB / weightSum, 0.78);
+}
+
+export function computeAutoWhiteBalanceFromImage(img) {
+  if (!img) return { temp: 0, tint: 0 };
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (!w || !h) return { temp: 0, tint: 0 };
+
+  const sampleEdge = 96;
+  const scale = Math.min(1, sampleEdge / Math.max(w, h));
+  const sw = Math.max(8, Math.round(w * scale));
+  const sh = Math.max(8, Math.round(h * scale));
+
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const data = ctx.getImageData(0, 0, sw, sh).data;
+  return computeAutoWhiteBalanceFromPixels(data, sw, sh);
+}
+
+export function sampleImageWhiteBalanceAt(img, normX, normY) {
+  if (!img) return null;
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (!w || !h) return null;
+
+  const cx = Math.min(w - 1, Math.max(0, Math.round(normX * (w - 1))));
+  const cy = Math.min(h - 1, Math.max(0, Math.round(normY * (h - 1))));
+  const radius = 2; // 5x5 average removes single-pixel chroma noise
+  const sx = Math.max(0, cx - radius);
+  const sy = Math.max(0, cy - radius);
+  const sw = Math.min(w - sx, radius * 2 + 1);
+  const sh = Math.min(h - sy, radius * 2 + 1);
+
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  const data = ctx.getImageData(0, 0, sw, sh).data;
+
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  const count = sw * sh;
+  for (let i = 0; i < count; i += 1) {
+    rSum += data[i * 4];
+    gSum += data[i * 4 + 1];
+    bSum += data[i * 4 + 2];
+  }
+  return solveWhiteBalanceFromRgb(rSum / count, gSum / count, bSum / count, 1);
+}
+
 export function normalizeToneCurvePoints(points) {
   if (!Array.isArray(points) || points.length < 2) {
     return DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]);
