@@ -27,6 +27,18 @@ import {
   processCullUploadFile,
 } from '../../utils/cullMedia.js';
 import { notifyDbRefresh } from '../../utils/dbSync.js';
+import {
+  applyPendingOpsToPhotos,
+  cacheSessionMediaOffline,
+  enqueuePendingPhotoEdit,
+  getAllPendingPhotoEdits,
+  listOfflineSavedSessionIds,
+  loadOfflineSessionSnapshot,
+  loadOfflineSessionsList,
+  removePendingPhotoEdit,
+  saveOfflineSessionSnapshot,
+  saveOfflineSessionsList,
+} from '../../utils/editOfflineStore.js';
 import { LrSlider } from './LrSlider.jsx';
 import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 
@@ -169,7 +181,11 @@ export function EditPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingSession, setDeletingSession] = useState(false);
   const [cleaningR2, setCleaningR2] = useState(false);
-  const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'offline' | 'error'
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [offlineSavedIds, setOfflineSavedIds] = useState(() => new Set());
+  const [offlineCacheProgress, setOfflineCacheProgress] = useState(null); // { done, total } | null
+  const flushingOfflineRef = useRef(false);
 
   // Editor & Culling state
   const [photos, setPhotos] = useState([]);
@@ -303,8 +319,25 @@ export function EditPage() {
       setSessions(nextSessions);
       setReadyEvents(nextReady);
       setDbEvents(nextEvents);
+      saveOfflineSessionsList({ sessions: nextSessions, readyEvents: nextReady, events: nextEvents }).catch(() => {});
+      listOfflineSavedSessionIds().then(setOfflineSavedIds).catch(() => {});
       return { sessions: nextSessions, readyEvents: nextReady, events: nextEvents, unauthorized: false };
     } catch (err) {
+      const cached = await loadOfflineSessionsList().catch(() => null);
+      listOfflineSavedSessionIds().then(setOfflineSavedIds).catch(() => {});
+      if (cached && (cached.sessions?.length || cached.readyEvents?.length)) {
+        setAuthRequired(false);
+        setSessions(cached.sessions || []);
+        setReadyEvents(cached.readyEvents || []);
+        setDbEvents(cached.dbEvents || []);
+        setError('Offline mode — showing cached events.');
+        return {
+          sessions: cached.sessions || [],
+          readyEvents: cached.readyEvents || [],
+          events: cached.dbEvents || [],
+          unauthorized: false,
+        };
+      }
       setError(err?.message || 'Could not load cloud sessions.');
       return { sessions: [], readyEvents: [], events: [], unauthorized: false };
     } finally {
@@ -335,8 +368,16 @@ export function EditPage() {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
       revokeLocalObjectUrls(photosRef.current);
-      const mapped = (Array.isArray(data.photos) ? data.photos : []).map(mapCloudPhotoToState);
-      setActiveSession(data.session || { id: cleanId, title: 'Event Session' });
+      const rawRows = Array.isArray(data.photos) ? data.photos : [];
+      const pendingForSession = await getAllPendingPhotoEdits(cleanId).catch(() => []);
+      const mapped = applyPendingOpsToPhotos(
+        rawRows.map(mapCloudPhotoToState),
+        pendingForSession,
+        cloneEditSettings,
+      );
+      const sessObj = data.session || { id: cleanId, title: 'Event Session' };
+      saveOfflineSessionSnapshot(cleanId, sessObj, rawRows).catch(() => {});
+      setActiveSession(sessObj);
       setPhotos(mapped);
       setActiveId(mapped[0]?.id || null);
       setCompareRightId(mapped[1]?.id || null);
@@ -347,7 +388,7 @@ export function EditPage() {
       setPanOffset({ x: 0, y: 0 });
       setFilterMode('all');
       setViewMode('single');
-      setSyncStatus('saved');
+      setSyncStatus(pendingForSession.length ? 'offline' : 'saved');
       if (mapped.length > 0) {
         setRenamePrefix(guessRenamePrefix(mapped[0].name));
       }
@@ -355,9 +396,34 @@ export function EditPage() {
         setError('Cloud edit_settings column is not migrated yet. Edits will stay local until migration runs.');
       }
     } catch (err) {
-      setError(err?.message || 'Could not open cloud session.');
-      setWorkspaceMode('home');
-      writeSessionIdToUrl('');
+      const snap = await loadOfflineSessionSnapshot(cleanId).catch(() => null);
+      if (snap && Array.isArray(snap.photos) && snap.photos.length) {
+        revokeLocalObjectUrls(photosRef.current);
+        const pendingForSession = await getAllPendingPhotoEdits(cleanId).catch(() => []);
+        const mapped = applyPendingOpsToPhotos(
+          snap.photos.map(mapCloudPhotoToState),
+          pendingForSession,
+          cloneEditSettings,
+        );
+        setActiveSession(snap.session || { id: cleanId, title: 'Event Session' });
+        setPhotos(mapped);
+        setActiveId(mapped[0]?.id || null);
+        setCompareRightId(mapped[1]?.id || null);
+        setSelectedIds(new Set());
+        setUndoStack([]);
+        setRedoStack([]);
+        setZoomScale(1);
+        setPanOffset({ x: 0, y: 0 });
+        setFilterMode('all');
+        setViewMode('single');
+        setSyncStatus('offline');
+        if (mapped.length > 0) setRenamePrefix(guessRenamePrefix(mapped[0].name));
+        showToast('Opened cached offline event — edits will auto-sync when online');
+      } else {
+        setError(err?.message || 'Could not open cloud session.');
+        setWorkspaceMode('home');
+        writeSessionIdToUrl('');
+      }
     } finally {
       setSessionLoading(false);
     }
@@ -668,10 +734,108 @@ export function EditPage() {
     writeSessionIdToUrl('', { pushHistory: shouldPush });
   };
 
-  // Cloud persistence helpers
+  const refreshPendingSyncCount = useCallback(async () => {
+    const all = await getAllPendingPhotoEdits().catch(() => []);
+    setPendingSyncCount(all.length);
+    return all.length;
+  }, []);
+
+  const flushPendingOfflineOps = useCallback(async ({ silent = false } = {}) => {
+    if (flushingOfflineRef.current) return 0;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
+    const pending = await getAllPendingPhotoEdits().catch(() => []);
+    setPendingSyncCount(pending.length);
+    if (!pending.length) return 0;
+
+    flushingOfflineRef.current = true;
+    setSyncStatus('saving');
+    let synced = 0;
+    let flagTouched = false;
+    try {
+      for (const op of pending) {
+        const res = await fetch('/api/cull-photo-status', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: op.sessionId,
+            photoId: op.photoId,
+            ...op.payload,
+          }),
+        });
+        if (res.status === 401) {
+          setAuthRequired(true);
+          break;
+        }
+        if (!res.ok) break;
+        await removePendingPhotoEdit(op.key);
+        synced += 1;
+        if (op.payload?.status !== undefined) flagTouched = true;
+      }
+      const remaining = await refreshPendingSyncCount();
+      setSyncStatus(remaining > 0 ? 'offline' : 'saved');
+      if (flagTouched) notifyDbRefresh('edit-flag');
+      if (synced > 0 && !silent) {
+        showToast(`Synced ${synced} offline edit${synced === 1 ? '' : 's'} to Cloud`);
+      }
+      return synced;
+    } catch {
+      const remaining = await refreshPendingSyncCount();
+      setSyncStatus(remaining > 0 ? 'offline' : 'error');
+      return synced;
+    } finally {
+      flushingOfflineRef.current = false;
+    }
+  }, [refreshPendingSyncCount, showToast]);
+
+  useEffect(() => {
+    refreshPendingSyncCount();
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      flushPendingOfflineOps({ silent: true });
+    }
+    const handleOnline = () => {
+      flushPendingOfflineOps({ silent: false });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [flushPendingOfflineOps, refreshPendingSyncCount]);
+
+  const handleSaveEventOffline = useCallback(async () => {
+    const session = activeSessionRef.current;
+    const list = photosRef.current;
+    if (!session?.id || !list.length || offlineCacheProgress) return;
+    setError('');
+    setOfflineCacheProgress({ done: 0, total: list.length * 2 });
+    try {
+      const res = await cacheSessionMediaOffline(list, ({ done, total }) => {
+        setOfflineCacheProgress({ done, total });
+      });
+      await saveOfflineSessionSnapshot(session.id, session, undefined, {
+        savedOffline: true,
+        cachedCount: res.cached,
+      });
+      setOfflineSavedIds((prev) => new Set([...prev, String(session.id)]));
+      showToast(`Saved ${list.length} photos for offline editing`);
+    } catch (err) {
+      setError(err?.message || 'Could not cache event offline.');
+    } finally {
+      setOfflineCacheProgress(null);
+    }
+  }, [offlineCacheProgress, showToast]);
+
+  // Cloud persistence helpers (with automatic IndexedDB offline queue fallback)
   const persistSinglePhotoCloud = useCallback(async (photoId, payload) => {
     const session = activeSessionRef.current;
     if (!session?.id || !photoId) return;
+    const queueOffline = async () => {
+      await enqueuePendingPhotoEdit(session.id, photoId, payload);
+      await refreshPendingSyncCount();
+      setSyncStatus('offline');
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await queueOffline();
+      return;
+    }
     setSyncStatus('saving');
     try {
       const res = await fetch('/api/cull-photo-status', {
@@ -685,21 +849,41 @@ export function EditPage() {
         }),
       });
       if (!res.ok) {
+        if (res.status >= 500) {
+          await queueOffline();
+          return;
+        }
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${res.status}`);
       }
-      setSyncStatus('saved');
+      const remaining = await refreshPendingSyncCount();
+      setSyncStatus(remaining > 0 ? 'offline' : 'saved');
       if (payload.status !== undefined) notifyDbRefresh('edit-flag');
     } catch (err) {
+      if (err instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        await queueOffline();
+        return;
+      }
       setSyncStatus('error');
       setError(`Cloud save failed: ${err?.message || 'Network error'}`);
     }
-  }, []);
+  }, [refreshPendingSyncCount]);
 
   const persistBatchPhotosCloud = useCallback(async (photoIds, payload) => {
     const session = activeSessionRef.current;
     const ids = Array.from(photoIds || []).filter(Boolean);
     if (!session?.id || !ids.length) return;
+    const queueBatchOffline = async () => {
+      for (const id of ids) {
+        await enqueuePendingPhotoEdit(session.id, id, payload);
+      }
+      await refreshPendingSyncCount();
+      setSyncStatus('offline');
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await queueBatchOffline();
+      return;
+    }
     setSyncStatus('saving');
     try {
       const chunkSize = 100;
@@ -716,17 +900,26 @@ export function EditPage() {
           }),
         });
         if (!res.ok) {
+          if (res.status >= 500) {
+            await queueBatchOffline();
+            return;
+          }
           const data = await res.json().catch(() => ({}));
           throw new Error(data.error || `HTTP ${res.status}`);
         }
       }
-      setSyncStatus('saved');
+      const remaining = await refreshPendingSyncCount();
+      setSyncStatus(remaining > 0 ? 'offline' : 'saved');
       if (payload.status !== undefined) notifyDbRefresh('edit-flag');
     } catch (err) {
+      if (err instanceof TypeError || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        await queueBatchOffline();
+        return;
+      }
       setSyncStatus('error');
       setError(`Cloud batch save failed: ${err?.message || 'Network error'}`);
     }
-  }, []);
+  }, [refreshPendingSyncCount]);
 
   const scheduleCloudEditSave = useCallback((photoId, nextSettings) => {
     if (!activeSessionRef.current?.id || !photoId) return;
@@ -2033,7 +2226,12 @@ export function EditPage() {
                             }}
                           >
                             <div className="edit-session-top">
-                              <span className="edit-session-title">{s.title || 'Untitled Event'}</span>
+                              <span className="edit-session-title">
+                                {s.title || 'Untitled Event'}
+                                {offlineSavedIds.has(String(s.id)) && (
+                                  <span className="edit-offline-badge">Offline</span>
+                                )}
+                              </span>
                               <button
                                 type="button"
                                 className="edit-session-del"
@@ -2248,13 +2446,28 @@ export function EditPage() {
                 {activeSession ? activeSession.title : 'Quick Local Editor'}
               </span>
               {activeSession ? (
-                <span className={`edit-sync-pill is-${syncStatus}`}>
-                  {syncStatus === 'saving'
-                    ? 'Saving…'
-                    : syncStatus === 'error'
-                      ? 'Sync Error'
-                      : 'Cloud Synced'}
-                </span>
+                pendingSyncCount > 0 ? (
+                  <button
+                    type="button"
+                    className="edit-sync-pill is-offline is-clickable"
+                    onClick={() => flushPendingOfflineOps({ silent: false })}
+                    title="Click to sync pending offline edits to Cloud"
+                  >
+                    {syncStatus === 'saving'
+                      ? `Syncing (${pendingSyncCount})…`
+                      : `Offline · ${pendingSyncCount} pending`}
+                  </button>
+                ) : (
+                  <span className={`edit-sync-pill is-${syncStatus}`}>
+                    {syncStatus === 'saving'
+                      ? 'Saving…'
+                      : syncStatus === 'offline'
+                        ? 'Offline Mode'
+                        : syncStatus === 'error'
+                          ? 'Sync Error'
+                          : 'Cloud Synced'}
+                  </span>
+                )
               ) : (
                 <span className="edit-sync-pill is-local">Local RAM</span>
               )}
@@ -2283,6 +2496,21 @@ export function EditPage() {
             </button>
           ) : (
             <>
+              {activeSession && photos.length > 0 && (
+                <button
+                  type="button"
+                  className={`edit-btn edit-btn-ghost${offlineSavedIds.has(String(activeSession.id)) ? ' is-offline-ready' : ''}`}
+                  onClick={handleSaveEventOffline}
+                  disabled={Boolean(offlineCacheProgress)}
+                  title="Cache WebP previews locally on this device for offline editing"
+                >
+                  {offlineCacheProgress
+                    ? `Caching ${offlineCacheProgress.done}/${offlineCacheProgress.total}`
+                    : offlineSavedIds.has(String(activeSession.id))
+                      ? '✓ Offline'
+                      : '↓ Offline'}
+                </button>
+              )}
               <button
                 type="button"
                 className="edit-btn edit-btn-ghost"
