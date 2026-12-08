@@ -4,7 +4,10 @@ import {
   WB_PRESETS,
   WebGLPhotoRenderer,
   computeAutoWhiteBalanceFromImage,
+  computeSkinMatchSettings,
+  extractSkinStatsFromImage,
   sampleImageWhiteBalanceAt,
+  sampleSkinStatsAt,
   cloneEditSettings,
   createDefaultEditSettings,
   createPreviewProxy,
@@ -182,6 +185,8 @@ export function EditPage() {
   const [showOriginal, setShowOriginal] = useState(false);
   const [photoFullscreen, setPhotoFullscreen] = useState(false);
   const [wbPickerActive, setWbPickerActive] = useState(false);
+  const [skinPickerActive, setSkinPickerActive] = useState(false);
+  const [skinRef, setSkinRef] = useState(null);
   const activeImageRef = useRef(null);
   const [actionHud, setActionHud] = useState(null);
   const holdOriginalRef = useRef(false);
@@ -830,6 +835,33 @@ export function EditPage() {
   }, []);
 
   const handleStagePointerDown = (e) => {
+    if (skinPickerActive) {
+      e.preventDefault();
+      e.stopPropagation();
+      const canvas = canvasRef.current;
+      const img = activeImageRef.current;
+      if (canvas && img && activePhoto) {
+        const rect = canvas.getBoundingClientRect();
+        if (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom
+        ) {
+          const normX = (e.clientX - rect.left) / rect.width;
+          const normY = (e.clientY - rect.top) / rect.height;
+          const stats = sampleSkinStatsAt(img, normX, normY);
+          if (stats) {
+            setSkinRef({ photoId: activePhoto.id, photoName: activePhoto.name, stats });
+            showToast(`Skin Ref sampled from ${activePhoto.name}`);
+          }
+        }
+      }
+      setSkinPickerActive(false);
+      return;
+    }
     if (wbPickerActive) {
       e.preventDefault();
       e.stopPropagation();
@@ -1120,6 +1152,35 @@ export function EditPage() {
     setWbPickerActive(false);
     showToast(`Auto WB: Temp ${wb.temp >= 0 ? `+${wb.temp}` : wb.temp} · Tint ${wb.tint >= 0 ? `+${wb.tint}` : wb.tint}`);
   }, [activePhoto, updateSettingsBatch, showToast]);
+
+  const handleSetSkinRefAuto = useCallback(() => {
+    const img = activeImageRef.current;
+    if (!img || !activePhoto) return;
+    const stats = extractSkinStatsFromImage(img);
+    if (!stats) {
+      setSkinPickerActive(true);
+      showToast('No skin area auto-detected — tap directly on a face to set Skin Ref');
+      return;
+    }
+    setSkinPickerActive(false);
+    setSkinRef({ photoId: activePhoto.id, photoName: activePhoto.name, stats });
+    showToast(`Skin Ref set from ${activePhoto.name}`);
+  }, [activePhoto, showToast]);
+
+  const handleApplySkinMatch = useCallback((mode) => {
+    const img = activeImageRef.current;
+    if (!img || !activePhoto || !skinRef?.stats) return;
+    const targetStats = extractSkinStatsFromImage(img);
+    if (!targetStats) {
+      showToast('No skin tone detected in this photo — try Tap Skin on the reference');
+      return;
+    }
+    const matched = computeSkinMatchSettings(skinRef.stats, targetStats, activePhoto.settings, mode);
+    const targetId = activePhoto.id;
+    setPhotos((prev) => prev.map((p) => (p.id === targetId ? { ...p, settings: matched } : p)));
+    scheduleCloudEditSave(targetId, matched);
+    showToast(mode === 'hybrid' ? 'Matched Skin + Ambient (Hybrid)' : 'Matched Skin Only (Orange/Red HSL)');
+  }, [activePhoto, skinRef, scheduleCloudEditSave, showToast]);
 
   const updateHslSetting = useCallback((channelKey, prop, value) => {
     if (!activePhoto) return;
@@ -1432,7 +1493,9 @@ export function EditPage() {
         e.preventDefault();
         applyRating(Number(e.key));
       } else if (e.key === 'Escape') {
-        if (wbPickerActive) {
+        if (skinPickerActive) {
+          setSkinPickerActive(false);
+        } else if (wbPickerActive) {
           setWbPickerActive(false);
         } else if (zoomScale > 1) {
           cycleZoom(1);
@@ -1476,6 +1539,7 @@ export function EditPage() {
     zoomScale,
     photoFullscreen,
     wbPickerActive,
+    skinPickerActive,
     handleUndo,
     handleRedo,
     handleCopySettings,
@@ -2583,7 +2647,7 @@ export function EditPage() {
             ) : (
               <>
                 <div
-                  className={`edit-canvas-wrap ${zoomScale > 1 ? 'is-zoomed' : ''} ${wbPickerActive ? 'is-wb-picker' : ''}`}
+                  className={`edit-canvas-wrap ${zoomScale > 1 ? 'is-zoomed' : ''} ${wbPickerActive || skinPickerActive ? 'is-wb-picker' : ''}`}
                   onPointerDown={handleStagePointerDown}
                   onPointerMove={handleStagePointerMove}
                   onPointerUp={handleStagePointerUp}
@@ -2602,9 +2666,11 @@ export function EditPage() {
                             : undefined
                         }
                       />
-                      <div className={`edit-ba-pill ${showOriginal || wbPickerActive ? 'is-before' : ''}`}>
-                        {wbPickerActive
-                          ? 'Tap a neutral white or gray area on the photo · Esc to cancel'
+                      <div className={`edit-ba-pill ${showOriginal || wbPickerActive || skinPickerActive ? 'is-before' : ''}`}>
+                        {skinPickerActive
+                          ? 'Tap a cheek or forehead on this reference photo · Esc to cancel'
+                          : wbPickerActive
+                            ? 'Tap a neutral white or gray area on the photo · Esc to cancel'
                           : zoomScale > 1
                             ? `Zoom ${zoomScale * 100}% · Drag to pan · Double-tap or Z to fit`
                             : showOriginal
@@ -2846,6 +2912,58 @@ export function EditPage() {
                       value={activeSettings.saturation}
                       onChange={(v) => updateSetting('saturation', v)}
                     />
+
+                    <div className="edit-wb-box edit-skin-box">
+                      <div className="edit-wb-head">
+                        <span className="edit-wb-label">
+                          Skin Match {skinRef ? `· ${skinRef.photoName}` : ''}
+                        </span>
+                        <div className="edit-wb-actions">
+                          <button
+                            type="button"
+                            className="edit-wb-btn"
+                            onClick={handleSetSkinRefAuto}
+                            disabled={viewMode !== 'single' || !activePhoto}
+                            title="Auto-detect skin tone from current photo as reference"
+                          >
+                            Set Ref
+                          </button>
+                          <button
+                            type="button"
+                            className={`edit-wb-btn ${skinPickerActive ? 'is-active' : ''}`}
+                            onClick={() => {
+                              if (viewMode !== 'single') setViewMode('single');
+                              setWbPickerActive(false);
+                              setSkinPickerActive((v) => !v);
+                            }}
+                            disabled={!activePhoto}
+                            title="Tap directly on skin/face to set reference"
+                          >
+                            ◎ Tap Skin
+                          </button>
+                        </div>
+                      </div>
+                      <div className="edit-wb-presets" role="group" aria-label="Apply skin match">
+                        <button
+                          type="button"
+                          className="edit-wb-preset-btn"
+                          disabled={!skinRef || viewMode !== 'single' || !activePhoto}
+                          onClick={() => handleApplySkinMatch('skin-only')}
+                          title="Match only Skin Tone (Orange/Red HSL) — keeps decor & ambient WB untouched"
+                        >
+                          Skin Only
+                        </button>
+                        <button
+                          type="button"
+                          className="edit-wb-preset-btn"
+                          disabled={!skinRef || viewMode !== 'single' || !activePhoto}
+                          onClick={() => handleApplySkinMatch('hybrid')}
+                          title="Match Skin Tone + gentle Exposure/WB ambient alignment"
+                        >
+                          Hybrid (Skin + Light)
+                        </button>
+                      </div>
+                    </div>
 
                     <div className="edit-hsl-block">
                       <div className="edit-hsl-head">
