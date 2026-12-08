@@ -26,6 +26,11 @@ const files = [
   'favicon.png',
   'favicon-32.png',
   'apple-touch-icon.png',
+  'icon-512.png',
+  'icon-maskable-512.png',
+  'manifest.webmanifest',
+  'sw.js',
+  'pwa-register.js',
   'payment-qr.png',
   'src/features/deliveries/deliveryMessages.js',
 ];
