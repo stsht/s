@@ -7,6 +7,8 @@ import {
   createDefaultEditSettings,
   computeAutoWhiteBalanceFromPixels,
   isToneCurveActive,
+  computeSkinMatchSettings,
+  extractSkinStatsFromPixels,
   solveWhiteBalanceFromRgb,
   cloneEditSettings,
   hasActiveEdits,
@@ -130,4 +132,31 @@ test('solveWhiteBalanceFromRgb and computeAutoWhiteBalanceFromPixels neutralize 
   }
   const autoWb = computeAutoWhiteBalanceFromPixels(buf, 4, 4);
   assert.ok(autoWb.temp < -10, 'Auto WB cools down warm tungsten pixels');
+});
+
+test('extractSkinStatsFromPixels and computeSkinMatchSettings support Skin Only and Hybrid modes', () => {
+  const mkSkinBuf = (r, g, b) => {
+    const buf = new Uint8Array(4 * 4 * 4);
+    for (let i = 0; i < 16; i += 1) {
+      buf[i * 4] = r;
+      buf[i * 4 + 1] = g;
+      buf[i * 4 + 2] = b;
+      buf[i * 4 + 3] = 255;
+    }
+    return buf;
+  };
+  const refStats = extractSkinStatsFromPixels(mkSkinBuf(224, 174, 146), 4, 4);
+  const tgtStats = extractSkinStatsFromPixels(mkSkinBuf(195, 142, 118), 4, 4);
+  assert.ok(refStats && tgtStats, 'Extracts skin stats from skin-toned pixels');
+
+  const base = createDefaultEditSettings();
+  const skinOnly = computeSkinMatchSettings(refStats, tgtStats, base, 'skin-only');
+  assert.equal(skinOnly.exposure, 0, 'Skin Only keeps Exposure untouched');
+  assert.equal(skinOnly.temp, 0, 'Skin Only keeps Temp untouched');
+  assert.equal(skinOnly.tint, 0, 'Skin Only keeps Tint untouched');
+  assert.ok(skinOnly.hsl.orange.l > 0, 'Skin Only lifts Orange Luminance to match brighter ref skin');
+
+  const hybrid = computeSkinMatchSettings(refStats, tgtStats, base, 'hybrid');
+  assert.ok(hybrid.exposure > 0, 'Hybrid gently lifts Exposure toward reference');
+  assert.ok(hybrid.hsl.orange.l > 0, 'Hybrid also fine-tunes Orange Luminance');
 });

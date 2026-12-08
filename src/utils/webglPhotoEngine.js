@@ -159,6 +159,163 @@ export function sampleImageWhiteBalanceAt(img, normX, normY) {
   return solveWhiteBalanceFromRgb(rSum / count, gSum / count, bSum / count, 1);
 }
 
+function rgbToHslStats(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) * 0.5;
+  const d = max - min;
+  let h = 0;
+  let s = 0;
+  if (d > 1e-5) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (max === rn) h = ((gn - bn) / d) % 6;
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { hDeg: h, sat: s, lum: l };
+}
+
+export function extractSkinStatsFromPixels(rgbaBytes, width, height) {
+  if (!rgbaBytes || !width || !height) return null;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let wSum = 0;
+
+  const total = width * height;
+  for (let i = 0; i < total; i += 1) {
+    const off = i * 4;
+    const r = rgbaBytes[off];
+    const g = rgbaBytes[off + 1];
+    const b = rgbaBytes[off + 2];
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (luma < 42 || luma > 236) continue;
+
+    const { hDeg, sat, lum } = rgbToHslStats(r, g, b);
+    if (hDeg < 4 || hDeg > 50 || sat < 0.12 || sat > 0.68 || lum < 0.16 || lum > 0.90) continue;
+
+    const hueW = 1 - Math.abs(hDeg - 24) / 28;
+    const satW = 1 - Math.min(1, Math.abs(sat - 0.34) / 0.4);
+    const w = Math.max(0.05, hueW * satW);
+    sumR += r * w;
+    sumG += g * w;
+    sumB += b * w;
+    wSum += w;
+  }
+
+  if (wSum < 1) return null;
+  const avgR = sumR / wSum;
+  const avgG = sumG / wSum;
+  const avgB = sumB / wSum;
+  const hsl = rgbToHslStats(avgR, avgG, avgB);
+  return { r: avgR, g: avgG, b: avgB, ...hsl, source: 'auto' };
+}
+
+export function extractSkinStatsFromImage(img) {
+  if (!img) return null;
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (!w || !h) return null;
+
+  const sampleEdge = 96;
+  const scale = Math.min(1, sampleEdge / Math.max(w, h));
+  const sw = Math.max(8, Math.round(w * scale));
+  const sh = Math.max(8, Math.round(h * scale));
+
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const data = ctx.getImageData(0, 0, sw, sh).data;
+  return extractSkinStatsFromPixels(data, sw, sh);
+}
+
+export function sampleSkinStatsAt(img, normX, normY) {
+  if (!img) return null;
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (!w || !h) return null;
+
+  const cx = Math.min(w - 1, Math.max(0, Math.round(normX * (w - 1))));
+  const cy = Math.min(h - 1, Math.max(0, Math.round(normY * (h - 1))));
+  const radius = 4;
+  const sx = Math.max(0, cx - radius);
+  const sy = Math.max(0, cy - radius);
+  const sw = Math.min(w - sx, radius * 2 + 1);
+  const sh = Math.min(h - sy, radius * 2 + 1);
+
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  const data = ctx.getImageData(0, 0, sw, sh).data;
+
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  const count = sw * sh;
+  for (let i = 0; i < count; i += 1) {
+    rSum += data[i * 4];
+    gSum += data[i * 4 + 1];
+    bSum += data[i * 4 + 2];
+  }
+  const avgR = rSum / count;
+  const avgG = gSum / count;
+  const avgB = bSum / count;
+  const hsl = rgbToHslStats(avgR, avgG, avgB);
+  return { r: avgR, g: avgG, b: avgB, ...hsl, source: 'sample' };
+}
+
+export function computeSkinMatchSettings(refStats, targetStats, baseSettings, mode = 'skin-only') {
+  const next = cloneEditSettings(baseSettings);
+  if (!refStats || !targetStats) return next;
+
+  const dHue = refStats.hDeg - targetStats.hDeg;
+  const dSat = refStats.sat - targetStats.sat;
+  const dLum = refStats.lum - targetStats.lum;
+
+  if (mode === 'hybrid') {
+    const expShift = clampSliderValue(dLum * 2.2, -0.85, 0.85, 0.05);
+    next.exposure = clampSliderValue((next.exposure || 0) + expShift, -4, 4, 0.05);
+
+    const refWb = solveWhiteBalanceFromRgb(refStats.r, refStats.g, refStats.b, 0.45);
+    const tgtWb = solveWhiteBalanceFromRgb(targetStats.r, targetStats.g, targetStats.b, 0.45);
+    const dTemp = clampSliderValue(tgtWb.temp - refWb.temp, -28, 28, 1);
+    const dTint = clampSliderValue(tgtWb.tint - refWb.tint, -22, 22, 1);
+    next.temp = clampSliderValue((next.temp || 0) + dTemp, -100, 100, 1);
+    next.tint = clampSliderValue((next.tint || 0) + dTint, -100, 100, 1);
+  }
+
+  const hueScale = mode === 'hybrid' ? 0.65 : 1.0;
+  const lumScale = mode === 'hybrid' ? 0.45 : 1.0;
+
+  const orangeH = clampSliderValue(Math.round(dHue * 1.9 * hueScale), -55, 55, 1);
+  const orangeS = clampSliderValue(Math.round(dSat * 145), -50, 50, 1);
+  const orangeL = clampSliderValue(Math.round(dLum * 140 * lumScale), -55, 55, 1);
+
+  next.hsl.orange = {
+    h: clampSliderValue((next.hsl.orange?.h || 0) + orangeH, -100, 100, 1),
+    s: clampSliderValue((next.hsl.orange?.s || 0) + orangeS, -100, 100, 1),
+    l: clampSliderValue((next.hsl.orange?.l || 0) + orangeL, -100, 100, 1),
+  };
+
+  next.hsl.red = {
+    h: clampSliderValue((next.hsl.red?.h || 0) + Math.round(orangeH * 0.4), -100, 100, 1),
+    s: clampSliderValue((next.hsl.red?.s || 0) + Math.round(orangeS * 0.35), -100, 100, 1),
+    l: clampSliderValue((next.hsl.red?.l || 0) + Math.round(orangeL * 0.35), -100, 100, 1),
+  };
+
+  return next;
+}
+
+
 export function normalizeToneCurvePoints(points) {
   if (!Array.isArray(points) || points.length < 2) {
     return DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]);
