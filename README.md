@@ -9,12 +9,14 @@ The project is built as a Vite multi-page application and deployed to Cloudflare
 | Path | Purpose |
 | --- | --- |
 | `/db` | Main database and operations workspace |
+| `/edit` | WebGL photo culling and editing workspace (with XMP sync and offline support) |
 | `/g` | Client delivery and gallery experience, including payment-proof actions |
 | `/l` | Delivery link generator |
 | `/inv` | Invoice generator and composer |
 | `/t` | Standalone reading / recitation page |
+| `/mlbb` | Standalone MLBB accounts page |
 
-The first four routes are the core StarShots operations surfaces. `/t` is a standalone page built and hosted in the same project.
+The first five routes are the core StarShots operations and client surfaces. `/t` and `/mlbb` are standalone pages built and hosted in the same project.
 
 ## Technology
 
@@ -22,7 +24,7 @@ The first four routes are the core StarShots operations surfaces. `/t` is a stan
 - **Build:** Vite 6 (multi-page inputs are declared in `vite.config.js`)
 - **Hosting and server runtime:** Cloudflare Pages, Wrangler, and the root `_worker.js`
 - **Serverless endpoints:** the root `_worker.js` (Cloudflare Pages advanced mode); it handles every `/api/*` route
-- **Data and file storage:** Supabase REST API and Storage
+- **Data and file storage:** Supabase REST API and Storage, plus Cloudflare R2 for `/edit` previews
 
 ## Repository layout
 
@@ -31,11 +33,12 @@ The first four routes are the core StarShots operations surfaces. `/t` is a stan
 | `src/pages/` | React entry points and page-specific UI |
 | `src/components/` | Shared React components |
 | `src/features/` | Domain-specific features |
+| `src/utils/` | Shared utilities, WebGL/XMP/offline logic, and unit tests |
 | `_worker.js` | Custom Cloudflare Pages Worker and API routing |
-| `db/`, `g/`, `l/`, `inv/`, `t/` | HTML entry points for the multi-page build |
+| `db/`, `edit/`, `g/`, `l/`, `inv/`, `t/`, `mlbb/` | HTML entry points for the multi-page build |
 | `scripts/copy-static.mjs` | Copies required root-level static assets and the Worker into `dist/` |
 | `*.sql` | Versioned database migration/reference scripts |
-| `.kiro/steering/` | Repository-specific development and architecture guidance |
+| `AGENTS.md` | Repository-specific development guardrails and architecture guidance |
 | `docs/archive/` | Dated historical checkpoints; not the source of current runtime behavior |
 
 ## Getting started
@@ -98,6 +101,7 @@ Payment/deposit state, payment-proof review state, and an active payment request
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Start the Vite development server |
+| `npm test` | Run all unit test suites under `src/` |
 | `npm run build` | Build all configured pages and copy required static assets |
 | `npm run preview` | Preview the production build locally |
 | `npm run pages:dev` | Run the site through Wrangler Pages locally |
