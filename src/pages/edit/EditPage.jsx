@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   HSL_CHANNELS,
+  WB_PRESETS,
   WebGLPhotoRenderer,
+  computeAutoWhiteBalanceFromImage,
+  sampleImageWhiteBalanceAt,
   cloneEditSettings,
   createDefaultEditSettings,
   createPreviewProxy,
@@ -178,6 +181,8 @@ export function EditPage() {
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
   const [showOriginal, setShowOriginal] = useState(false);
   const [photoFullscreen, setPhotoFullscreen] = useState(false);
+  const [wbPickerActive, setWbPickerActive] = useState(false);
+  const activeImageRef = useRef(null);
   const [actionHud, setActionHud] = useState(null);
   const holdOriginalRef = useRef(false);
   const hudTimerRef = useRef(null);
@@ -784,6 +789,7 @@ export function EditPage() {
         if (!rendererRef.current) {
           rendererRef.current = new WebGLPhotoRenderer(canvasRef.current);
         }
+        activeImageRef.current = img;
         rendererRef.current.setImage(img);
         rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
       } catch (err) {
@@ -824,6 +830,33 @@ export function EditPage() {
   }, []);
 
   const handleStagePointerDown = (e) => {
+    if (wbPickerActive) {
+      e.preventDefault();
+      e.stopPropagation();
+      const canvas = canvasRef.current;
+      const img = activeImageRef.current;
+      if (canvas && img) {
+        const rect = canvas.getBoundingClientRect();
+        if (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom
+        ) {
+          const normX = (e.clientX - rect.left) / rect.width;
+          const normY = (e.clientY - rect.top) / rect.height;
+          const wb = sampleImageWhiteBalanceAt(img, normX, normY);
+          if (wb) {
+            updateSettingsBatch({ temp: wb.temp, tint: wb.tint });
+            showToast(`Picked WB: Temp ${wb.temp >= 0 ? `+${wb.temp}` : wb.temp} · Tint ${wb.tint >= 0 ? `+${wb.tint}` : wb.tint}`);
+          }
+        }
+      }
+      setWbPickerActive(false);
+      return;
+    }
     if (zoomScale > 1) {
       e.currentTarget.setPointerCapture?.(e.pointerId);
       panDragRef.current = {
@@ -1066,6 +1099,27 @@ export function EditPage() {
     }));
     if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
   }, [activePhoto, scheduleCloudEditSave]);
+
+  const updateSettingsBatch = useCallback((patch) => {
+    if (!activePhoto || !patch) return;
+    const targetId = activePhoto.id;
+    let nextSettings = null;
+    setPhotos((prev) => prev.map((p) => {
+      if (p.id !== targetId) return p;
+      nextSettings = { ...p.settings, ...patch };
+      return { ...p, settings: nextSettings };
+    }));
+    if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
+  }, [activePhoto, scheduleCloudEditSave]);
+
+  const handleAutoWb = useCallback(() => {
+    const img = activeImageRef.current;
+    if (!img || !activePhoto) return;
+    const wb = computeAutoWhiteBalanceFromImage(img);
+    updateSettingsBatch({ temp: wb.temp, tint: wb.tint });
+    setWbPickerActive(false);
+    showToast(`Auto WB: Temp ${wb.temp >= 0 ? `+${wb.temp}` : wb.temp} · Tint ${wb.tint >= 0 ? `+${wb.tint}` : wb.tint}`);
+  }, [activePhoto, updateSettingsBatch, showToast]);
 
   const updateHslSetting = useCallback((channelKey, prop, value) => {
     if (!activePhoto) return;
@@ -1356,6 +1410,12 @@ export function EditPage() {
         if (visiblePhotos.length >= 2) {
           setViewMode((m) => (m === 'compare' ? 'single' : 'compare'));
         }
+      } else if (e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        if (viewMode === 'single') {
+          setActiveTab('color');
+          setWbPickerActive((v) => !v);
+        }
       } else if (e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (viewMode === 'single') cycleZoom(zoomScale === 1 ? 2 : 1);
@@ -1372,7 +1432,9 @@ export function EditPage() {
         e.preventDefault();
         applyRating(Number(e.key));
       } else if (e.key === 'Escape') {
-        if (zoomScale > 1) {
+        if (wbPickerActive) {
+          setWbPickerActive(false);
+        } else if (zoomScale > 1) {
           cycleZoom(1);
         } else if (photoFullscreen) {
           setPhotoFullscreen(false);
@@ -1413,6 +1475,7 @@ export function EditPage() {
     compareTargetSlot,
     zoomScale,
     photoFullscreen,
+    wbPickerActive,
     handleUndo,
     handleRedo,
     handleCopySettings,
@@ -2520,7 +2583,7 @@ export function EditPage() {
             ) : (
               <>
                 <div
-                  className={`edit-canvas-wrap ${zoomScale > 1 ? 'is-zoomed' : ''}`}
+                  className={`edit-canvas-wrap ${zoomScale > 1 ? 'is-zoomed' : ''} ${wbPickerActive ? 'is-wb-picker' : ''}`}
                   onPointerDown={handleStagePointerDown}
                   onPointerMove={handleStagePointerMove}
                   onPointerUp={handleStagePointerUp}
@@ -2539,12 +2602,14 @@ export function EditPage() {
                             : undefined
                         }
                       />
-                      <div className={`edit-ba-pill ${showOriginal ? 'is-before' : ''}`}>
-                        {zoomScale > 1
-                          ? `Zoom ${zoomScale * 100}% · Drag to pan · Double-tap or Z to fit`
-                          : showOriginal
-                            ? 'Original (Before)'
-                            : 'Hold \\ for Original · Tab for Fullscreen · Z to Zoom'}
+                      <div className={`edit-ba-pill ${showOriginal || wbPickerActive ? 'is-before' : ''}`}>
+                        {wbPickerActive
+                          ? 'Tap a neutral white or gray area on the photo · Esc to cancel'
+                          : zoomScale > 1
+                            ? `Zoom ${zoomScale * 100}% · Drag to pan · Double-tap or Z to fit`
+                            : showOriginal
+                              ? 'Original (Before)'
+                              : 'Hold \\ for Original · Tab for Fullscreen · Z to Zoom'}
                       </div>
                       {photoFullscreen ? (
                         <button
@@ -2711,6 +2776,54 @@ export function EditPage() {
 
                 {activeTab === 'color' ? (
                   <div className="edit-slider-group">
+                    <div className="edit-wb-box">
+                      <div className="edit-wb-head">
+                        <span className="edit-wb-label">White Balance</span>
+                        <div className="edit-wb-actions">
+                          <button
+                            type="button"
+                            className="edit-wb-btn"
+                            onClick={handleAutoWb}
+                            disabled={viewMode !== 'single' || !activePhoto}
+                            title="Auto White Balance"
+                          >
+                            Auto
+                          </button>
+                          <button
+                            type="button"
+                            className={`edit-wb-btn ${wbPickerActive ? 'is-active' : ''}`}
+                            onClick={() => {
+                              if (viewMode !== 'single') setViewMode('single');
+                              setWbPickerActive((v) => !v);
+                            }}
+                            disabled={!activePhoto}
+                            title="White Balance Eyedropper (W)"
+                          >
+                            ◎ Pick
+                          </button>
+                        </div>
+                      </div>
+                      <div className="edit-wb-presets" role="group" aria-label="White balance presets">
+                        {WB_PRESETS.map((preset) => {
+                          const isMatch =
+                            Math.round(activeSettings.temp || 0) === preset.temp &&
+                            Math.round(activeSettings.tint || 0) === preset.tint;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              className={`edit-wb-preset-btn ${isMatch ? 'is-active' : ''}`}
+                              onClick={() => {
+                                setWbPickerActive(false);
+                                updateSettingsBatch({ temp: preset.temp, tint: preset.tint });
+                              }}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <LrSlider
                       label="Temp"
                       value={activeSettings.temp}
