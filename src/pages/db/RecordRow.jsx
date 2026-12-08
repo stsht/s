@@ -942,10 +942,8 @@ function PaymentProofEntryReview({ entry, summary, onReviewed }) {
     setError('');
     setOcrNote('Scanning receipt image...');
     try {
-      const mod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
-      const Tesseract = mod.default || mod;
-      const result = await Tesseract.recognize(imageUrl, 'eng+ind');
-      const rawText = result?.data?.text || '';
+      const { recognizeReceiptText } = await import('../../utils/receiptOcr.js');
+      const rawText = await recognizeReceiptText(imageUrl, 'eng+ind');
       const found = extractReceiptAmountCandidates(rawText, summary);
       setOcrCandidates(found);
       if (found.length > 0) {
