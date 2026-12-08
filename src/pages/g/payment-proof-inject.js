@@ -444,10 +444,9 @@ async function detectReceiptDateTimeFromFile(file) {
     const url = URL.createObjectURL(file);
     try {
       const ocrPromise = (async () => {
-        const mod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
-        const Tesseract = mod.default || mod;
-        const result = await Tesseract.recognize(url, 'eng+ind');
-        const parsed = extractReceiptDateTime(result?.data?.text || '');
+        const { recognizeReceiptText } = await import('../../utils/receiptOcr.js');
+        const text = await recognizeReceiptText(url, 'eng+ind');
+        const parsed = extractReceiptDateTime(text);
         return (parsed.date || parsed.time) ? parsed : null;
       })();
       const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 8000));

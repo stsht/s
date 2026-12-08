@@ -124,7 +124,9 @@ async function paymentProofStorageRequest(env, objectPath, options = {}) {
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `Payment proof storage error ${response.status}`);
+    const err = new Error(text || `Payment proof storage error ${response.status}`);
+    err.storage = true;
+    throw err;
   }
   return response;
 }
@@ -157,6 +159,19 @@ function json(data, status = 200, headers = {}, request = null) {
       ...headers
     }
   });
+}
+
+function publicServerError(scope, error, fallback) {
+  console.warn(`[api] ${scope}`, error?.status || '', error?.code || '', error?.message || error);
+  return fallback;
+}
+
+function safeDecodePathParam(value = '') {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
 }
 
 function getSupabase(env) {
@@ -1633,9 +1648,7 @@ function shellStyles() {
 
 function animateAssets() {
   return `<link rel="stylesheet" href="/animate.css">
-    <link rel="stylesheet" href="/gate.css">
-    <script src="/animate.js"></script>
-    <script src="/gate.js"></script>`;
+    <script src="/animate.js"></script>`;
 }
 
 
@@ -1760,7 +1773,9 @@ async function handleSave(request, env) {
     client_name: String(body.clientName).trim(),
     folder_name: String(body.folderName).trim(),
     base_slug: baseSlug,
-    password,
+    password: '',
+    ...passwordSecurity,
+    short_code: shortCode,
     delivery_year: deliveryYear,
     delivery_month: deliveryMonth,
     generated_text_whatsapp: storedGeneratedTextWa,
@@ -1799,20 +1814,15 @@ async function handleSave(request, env) {
     delete next.session_id;
     return next;
   };
-  const variantsFor = (record, secured) => {
-    const value = secured ? { ...record, password: '', ...passwordSecurity, short_code: shortCode } : record;
-    return [
-      { record: value, strippedEvent: false, strippedSession: false },
-      { record: stripSession(value), strippedEvent: false, strippedSession: true },
-      { record: stripEvent(value), strippedEvent: true, strippedSession: false },
-      { record: stripEvent(stripSession(value)), strippedEvent: true, strippedSession: true }
-    ];
-  };
+  const variantsFor = (record) => [
+    { record, strippedEvent: false, strippedSession: false },
+    { record: stripSession(record), strippedEvent: false, strippedSession: true },
+    { record: stripEvent(record), strippedEvent: true, strippedSession: false },
+    { record: stripEvent(stripSession(record)), strippedEvent: true, strippedSession: true }
+  ];
   const recordVariants = [
-    ...variantsFor(linkedRecord, true),
-    ...variantsFor(baseRecord, true),
-    ...variantsFor(linkedRecord, false),
-    ...variantsFor(baseRecord, false)
+    ...variantsFor(linkedRecord),
+    ...variantsFor(baseRecord)
   ];
 
   // Track whether we had to drop event_date/event_key to land the
@@ -2012,20 +2022,20 @@ async function handleUnlock(request, env) {
   const adminSession = await verifyAdminSessionCookiePayload(request, env);
   const adminBypass = adminSession.valid;
 
-  // Rate-limit only real password attempts. Two reasons:
-  //   1. The gallery page now does an empty-password probe on mount
-  //      so an authenticated admin auto-unlocks. We do not want
-  //      legitimate page loads to drain the public 12/min budget.
-  //   2. Empty-password requests cannot succeed (verifyGalleryPassword
-  //      always rejects them), so they are not a brute-force surface.
-  // Real password attempts still consume the budget exactly as before.
-  if (!adminBypass && password) {
-    const limited = enforceRateLimit(request, 'gallery-unlock', { limit: 12, windowMs: 60 * 1000, blockMs: 15 * 60 * 1000 });
+  // Rate-limit password attempts (12/min) and empty-password probes
+  // separately (30/min) so mount-time page loads never burn a public
+  // visitor's password budget while automated enumeration is blocked.
+  if (!adminBypass) {
+    const limited = password
+      ? enforceRateLimit(request, 'gallery-unlock', { limit: 12, windowMs: 60 * 1000, blockMs: 15 * 60 * 1000 })
+      : enforceRateLimit(request, 'gallery-unlock-probe', { limit: 30, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 });
     if (limited) return limited;
   }
 
   const delivery = await getDeliveryByLookup(env, lookup);
-  if (!delivery) return json({ error: 'Delivery not found.' }, 404);
+  if (!delivery || (!adminBypass && !cleanShortCode(lookup) && shouldBlockFolderSlug(delivery))) {
+    return json({ error: 'Delivery not found.' }, 404);
+  }
 
   const gallerySession = await readGallerySessionCookie(request, env, delivery.id);
   if (adminBypass) {
@@ -2088,13 +2098,26 @@ async function handleGallerySessionCheck(request, env) {
   const lookup = String(url.searchParams.get('slug') || url.searchParams.get('shortCode') || '').trim();
   if (!lookup) return json({ ok: false }, 400, { 'Cache-Control': 'no-store' });
 
+  const adminSession = await verifyAdminSessionCookiePayload(request, env);
+  if (!adminSession.valid) {
+    const limited = enforceRateLimit(request, 'gallery-session-check', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 });
+    if (limited) return limited;
+    if (!getCookie(request, GALLERY_SESSION_COOKIE)) {
+      return json({ ok: false, error: 'Gallery session is no longer active.' }, 401, { 'Cache-Control': 'no-store' });
+    }
+  }
+
   const delivery = await getDeliveryByLookup(env, lookup);
-  if (!delivery?.id) return json({ ok: false }, 404, { 'Cache-Control': 'no-store' });
+  if (!delivery?.id || (!adminSession.valid && !cleanShortCode(lookup) && shouldBlockFolderSlug(delivery))) {
+    if (!adminSession.valid) {
+      return json({ ok: false, error: 'Gallery session is no longer active.' }, 401, { 'Cache-Control': 'no-store' });
+    }
+    return json({ ok: false }, 404, { 'Cache-Control': 'no-store' });
+  }
 
   // The gallery cookie is delivery-bound. An admin session may also
   // access the page, but this endpoint never returns delivery data.
   const gallerySession = await readGallerySessionCookie(request, env, delivery.id);
-  const adminSession = await verifyAdminSessionCookiePayload(request, env);
   const session = gallerySession.valid ? gallerySession : adminSession;
   if (!session.valid || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= Date.now()) {
     return json({ ok: false, error: 'Gallery session is no longer active.' }, 401, { 'Cache-Control': 'no-store' });
@@ -3716,7 +3739,7 @@ async function handlePrintPhotoImageGet(request, env, isPublic = false) {
       }
     });
   } catch (error) {
-    return new Response(error?.message || 'Could not load photo.', { status: 500 });
+    return new Response(publicServerError('print-photo-image', error, 'Could not load photo.'), { status: 500 });
   }
 }
 
@@ -3741,7 +3764,7 @@ async function handlePublicPrintPhotosGet(request, env) {
     if (isSchemaError(error)) {
       return json({ ok: true, printLimit: null, printSubmittedAt: null, photos: [] });
     }
-    return json({ error: error?.message || 'Could not load print selection.' }, 500);
+    return json({ error: publicServerError('public-print-photos', error, 'Could not load print selection.') }, 500);
   }
 }
 
@@ -3785,7 +3808,7 @@ async function handlePublicPrintToggle(request, env) {
     );
     return json({ ok: true, photoId, selected: nextSelected, selected_at: selectedAt });
   } catch (error) {
-    return json({ error: error?.message || 'Could not save selection.' }, 500);
+    return json({ error: publicServerError('public-print-toggle', error, 'Could not save selection.') }, 500);
   }
 }
 
@@ -3958,7 +3981,7 @@ async function handlePublicPrintExtraRequest(request, env, ctx) {
     })());
     return json({ ok: true });
   } catch (error) {
-    return json({ error: error?.message || 'Could not record extra photos request.' }, 500);
+    return json({ error: publicServerError('public-print-extra-request', error, 'Could not record extra photos request.') }, 500);
   }
 }
 
@@ -3996,7 +4019,7 @@ async function handlePublicPrintSubmit(request, env, ctx) {
     }
     return json({ ok: true, printSubmittedAt: submittedAt });
   } catch (error) {
-    return json({ error: error?.message || 'Could not submit selection.' }, 500);
+    return json({ error: publicServerError('public-print-submit', error, 'Could not submit selection.') }, 500);
   }
 }
 
@@ -4293,7 +4316,7 @@ async function handlePublicPaymentProofsGet(request, env) {
       )
     }, 200, { 'Cache-Control': 'private, no-store' });
   } catch (error) {
-    return json({ error: error?.message || 'Could not load payment proofs.' }, 500);
+    return json({ error: publicServerError('public-payment-proofs', error, 'Could not load payment proofs.') }, 500);
   }
 }
 
@@ -4326,7 +4349,7 @@ async function handlePublicPaymentProofImageGet(request, env) {
       }
     });
   } catch (error) {
-    return json({ error: error?.message || 'Could not load payment proof.' }, 500);
+    return json({ error: publicServerError('public-payment-proof-image', error, 'Could not load payment proof.') }, 500);
   }
 }
 
@@ -4369,7 +4392,7 @@ async function handlePublicPaymentProofDelete(request, env) {
     }
     return json({ ok: true, deletedId: String(proof.id) });
   } catch (error) {
-    return json({ error: error?.message || 'Could not delete payment proof.' }, 500);
+    return json({ error: publicServerError('public-payment-proof-delete', error, 'Could not delete payment proof.') }, 500);
   }
 }
 
@@ -4496,7 +4519,10 @@ async function handlePaymentProofSubmit(request, env, ctx) {
   } catch (error) {
     await Promise.allSettled(uploadedPaths.map((path) => paymentProofStorageRequest(env, path, { method: 'DELETE' })));
     const status = Number(error?.status) || 500;
-    return json({ error: error?.message || 'Could not upload payment proof.' }, status);
+    const message = (error?.supabase || error?.storage)
+      ? publicServerError('payment-proof-submit', error, 'Could not upload payment proof.')
+      : (error?.message || 'Could not upload payment proof.');
+    return json({ error: message }, status);
   }
 }
 
@@ -6449,86 +6475,13 @@ async function handleCullPhotoImageGet(request, env) {
       status: 200,
       headers: {
         'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
-        'Cache-Control': 'private, max-age=2592000, immutable'
+        'Cache-Control': 'private, max-age=2592000, immutable',
+        'X-Content-Type-Options': 'nosniff'
       }
     });
   } catch (error) {
-    return new Response(error?.message || 'Could not load image.', { status: 500 });
+    return new Response(publicServerError('cull-photo-image', error, 'Could not load image.'), { status: 500 });
   }
-}
-
-function rootHomepage() {
-  return `<!DOCTYPE html>
-<html class="ss-force-motion" lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="robots" content="noindex,nofollow">
-  <title>StarShots</title>
-  <style>${shellStyles()}
-    .home-card{width:min(100%,720px);text-align:center;padding:42px 34px;opacity:0;-webkit-transform:translateY(-8px) scale(.992);transform:translateY(-8px) scale(.992);-webkit-transition:opacity 900ms cubic-bezier(.16,1,.3,1),-webkit-transform 900ms cubic-bezier(.16,1,.3,1);transition:opacity 900ms cubic-bezier(.16,1,.3,1),transform 900ms cubic-bezier(.16,1,.3,1)}
-    .home-card.is-visible{opacity:1;-webkit-transform:translateY(-20px) scale(1);transform:translateY(-20px) scale(1)}
-    .reveal{opacity:0;-webkit-transform:translateY(-10px);transform:translateY(-10px);-webkit-transition:opacity 820ms cubic-bezier(.16,1,.3,1),-webkit-transform 820ms cubic-bezier(.16,1,.3,1);transition:opacity 820ms cubic-bezier(.16,1,.3,1),transform 820ms cubic-bezier(.16,1,.3,1)}
-    .reveal.is-visible{opacity:1;-webkit-transform:translateY(0);transform:translateY(0)}
-    .stagger-1{-webkit-transition-delay:120ms;transition-delay:120ms}.stagger-2{-webkit-transition-delay:240ms;transition-delay:240ms}.stagger-3{-webkit-transition-delay:360ms;transition-delay:360ms}.stagger-4{-webkit-transition-delay:480ms;transition-delay:480ms}.stagger-5{-webkit-transition-delay:600ms;transition-delay:600ms}.stagger-6{-webkit-transition-delay:720ms;transition-delay:720ms}
-    .construct{width:min(260px,58vw);margin:6px auto 22px;display:block;color:var(--accent)}
-    .status-pill{display:inline-flex;align-items:center;gap:8px;margin:4px auto 18px;padding:8px 13px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.42);color:var(--soft);font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
-    .ig-link{display:inline-flex;align-items:center;gap:10px;margin-top:24px;color:var(--ink);text-decoration:none;font-size:18px;font-weight:850}
-    .ig-link svg{width:28px;height:28px;display:block}
-    .ig-link:hover{opacity:.72}
-    .ig-link:active{transform:scale(.985)}
-    .intro-settled .reveal{transition-delay:0ms!important}
-    @media(prefers-color-scheme:dark){.ss-logo-hero{filter:brightness(0) invert(1) sepia(.08) saturate(.7);opacity:.92}}
-    @media(prefers-reduced-motion:reduce){html:not(.ss-force-motion) *{-webkit-animation:none!important;animation:none!important;-webkit-transition:none!important;transition:none!important;scroll-behavior:auto!important}html:not(.ss-force-motion) .home-card,html:not(.ss-force-motion) .reveal{opacity:1!important;-webkit-transform:none!important;transform:none!important}}
-    @media(max-width:520px){.home-card{padding:32px 22px}.construct{width:min(220px,70vw)}.ig-link{font-size:17px}}
-  </style>
-  ${animateAssets()}
-</head>
-<body>
-  <div class="wrap center">
-    <main class="card home-card">
-      <a class="reveal stagger-1" href="/" aria-label="StarShots homepage" style="display:inline-block;text-decoration:none"><img class="ss-logo-hero" src="${LOGO_PATH}" alt="StarShots logo"></a>
-      <svg class="construct reveal stagger-2" viewBox="0 0 320 180" aria-hidden="true">
-        <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="8" opacity=".9">
-          <path d="M56 142h208"/>
-          <path d="M92 142l44-76h48l44 76"/>
-          <path d="M118 112h84"/>
-          <path d="M136 66l-18-28h84l-18 28"/>
-          <path d="M160 66v76"/>
-          <path d="M70 142l-22 26M250 142l22 26"/>
-        </g>
-        <g fill="currentColor" opacity=".18">
-          <circle cx="54" cy="44" r="20"/><circle cx="268" cy="58" r="14"/><circle cx="242" cy="28" r="7"/>
-        </g>
-      </svg>
-      <div class="status-pill reveal stagger-3">Private System</div>
-      <h1 class="reveal stagger-4">We Are Refining This Space</h1>
-      <p class="hero-copy reveal stagger-5">StarShots private delivery is being carefully polished for a cleaner, smoother client experience.</p>
-      <a class="ig-link reveal stagger-6" href="https://instagram.com/starshots.id" target="_blank" rel="noopener" aria-label="Open StarShots Instagram">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="6.5" r="1.3" fill="currentColor"/></svg>
-        <span>@starshots.id</span>
-      </a>
-    </main>
-  </div>
-  <script>
-    (function(){
-      var card=document.querySelector('.home-card');
-      var reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('ss-force-motion');
-      function show(){
-        if(card) card.classList.add('is-visible');
-        document.querySelectorAll('.reveal').forEach(function(el){el.classList.add('is-visible');});
-        setTimeout(function(){document.body.classList.add('intro-settled');}, reduceMotion?0:1500);
-      }
-      requestAnimationFrame(function(){
-        // Two rAFs so the first paint locks in the pre-mount state on iOS.
-        requestAnimationFrame(show);
-      });
-      // Safety: even if rAF chain breaks, force-show after 1500ms.
-      setTimeout(show, 1500);
-    })();
-  </script>
-</body>
-</html>`;
 }
 
 /**
@@ -6615,7 +6568,7 @@ function notFoundPage(path = '') {
 
 /**
  * Wrap the entry-HTML responses we serve from the Pages asset
- * bundle (and the inline rootHomepage / notFoundPage strings) with
+ * bundle (and the inline notFoundPage string) with
  * cache headers that force the browser to revalidate every time.
  *
  * Background. The hashed JS/CSS bundles emitted by Vite are
@@ -6826,11 +6779,13 @@ export default {
       if (request.method === 'GET' && galleryMatch) {
         const limited = enforceRateLimit(request, 'gallery-slug', { limit: 60, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
         if (limited) return limited;
-        const raw = decodeURIComponent(galleryMatch[1]);
+        const raw = safeDecodePathParam(galleryMatch[1]);
         const shortCode = cleanShortCode(raw);
-        const delivery = shortCode
-          ? await getDeliveryByShortCode(env, shortCode)
-          : await getLatestDeliveryBySlug(env, normalizeGalleryCode(raw) || cleanSlug(raw));
+        const delivery = raw
+          ? (shortCode
+            ? await getDeliveryByShortCode(env, shortCode)
+            : await getLatestDeliveryBySlug(env, normalizeGalleryCode(raw) || cleanSlug(raw)))
+          : null;
         if (shouldBlockFolderSlug(delivery)) {
           // Keep the existing privacy rule for admin-only folder slugs.
           return withFreshHtmlHeaders(
@@ -6846,8 +6801,15 @@ export default {
 
       const oldDeliveryMatch = url.pathname.match(/^\/l\/([^/]+)\/?$/i);
       if (request.method === 'GET' && oldDeliveryMatch) {
-        const raw = decodeURIComponent(oldDeliveryMatch[1]);
-        const delivery = await getLatestDeliveryBySlug(env, normalizeGalleryCode(raw) || cleanSlug(raw));
+        const limited = enforceRateLimit(request, 'gallery-slug', { limit: 60, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+        if (limited) return limited;
+        const raw = safeDecodePathParam(oldDeliveryMatch[1]);
+        const delivery = raw ? await getLatestDeliveryBySlug(env, normalizeGalleryCode(raw) || cleanSlug(raw)) : null;
+        if (shouldBlockFolderSlug(delivery)) {
+          return withFreshHtmlHeaders(
+            new Response(notFoundPage(url.pathname), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+          );
+        }
         const canonicalCode = delivery ? explicitShortCode(delivery) : '';
         if (canonicalCode) return Response.redirect(`${url.origin}/${canonicalCode}`, 301);
         return withFreshHtmlHeaders(

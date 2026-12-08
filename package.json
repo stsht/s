@@ -18,7 +18,8 @@
     "html2canvas": "1.4.1",
     "libphonenumber-js": "1.13.16",
     "react": "19.2.1",
-    "react-dom": "19.2.1"
+    "react-dom": "19.2.1",
+    "tesseract.js": "5.1.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.4.1",
