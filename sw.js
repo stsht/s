@@ -1,4 +1,5 @@
 const CACHE_VERSION = 'starshots-shell-v1';
+const OFFLINE_MEDIA_CACHE = 'starshots-edit-media-v1';
 const STATIC_ASSET_RE = /^\/(?:assets\/|favicon(?:-32)?\.png$|apple-touch-icon\.png$|icon-(?:512|maskable-512)\.png$|logo(?:-[a-z]+)*\.png$|animate\.(?:js|css)$|gate\.(?:js|css)$|pwa-register\.js$|manifest\.webmanifest$)/;
 const WORKSPACE_PAGE_RE = /^\/(?:db|edit|inv|l)(?:\/(?:index\.html)?)?$/;
 
@@ -24,6 +25,18 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Serve explicitly saved offline /edit preview & thumbnail images from cache first.
+  if (url.pathname === '/api/cull-photo-image') {
+    event.respondWith((async () => {
+      const mediaCache = await caches.open(OFFLINE_MEDIA_CACHE);
+      const cached = await mediaCache.match(request);
+      if (cached) return cached;
+      return fetch(request);
+    })());
+    return;
+  }
+
   if (url.pathname.startsWith('/api/')) return;
 
   // Network-first for workspace HTML shells so deploys always stay fresh,
