@@ -4033,6 +4033,53 @@ async function handleAdminGuestShareUpdate(request, env) {
   }
 }
 
+async function handlePublicGuestShareUpdate(request, env) {
+  const limited = enforceRateLimit(request, 'public-guest-share', { limit: 20, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 });
+  if (limited) return limited;
+  try {
+    const body = await request.json().catch(() => ({}));
+    const slug = String(body.slug || '').trim();
+    if (!slug) return json({ error: 'Missing delivery slug.' }, 400);
+
+    const delivery = await getDeliveryByLookup(env, slug);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    // Strictly owner (ss_gallery_session) or admin only; ss_guest_session is rejected with 401.
+    const authorized = await verifyAdminSessionCookie(request, env)
+      || await verifyGallerySessionCookie(request, env, delivery.id);
+    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+
+    const regenerate = Boolean(body.regenerate);
+    let nextCode = cleanGuestCode(delivery.guest_code);
+    let nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+
+    if (regenerate) {
+      nextCode = generateGuestCode();
+      nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+    } else if (nextEnabled && !nextCode) {
+      nextCode = generateGuestCode();
+    }
+
+    await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(delivery.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        guest_code: nextCode || null,
+        guest_enabled: nextEnabled
+      })
+    });
+
+    return json({
+      ok: true,
+      guestShare: nextEnabled && nextCode
+        ? { enabled: true, code: nextCode, path: `/s/${nextCode}` }
+        : { enabled: false, code: '', path: '' }
+    });
+  } catch (error) {
+    return json({ error: publicServerError('public-guest-share', error, 'Could not update family share link.') }, 500);
+  }
+}
+
 async function loadPrintPhotosForDelivery(env, deliveryId) {
   const rows = await supabaseFetch(
     env,
@@ -7216,6 +7263,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/public-highlight-image') return await handleDeliveryHighlightImageGet(request, env, true);
       if (request.method === 'GET' && url.pathname === '/api/guest-gallery') return await handleGuestGalleryGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/db-guest-share') return await handleAdminGuestShareUpdate(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-guest-share') return await handlePublicGuestShareUpdate(request, env);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);

@@ -509,6 +509,7 @@ test('ss_guest_session allows read-only guest highlights & Drive links, is rejec
       makeReq('/api/public-print-toggle', { method: 'POST', ip, headers, body: { slug, photoId: 'print-1', selected: true } }),
       makeReq('/api/public-print-submit', { method: 'POST', ip, headers, body: { slug } }),
       makeReq('/api/public-print-extra-request', { method: 'POST', ip, headers, body: { slug } }),
+      makeReq('/api/public-guest-share', { method: 'POST', ip, headers, body: { slug, enabled: true } }),
       makeReq(`/api/gallery-session-check?slug=${slug}`, { ip, headers }),
     ];
 
@@ -540,5 +541,94 @@ test('ss_guest_session allows read-only guest highlights & Drive links, is rejec
       {},
     );
     assert.equal(disabledGuestRes.status, 404);
+  });
+});
+
+test('POST /api/public-guest-share allows owner session to auto-enable, reset, and disable family link', async () => {
+  const ip = '198.51.100.18';
+  let storedCode = null;
+  let storedEnabled = false;
+
+  const adminRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  const ownerCookie = String(adminRes.headers.get('set-cookie') || '').split(';')[0];
+
+  await withMockFetch(async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/deliveries?') && method === 'GET') {
+      return new Response(JSON.stringify([{
+        ...PASSWORDED_DELIVERY,
+        guest_code: storedCode,
+        guest_enabled: storedEnabled,
+      }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/deliveries?') && method === 'PATCH') {
+      const patch = JSON.parse(String(init?.body || '{}'));
+      storedCode = patch.guest_code;
+      storedEnabled = Boolean(patch.guest_enabled);
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  }, async () => {
+    const slug = PASSWORDED_DELIVERY.short_code;
+
+    // 1. Auto-enable creates a fresh 12-char guest code
+    const enableRes = await worker.fetch(
+      makeReq('/api/public-guest-share', {
+        method: 'POST',
+        ip,
+        headers: { cookie: ownerCookie },
+        body: { slug, enabled: true },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(enableRes.status, 200);
+    const enabledData = await enableRes.json();
+    assert.equal(enabledData.ok, true);
+    assert.equal(enabledData.guestShare.enabled, true);
+    assert.match(enabledData.guestShare.code, /^[a-z0-9]{12}$/);
+    assert.equal(enabledData.guestShare.path, `/s/${enabledData.guestShare.code}`);
+    const firstCode = enabledData.guestShare.code;
+
+    // 2. Regenerate produces a new code
+    const regenRes = await worker.fetch(
+      makeReq('/api/public-guest-share', {
+        method: 'POST',
+        ip,
+        headers: { cookie: ownerCookie },
+        body: { slug, regenerate: true, enabled: true },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(regenRes.status, 200);
+    const regenData = await regenRes.json();
+    assert.equal(regenData.guestShare.enabled, true);
+    assert.notEqual(regenData.guestShare.code, firstCode);
+
+    // 3. Disable turns off sharing
+    const disableRes = await worker.fetch(
+      makeReq('/api/public-guest-share', {
+        method: 'POST',
+        ip,
+        headers: { cookie: ownerCookie },
+        body: { slug, enabled: false },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(disableRes.status, 200);
+    const disableData = await disableRes.json();
+    assert.equal(disableData.guestShare.enabled, false);
+    assert.equal(disableData.guestShare.path, '');
+    assert.equal(storedEnabled, false);
   });
 });

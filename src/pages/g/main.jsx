@@ -502,7 +502,19 @@ function GalleryLinks({ payload }) {
   const [printLimit, setPrintLimit] = useState(null);
   const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
   const [highlightLightboxIndex, setHighlightLightboxIndex] = useState(-1);
-  const [guestShareCopied, setGuestShareCopied] = useState(false);
+  const [guestShare, setGuestShare] = useState(() => (
+    delivery?.guestShare && typeof delivery.guestShare === 'object'
+      ? delivery.guestShare
+      : { enabled: false, code: '', path: '' }
+  ));
+  const [guestShareBusy, setGuestShareBusy] = useState(false);
+  const [guestShareFeedback, setGuestShareFeedback] = useState('');
+
+  useEffect(() => {
+    if (delivery?.guestShare && typeof delivery.guestShare === 'object') {
+      setGuestShare(delivery.guestShare);
+    }
+  }, [delivery?.guestShare?.enabled, delivery?.guestShare?.code, delivery?.guestShare?.path]);
 
   const { cover: coverHighlight, peeks: peekHighlights } = useMemo(
     () => splitHighlights(payload?.highlights || []),
@@ -1472,35 +1484,23 @@ function GalleryLinks({ payload }) {
             </p>
           </div>
         )}
-        {delivery.guestShare?.enabled && delivery.guestShare?.path ? (
+        {hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0 ? (
           <div className="public-family-share">
             <button
               type="button"
               className="public-family-share-btn"
+              disabled={guestShareBusy}
               onClick={async () => {
+                if (guestShareBusy) return;
                 const origin = typeof window !== 'undefined' && window.location?.origin
                   ? window.location.origin
                   : 'https://sshots.pages.dev';
-                const shareUrl = `${origin}${delivery.guestShare.path}`;
-                const title = folderLabel ? `${folderLabel} — StarShots` : 'StarShots Photo Gallery';
-                if (canNativeShare) {
-                  try {
-                    await navigator.share({
-                      title,
-                      text: `View our photo highlights & gallery:`,
-                      url: shareUrl,
-                    });
-                    return;
-                  } catch (err) {
-                    if (err && err.name === 'AbortError') return;
-                  }
-                }
-                try {
+                const copyText = async (text) => {
                   if (navigator.clipboard?.writeText) {
-                    await navigator.clipboard.writeText(shareUrl);
+                    await navigator.clipboard.writeText(text);
                   } else {
                     const ta = document.createElement('textarea');
-                    ta.value = shareUrl;
+                    ta.value = text;
                     ta.setAttribute('readonly', '');
                     ta.style.position = 'fixed';
                     ta.style.opacity = '0';
@@ -1509,17 +1509,131 @@ function GalleryLinks({ payload }) {
                     document.execCommand('copy');
                     ta.remove();
                   }
-                  setGuestShareCopied(true);
-                  setTimeout(() => setGuestShareCopied(false), 1800);
-                } catch {}
+                };
+                const flashMsg = (msg) => {
+                  setGuestShareFeedback(msg);
+                  setTimeout(() => setGuestShareFeedback((cur) => (cur === msg ? '' : cur)), 2200);
+                };
+
+                let activePath = guestShare?.enabled && guestShare?.path ? guestShare.path : '';
+                if (!activePath) {
+                  setGuestShareBusy(true);
+                  try {
+                    const res = await fetch('/api/public-guest-share', {
+                      method: 'POST',
+                      credentials: 'same-origin',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ slug, enabled: true }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data?.ok || !data?.guestShare?.path) {
+                      throw new Error(data?.error || 'Could not create family link.');
+                    }
+                    setGuestShare(data.guestShare);
+                    activePath = data.guestShare.path;
+                  } catch (err) {
+                    flashMsg(err?.message || 'Could not create family link.');
+                    setGuestShareBusy(false);
+                    return;
+                  }
+                  setGuestShareBusy(false);
+                }
+
+                const shareUrl = `${origin}${activePath}`;
+                const title = folderLabel ? `${folderLabel} — StarShots` : 'StarShots Photo Gallery';
+                if (canNativeShare) {
+                  try {
+                    await navigator.share({
+                      title,
+                      text: 'View our photo highlights & gallery:',
+                      url: shareUrl,
+                    });
+                    return;
+                  } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                  }
+                }
+                try {
+                  await copyText(shareUrl);
+                  flashMsg('Family Link Copied');
+                } catch {
+                  flashMsg('Family link ready');
+                }
               }}
             >
               <IconShare />
-              <span>{guestShareCopied ? 'Family Link Copied' : 'Share to Family & Friends'}</span>
+              <span>
+                {guestShareBusy
+                  ? 'Preparing link…'
+                  : (guestShareFeedback || 'Share to Family & Friends')}
+              </span>
             </button>
             <span className="public-family-share-note">
-              Read-only link · Highlights &amp; gallery only (no invoice or pricing)
+              Read-only · Highlights &amp; gallery only (no invoice or pricing)
             </span>
+            {guestShare?.enabled && guestShare?.path ? (
+              <div className="public-family-share-manage">
+                <button
+                  type="button"
+                  className="public-family-share-link-btn"
+                  disabled={guestShareBusy}
+                  onClick={async () => {
+                    if (guestShareBusy) return;
+                    setGuestShareBusy(true);
+                    try {
+                      const res = await fetch('/api/public-guest-share', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ slug, regenerate: true, enabled: true }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Reset failed.');
+                      setGuestShare(data.guestShare || { enabled: false, code: '', path: '' });
+                      setGuestShareFeedback('New link generated');
+                      setTimeout(() => setGuestShareFeedback((cur) => (cur === 'New link generated' ? '' : cur)), 2200);
+                    } catch (err) {
+                      setGuestShareFeedback(err?.message || 'Could not reset link.');
+                      setTimeout(() => setGuestShareFeedback(''), 2200);
+                    } finally {
+                      setGuestShareBusy(false);
+                    }
+                  }}
+                >
+                  Reset Link
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="public-family-share-link-btn is-danger"
+                  disabled={guestShareBusy}
+                  onClick={async () => {
+                    if (guestShareBusy) return;
+                    setGuestShareBusy(true);
+                    try {
+                      const res = await fetch('/api/public-guest-share', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ slug, enabled: false }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Disable failed.');
+                      setGuestShare({ enabled: false, code: '', path: '' });
+                      setGuestShareFeedback('Family link disabled');
+                      setTimeout(() => setGuestShareFeedback((cur) => (cur === 'Family link disabled' ? '' : cur)), 2200);
+                    } catch (err) {
+                      setGuestShareFeedback(err?.message || 'Could not disable link.');
+                      setTimeout(() => setGuestShareFeedback(''), 2200);
+                    } finally {
+                      setGuestShareBusy(false);
+                    }
+                  }}
+                >
+                  Disable
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
         <p className="public-delivery-signoff">With Love, StarShots ID</p>
