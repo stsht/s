@@ -1348,3 +1348,39 @@ button.public-delivery-invoice{
     color:#a1a1aa;
   }
 }
+.public-family-share-manage{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  margin-top:2px;
+  color:var(--muted);
+  font-size:11px;
+}
+.public-family-share-link-btn{
+  appearance:none;
+  padding:2px 4px;
+  border:0;
+  background:transparent;
+  color:var(--muted);
+  font:inherit;
+  font-size:11px;
+  font-weight:600;
+  cursor:pointer;
+  transition:color .14s ease;
+}
+.public-family-share-link-btn:hover:not(:disabled){
+  color:var(--ink);
+  text-decoration:underline;
+}
+.public-family-share-link-btn.is-danger:hover:not(:disabled){
+  color:#dc2626;
+}
+.public-family-share-link-btn:disabled{
+  opacity:.5;
+  cursor:default;
+}
+@media(prefers-color-scheme:dark){
+  .public-family-share-link-btn.is-danger:hover:not(:disabled){
+    color:#f87171;
+  }
+}
