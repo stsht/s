@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRemoteList } from './useRemoteList.js';
 import { subscribeDbRefresh } from '../../utils/dbSync.js';
 import { jakartaTodayISO } from './dbHelpers.js';
