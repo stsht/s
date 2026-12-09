@@ -812,3 +812,354 @@ test('POST /api/public-password-change verifies currentPassword, strips [SS_ENC_
     assert.equal(newUnlock.status, 200);
   });
 });
+
+test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version invalidation, R2 cover ownership, and 401 rejection on sensitive endpoints', async () => {
+  const ip = '198.51.100.31';
+  let liveClient = {
+    id: 'client-vault-1',
+    title: 'Ms.',
+    name: 'Nadia Wijaya',
+    vault_code: null,
+    vault_enabled: false,
+    vault_passcode_hash: null,
+    vault_version: 1,
+  };
+  const ownedDelivery = {
+    id: 'del-vault-owned-1',
+    client_id: 'client-vault-1',
+    folder_name: '2026.08.15 - Nadia Engagement',
+    base_slug: '2026-08-15-nadia-engagement',
+    short_code: 'nadiaeng1236',
+    event_date: '2026-08-15',
+    delivery_done: true,
+    created_at: '2026-08-16T08:00:00Z',
+  };
+  const otherClientDelivery = {
+    id: 'del-vault-other-2',
+    client_id: 'client-other-99',
+    folder_name: '2026.09.01 - Someone Else',
+    base_slug: '2026-09-01-someone-else',
+    short_code: 'othergal9999',
+    event_date: '2026-09-01',
+    delivery_done: true,
+    created_at: '2026-09-02T08:00:00Z',
+  };
+  const ownedCover = {
+    id: 'hl-vault-cover-1',
+    delivery_id: ownedDelivery.id,
+    role: 'cover',
+    r2_key: `highlights/${ownedDelivery.id}/cover-test.webp`,
+  };
+  const otherCover = {
+    id: 'hl-vault-cover-2',
+    delivery_id: otherClientDelivery.id,
+    role: 'cover',
+    r2_key: `highlights/${otherClientDelivery.id}/cover-other.webp`,
+  };
+
+  const mockBucket = {
+    async get(key) {
+      if (key === ownedCover.r2_key || key === otherCover.r2_key) {
+        return {
+          body: new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+          httpMetadata: { contentType: 'image/webp' },
+        };
+      }
+      return null;
+    },
+  };
+  const envWithR2 = { ...BASE_ENV, PROOFING_BUCKET: mockBucket };
+
+  await withMockFetch(async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/clients?')) {
+      if (method === 'PATCH') {
+        const patch = JSON.parse(String(init?.body || '{}'));
+        liveClient = { ...liveClient, ...patch };
+        return new Response(null, { status: 204 });
+      }
+      if (u.includes('vault_code=eq.')) {
+        const match = u.match(/vault_code=eq\.([^&]+)/);
+        const requestedCode = match ? decodeURIComponent(match[1]) : '';
+        const ok = liveClient.vault_enabled && liveClient.vault_code && liveClient.vault_code === requestedCode;
+        return new Response(JSON.stringify(ok ? [liveClient] : []), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes(`id=eq.${liveClient.id}`)) {
+        return new Response(JSON.stringify([liveClient]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/deliveries?')) {
+      if (u.includes(`client_id=eq.${liveClient.id}`)) {
+        return new Response(JSON.stringify([ownedDelivery]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes(`id=eq.${ownedDelivery.id}`) || u.includes(`short_code=eq.${ownedDelivery.short_code}`)) {
+        return new Response(JSON.stringify([ownedDelivery]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes(`id=eq.${otherClientDelivery.id}`)) {
+        return new Response(JSON.stringify([otherClientDelivery]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes('guest_code=eq.')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([PASSWORDED_DELIVERY]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_highlights?')) {
+      if (u.includes(ownedCover.id) || u.includes(ownedDelivery.id)) {
+        return new Response(JSON.stringify([ownedCover]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes(otherCover.id)) {
+        return new Response(JSON.stringify([otherCover]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  }, async () => {
+    // 1. Unauthenticated admin vault call must be rejected with 401
+    const unauthVaultUpdate = await worker.fetch(
+      makeReq('/api/db-client-vault', { method: 'POST', ip, body: { clientId: liveClient.id, action: 'enable' } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(unauthVaultUpdate.status, 401);
+
+    // 2. Admin enables vault -> generates vault_code + 6-char passcode + PBKDF2-SHA256 hash
+    const adminLogin = await worker.fetch(
+      makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(adminLogin.status, 200);
+    const adminCookie = String(adminLogin.headers.get('set-cookie') || '').split(';')[0];
+
+    const enableRes = await worker.fetch(
+      makeReq('/api/db-client-vault', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { clientId: liveClient.id, action: 'enable' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(enableRes.status, 200);
+    const enableData = await enableRes.json();
+    assert.equal(enableData.ok, true);
+    assert.equal(enableData.vault.vault_enabled, true);
+    assert.match(enableData.vault.vault_code, /^[a-z0-9]{12}$/);
+    assert.equal(enableData.vault.has_passcode, true);
+    assert.ok(enableData.generatedPasscode && enableData.generatedPasscode.length >= 6);
+    assert.match(String(liveClient.vault_passcode_hash || ''), /^pbkdf2_sha256\$100000\$/);
+    const vaultCode = enableData.vault.vault_code;
+    const initialPasscode = enableData.generatedPasscode;
+
+    // 3. GET /api/vault without session returns locked=true with zero leak (no sessions/deliveries)
+    const lockedRes = await worker.fetch(makeReq(`/api/vault?code=${vaultCode}`, { ip }), envWithR2, {});
+    assert.equal(lockedRes.status, 200);
+    const lockedData = await lockedRes.json();
+    assert.equal(lockedData.ok, true);
+    assert.equal(lockedData.locked, true);
+    assert.equal(lockedData.clientName, 'Ms. Nadia Wijaya');
+    assert.equal(lockedData.sessions, undefined);
+    assert.equal(lockedData.deliveries, undefined);
+
+    // 4. Wrong passcode fails with 401; valid passcode unlocks & sets ss_vault_session v1 cookie
+    const badUnlock = await worker.fetch(
+      makeReq('/api/vault-unlock', { method: 'POST', ip, body: { code: vaultCode, passcode: 'WRONG1' } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(badUnlock.status, 401);
+
+    const unlockRes = await worker.fetch(
+      makeReq('/api/vault-unlock', { method: 'POST', ip, body: { code: vaultCode, passcode: initialPasscode } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(unlockRes.status, 200);
+    const setCookieHeader = String(unlockRes.headers.get('set-cookie') || '');
+    assert.match(setCookieHeader, /HttpOnly/i);
+    assert.match(setCookieHeader, /Secure/i);
+    assert.match(setCookieHeader, /SameSite=Lax/i);
+    const vaultCookie = setCookieHeader.split(';')[0];
+    assert.match(decodeURIComponent(vaultCookie), /^ss_vault_session=v1:client-vault-1:1:\d+:[A-Za-z0-9_-]+$/);
+
+    const unlockedData = await unlockRes.json();
+    assert.equal(unlockedData.ok, true);
+    assert.equal(unlockedData.locked, false);
+    assert.equal(unlockedData.sessions.length, 1);
+    const [sessionItem] = unlockedData.sessions;
+    assert.equal(sessionItem.id, ownedDelivery.id);
+    assert.equal(sessionItem.folder, ownedDelivery.folder_name);
+    assert.equal(sessionItem.eventDate, ownedDelivery.event_date);
+    assert.equal(sessionItem.galleryPath, `/g/${ownedDelivery.short_code}`);
+    assert.equal(sessionItem.status, 'Delivered');
+    assert.match(sessionItem.coverImageUrl, /^\/api\/vault-highlight-image\?/);
+    // Zero sensitive fields exposed
+    assert.equal(sessionItem.invoice, undefined);
+    assert.equal(sessionItem.grand_total, undefined);
+    assert.equal(sessionItem.r2_key, undefined);
+    assert.equal(sessionItem.password, undefined);
+
+    // 5. GET /api/vault with valid ss_vault_session stays unlocked
+    const recheckRes = await worker.fetch(
+      makeReq(`/api/vault?code=${vaultCode}`, { ip, headers: { cookie: vaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(recheckRes.status, 200);
+    const recheckData = await recheckRes.json();
+    assert.equal(recheckData.locked, false);
+    assert.equal(recheckData.sessions.length, 1);
+
+    // 6. GET /api/vault-highlight-image allows owned cover, blocks cross-client delivery with 401
+    const ownedImgRes = await worker.fetch(
+      makeReq(sessionItem.coverImageUrl, { ip, headers: { cookie: vaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(ownedImgRes.status, 200);
+    assert.equal(ownedImgRes.headers.get('x-content-type-options'), 'nosniff');
+
+    const crossClientImgRes = await worker.fetch(
+      makeReq(`/api/vault-highlight-image?deliveryId=${otherClientDelivery.id}&id=${otherCover.id}`, {
+        ip,
+        headers: { cookie: vaultCookie },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(crossClientImgRes.status, 401);
+
+    // 7. Dedicated ss_vault_session MUST be rejected (401) by all admin, gallery, invoice, print, and guest endpoints
+    const blockedRequests = [
+      makeReq('/api/db', { ip, headers: { cookie: vaultCookie } }),
+      makeReq('/api/db-guest-share', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { deliveryId: ownedDelivery.id, enabled: true } }),
+      makeReq('/api/db-client-vault', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { clientId: liveClient.id, action: 'disable' } }),
+      makeReq(`/api/public-invoice?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-payment-proofs?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-print-photos?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq('/api/public-print-toggle', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: ownedDelivery.short_code, photoId: 'p1', selected: true } }),
+      makeReq('/api/public-guest-share', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: ownedDelivery.short_code, enabled: true } }),
+      makeReq('/api/public-password-change', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: ownedDelivery.short_code, currentPassword: 'x', newPassword: 'newpassword123' } }),
+      makeReq(`/api/gallery-session-check?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-highlight-image?slug=${ownedDelivery.short_code}&id=${ownedCover.id}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/guest-gallery?code=${vaultCode}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq('/api/guest-gallery', { ip, headers: { cookie: vaultCookie } }),
+    ];
+    for (const req of blockedRequests) {
+      const res = await worker.fetch(req, envWithR2, {});
+      assert.equal(res.status, 401, `Expected 401 for ${req.method} ${new URL(req.url).pathname} with ss_vault_session, got ${res.status}`);
+    }
+
+    // 8. Resetting passcode bumps vault_version -> immediately invalidates old ss_vault_session
+    const resetRes = await worker.fetch(
+      makeReq('/api/db-client-vault', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { clientId: liveClient.id, action: 'reset_passcode', passcode: 'vault-new-99' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(resetRes.status, 200);
+    const resetData = await resetRes.json();
+    assert.equal(resetData.vault.vault_version, 2);
+
+    const staleVaultGet = await worker.fetch(
+      makeReq(`/api/vault?code=${vaultCode}`, { ip, headers: { cookie: vaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(staleVaultGet.status, 200);
+    const staleVaultData = await staleVaultGet.json();
+    assert.equal(staleVaultData.locked, true);
+    assert.equal(staleVaultData.sessions, undefined);
+
+    const staleVaultImg = await worker.fetch(
+      makeReq(sessionItem.coverImageUrl, { ip, headers: { cookie: vaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(staleVaultImg.status, 401);
+
+    // Old passcode no longer works; new passcode mints v1:...:2:... cookie
+    const oldPassUnlock = await worker.fetch(
+      makeReq('/api/vault-unlock', { method: 'POST', ip, body: { code: vaultCode, passcode: initialPasscode } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(oldPassUnlock.status, 401);
+
+    const newPassUnlock = await worker.fetch(
+      makeReq('/api/vault-unlock', { method: 'POST', ip, body: { code: vaultCode, passcode: 'vault-new-99' } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(newPassUnlock.status, 200);
+    const newVaultCookie = String(newPassUnlock.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(decodeURIComponent(newVaultCookie), /^ss_vault_session=v1:client-vault-1:2:\d+:[A-Za-z0-9_-]+$/);
+
+    // 9. Disabling vault makes /api/vault return 404 and invalidates cover image access
+    const disableRes = await worker.fetch(
+      makeReq('/api/db-client-vault', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { clientId: liveClient.id, action: 'disable' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(disableRes.status, 200);
+
+    const disabledGet = await worker.fetch(
+      makeReq(`/api/vault?code=${vaultCode}`, { ip, headers: { cookie: newVaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(disabledGet.status, 404);
+
+    const disabledImg = await worker.fetch(
+      makeReq(sessionItem.coverImageUrl, { ip, headers: { cookie: newVaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(disabledImg.status, 401);
+  });
+});

@@ -134,6 +134,12 @@ function guestShareCodeFromPath() {
   return '';
 }
 
+function vaultCodeFromPath() {
+  const parts = window.location.pathname.split('/').filter(Boolean);
+  if (parts[0]?.toLowerCase() === 'v' && parts[1]) return parts[1];
+  return '';
+}
+
 const BANK_DETAILS = {
   bank: 'Mandiri',
   accountNumber: '1050023197043',
@@ -2734,8 +2740,281 @@ function GuestGalleryView({ guestCode }) {
   );
 }
 
+function formatVaultEventDate(value = '') {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    const dt = new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
+    if (!Number.isNaN(dt.getTime())) {
+      return new Intl.DateTimeFormat('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(dt);
+    }
+  }
+  return raw;
+}
+
+function VaultGalleryView({ vaultCode }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [locked, setLocked] = useState(true);
+  const [clientName, setClientName] = useState('');
+  const [sessions, setSessions] = useState([]);
+  const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    document.title = 'Personal Vault — StarShots';
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    setUnlockError('');
+    fetch(`/api/vault?code=${encodeURIComponent(vaultCode)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'This personal vault link is unavailable.');
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!active) return;
+        setClientName(String(data.clientName || 'Client').trim());
+        setLocked(Boolean(data.locked));
+        setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err?.message || 'This personal vault link is unavailable.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [vaultCode]);
+
+  useEffect(() => {
+    if (!loading && !error && locked) {
+      inputRef.current?.focus();
+    }
+  }, [loading, error, locked]);
+
+  async function handleUnlock(event) {
+    event.preventDefault();
+    const trimmed = passcode.trim();
+    if (!trimmed) {
+      setUnlockError('Enter your vault passcode.');
+      return;
+    }
+    setSubmitting(true);
+    setUnlockError('');
+    try {
+      const res = await fetch('/api/vault-unlock', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: vaultCode, passcode: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Incorrect passcode.');
+      }
+      setClientName(String(data.clientName || clientName || 'Client').trim());
+      setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+      setLocked(false);
+      setPasscode('');
+    } catch (err) {
+      setUnlockError(err?.message || 'Could not unlock vault.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="public-delivery-page">
+        <GlobalBackground />
+        <section className="public-delivery-card public-vault-card" aria-busy="true">
+          <header className="public-delivery-header">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+              <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+            </picture>
+            <span className="public-vault-badge">Personal Vault</span>
+          </header>
+          <p className="public-delivery-subcopy">Opening personal vault…</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (error) {
+    return (
+      <main className="public-delivery-page">
+        <GlobalBackground />
+        <section className="public-delivery-card public-vault-card" role="status">
+          <header className="public-delivery-header">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+              <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+            </picture>
+            <span className="public-vault-badge">Personal Vault</span>
+          </header>
+          <div className="public-delivery-divider" role="presentation" />
+          <h1 className="public-delivery-greeting">Vault Unavailable</h1>
+          <p className="public-delivery-subcopy">{error}</p>
+          <p className="public-delivery-signoff">With Love, StarShots ID</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (locked) {
+    return (
+      <main className="public-delivery-page">
+        <GlobalBackground />
+        <section className="public-delivery-card public-vault-card is-locked" aria-label="Personal vault unlock">
+          <header className="public-delivery-header">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+              <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+            </picture>
+            <span className="public-vault-badge">Personal Vault</span>
+          </header>
+          <div className="public-delivery-divider" role="presentation" />
+          <h1 className="public-delivery-greeting">{clientName || 'Personal Vault'}</h1>
+          <p className="public-delivery-subcopy">
+            Enter your personal passcode to view all of your StarShots photo sessions.
+          </p>
+          <form className="public-vault-form" onSubmit={handleUnlock}>
+            <label htmlFor="vaultPasscode">Vault passcode</label>
+            <div className="gate-input">
+              <input
+                id="vaultPasscode"
+                ref={inputRef}
+                type={showPasscode ? 'text' : 'password'}
+                value={passcode}
+                onChange={(event) => setPasscode(event.target.value)}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck="false"
+                disabled={submitting}
+              />
+              <button
+                type="button"
+                aria-label="Toggle passcode visibility"
+                onClick={() => setShowPasscode((value) => !value)}
+              >
+                {showPasscode ? 'Hide' : 'Show'}
+              </button>
+            </div>
+            <button className="gate-submit" type="submit" disabled={submitting}>
+              {submitting ? 'Unlocking…' : 'Unlock Vault'}
+            </button>
+            <p className={`gate-status${unlockError ? ' error' : ''}`}>{unlockError}</p>
+          </form>
+          <p className="public-delivery-signoff">With Love, StarShots ID</p>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="public-delivery-page">
+      <GlobalBackground />
+      <section className="public-delivery-card public-vault-card is-unlocked" aria-label="Personal photo vault">
+        <header className="public-delivery-header">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+            <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+          </picture>
+          <span className="public-vault-badge">Personal Vault</span>
+        </header>
+        <div className="public-delivery-divider" role="presentation" />
+        <h1 className="public-delivery-greeting">{clientName || 'Your Photo Vault'}</h1>
+        <p className="public-delivery-subcopy">
+          {sessions.length} {sessions.length === 1 ? 'Photo Session' : 'Photo Sessions'}
+        </p>
+
+        {sessions.length ? (
+          <div className="public-vault-grid">
+            {sessions.map((session) => {
+              const isDelivered = session.status === 'Delivered';
+              const formattedDate = formatVaultEventDate(session.eventDate);
+              return (
+                <article key={session.id} className="public-vault-session">
+                  <div className="public-vault-cover">
+                    {session.coverImageUrl ? (
+                      <img
+                        src={session.coverImageUrl}
+                        alt={session.folder}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <div className="public-vault-placeholder" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="5" width="18" height="14" rx="2" />
+                          <circle cx="9" cy="10" r="1.5" />
+                          <path d="M21 15l-4.5-4.5L7 19" />
+                        </svg>
+                      </div>
+                    )}
+                    <span className={`public-vault-status ${isDelivered ? 'is-delivered' : 'is-progress'}`}>
+                      {session.status}
+                    </span>
+                  </div>
+                  <div className="public-vault-session-body">
+                    <h2 className="public-vault-session-title">{session.folder}</h2>
+                    {formattedDate ? (
+                      <p className="public-vault-session-date">{formattedDate}</p>
+                    ) : null}
+                    {session.galleryPath ? (
+                      <a className="public-vault-open" href={session.galleryPath}>
+                        <span>Open Gallery</span>
+                        <span aria-hidden="true">→</span>
+                      </a>
+                    ) : (
+                      <span className="public-vault-open is-disabled">Preparing Link</span>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="public-delivery-preparing" role="status">
+            <span className="public-delivery-preparing-dot" aria-hidden="true" />
+            <strong className="public-delivery-preparing-title">No sessions yet</strong>
+            <p className="public-delivery-preparing-copy">
+              Your photo sessions will appear here as soon as they are ready.
+            </p>
+          </div>
+        )}
+
+        <p className="public-delivery-signoff">With Love, StarShots ID</p>
+      </section>
+    </main>
+  );
+}
+
 function GalleryEntry() {
+  const vaultCode = useMemo(() => vaultCodeFromPath(), []);
   const guestCode = useMemo(() => guestShareCodeFromPath(), []);
+  if (vaultCode) return <VaultGalleryView vaultCode={vaultCode} />;
   if (guestCode) return <GuestGalleryView guestCode={guestCode} />;
   return <GalleryGate />;
 }
