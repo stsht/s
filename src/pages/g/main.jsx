@@ -3,6 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { GlobalBackground } from '../../components/GlobalBackground.jsx';
 import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
 import { buildExtraPhotosWhatsAppUrl } from '../../utils/printSelection.js';
+import {
+  buildGalleryProgress,
+  downloadEventCalendarIcs,
+  normalizeRecentGalleryCode,
+  saveRecentGallery,
+} from '../../utils/galleryProgress.js';
 import { toTitleCase } from '../../utils/titleCase.js';
 import { normalizeInvoiceData } from '../invcs/invoiceLedger.js';
 import '../../../animate.css';
@@ -200,6 +206,14 @@ function IconShare() {
     <svg className="public-invoice-action-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M12 16V4m0 0-4 4m4-4 4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function IconCalendar() {
+  return (
+    <svg className="public-calendar-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3.5" y="5" width="17" height="15.5" rx="3" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M8 3.5V6.5M16 3.5V6.5M3.5 10h17" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
@@ -1112,6 +1126,49 @@ function GalleryLinks({ payload }) {
     link: service.aliases.map((alias) => linkMap.get(alias)).find(Boolean),
   }));
   const hasAnyDeliveryLink = resolvedServices.some((service) => !!service.link?.url);
+  const resolvedEventDate = String(delivery.eventDate || payload?.invoice?.event_date || '').trim();
+  const recentCode = useMemo(
+    () => normalizeRecentGalleryCode(delivery.shortCode || slug),
+    [delivery.shortCode, slug],
+  );
+
+  useEffect(() => {
+    if (!recentCode) return;
+    saveRecentGallery({
+      code: recentCode,
+      label: folderLabel || displayClientName || recentCode,
+    });
+  }, [recentCode, folderLabel, displayClientName]);
+
+  const progress = useMemo(() => buildGalleryProgress({
+    eventDate: resolvedEventDate,
+    hasEditingSession: Boolean(delivery.hasEditingSession),
+    hasAnyDeliveryLink,
+    deliveryDone: Boolean(delivery.delivery_done || delivery.deliveryDone),
+    hasPrintPhotos: printPhotos.length > 0,
+    printSubmittedAt,
+  }), [
+    resolvedEventDate,
+    delivery.hasEditingSession,
+    hasAnyDeliveryLink,
+    delivery.delivery_done,
+    delivery.deliveryDone,
+    printPhotos.length,
+    printSubmittedAt,
+  ]);
+
+  const handleAddToCalendar = useCallback(() => {
+    if (!resolvedEventDate) return;
+    const galleryUrl = typeof window !== 'undefined'
+      ? `${window.location.origin}/${encodeURIComponent(recentCode || slug)}`
+      : '';
+    downloadEventCalendarIcs({
+      eventDate: resolvedEventDate,
+      title: folderLabel || displayClientName || 'Photo Session',
+      galleryUrl,
+      filenameBase: folderLabel || displayClientName || 'starshots-session',
+    });
+  }, [resolvedEventDate, recentCode, slug, folderLabel, displayClientName]);
 
   // Client-facing payment area (unpaid invoices only). Shows Bank
   // Transfer details for the client. Totals are unchanged — we only
@@ -1198,6 +1255,42 @@ function GalleryLinks({ payload }) {
             </>
           ) : heading}
         </h1>
+
+        <section className="public-progress" aria-label="Delivery progress">
+          <div className="public-progress-head">
+            <span className="public-progress-summary">{progress.summary}</span>
+          </div>
+          <ol className="public-progress-steps" style={{ '--step-count': progress.steps.length }}>
+            {progress.steps.map((step) => (
+              <li
+                key={step.id}
+                className={`public-progress-step is-${step.state}`}
+                aria-current={step.state === 'active' ? 'step' : undefined}
+              >
+                <span className="public-progress-dot" aria-hidden="true" />
+                <span className="public-progress-label">{step.label}</span>
+              </li>
+            ))}
+          </ol>
+          {progress.countdown ? (
+            <div className="public-countdown-bar">
+              <div className="public-countdown-meta">
+                <span className="public-countdown-pill">{progress.countdown.label}</span>
+                {progress.countdown.formattedDate ? (
+                  <span className="public-countdown-date">{progress.countdown.formattedDate}</span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="public-calendar-btn"
+                onClick={handleAddToCalendar}
+              >
+                <IconCalendar />
+                <span>Add to Calendar</span>
+              </button>
+            </div>
+          ) : null}
+        </section>
 
         {payload?.invoice ? (
           <a
