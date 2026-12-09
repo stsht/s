@@ -101,6 +101,8 @@ export function accessLogEventLabel(type = '', service = '') {
     unlock_success: 'Unlocked',
     password_failed: 'Password failed',
     unlock_failed: 'Password failed',
+    client_password_changed: 'Client changed password',
+    password_change_failed: 'Password change failed',
     admin_unlock: 'Admin Preview',
     admin_page_view: 'Admin Preview',
     page_view: 'Page Opened',

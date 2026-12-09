@@ -365,18 +365,23 @@ function clearAdminSessionCookie() {
   return `${ADMIN_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 }
 
-async function createGallerySession(env, deliveryId) {
+function deliveryPasswordVersion(delivery) {
+  const num = Math.floor(Number(delivery?.password_version) || 1);
+  return num >= 1 ? num : 1;
+}
+
+async function createGallerySession(env, deliveryId, passwordVersion = 1) {
   const cleanId = String(deliveryId || '').trim();
   if (!cleanId) throw new Error('Cannot create a gallery session without a delivery ID.');
+  const version = Math.max(1, Math.floor(Number(passwordVersion) || 1));
   const expiresAt = Date.now() + GALLERY_SESSION_MS;
   const nonce = randomToken(12);
-  // Version the token so all pre-two-hour (six-hour) gallery cookies
-  // are rejected immediately after deployment, not merely capped by
-  // their remaining lifetime.
-  const payload = `v2.${cleanId}.${expiresAt}.${nonce}`;
+  // v3 binds the session to deliveries.password_version so changing or
+  // resetting the gallery password immediately invalidates all prior sessions.
+  const payload = `v3.${cleanId}.${version}.${expiresAt}.${nonce}`;
   const signature = await hmacSha256(getAdminPassword(env), payload);
   const cookie = `${GALLERY_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; Max-Age=${Math.floor(GALLERY_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
-  return { cookie, expiresAt };
+  return { cookie, expiresAt, passwordVersion: version };
 }
 
 async function verifyAdminSessionCookiePayload(request, env) {
@@ -409,32 +414,76 @@ async function verifyAdminSessionCookie(request, env) {
   return session.valid;
 }
 
-async function readGallerySessionCookie(request, env, deliveryId) {
-  const expectedId = String(deliveryId || '').trim();
+async function readGallerySessionCookie(request, env, deliveryOrId) {
+  const hasDeliveryObj = Boolean(deliveryOrId && typeof deliveryOrId === 'object');
+  const expectedId = String(hasDeliveryObj ? deliveryOrId.id : (deliveryOrId || '')).trim();
+  const expectedVersion = hasDeliveryObj ? deliveryPasswordVersion(deliveryOrId) : null;
   const token = getCookie(request, GALLERY_SESSION_COOKIE);
   const parts = token.split('.');
-  if (!expectedId || parts.length !== 5 || parts[0] !== 'v2') return { valid: false, expiresAt: 0 };
-  const [, sessionDeliveryId, expiresAtRaw, nonce, signature] = parts;
+  if (!expectedId) return { valid: false, expiresAt: 0, passwordVersion: 0 };
+
+  let sessionDeliveryId = '';
+  let sessionVersion = 1;
+  let expiresAtRaw = '';
+  let nonce = '';
+  let signature = '';
+  let payload = '';
+
+  if (parts.length === 6 && parts[0] === 'v3') {
+    const [, sid, verRaw, expRaw, n, sig] = parts;
+    const ver = Number(verRaw);
+    if (!Number.isSafeInteger(ver) || ver < 1) return { valid: false, expiresAt: 0, passwordVersion: 0 };
+    sessionDeliveryId = sid;
+    sessionVersion = ver;
+    expiresAtRaw = expRaw;
+    nonce = n;
+    signature = sig;
+    payload = `v3.${sid}.${verRaw}.${expRaw}.${n}`;
+  } else if (parts.length === 5 && parts[0] === 'v2') {
+    // Legacy v2 cookies only remain valid while password_version === 1.
+    // The moment a password is changed or reset (version >= 2), v2 cookies are rejected.
+    const [, sid, expRaw, n, sig] = parts;
+    sessionDeliveryId = sid;
+    sessionVersion = 1;
+    expiresAtRaw = expRaw;
+    nonce = n;
+    signature = sig;
+    payload = `v2.${sid}.${expRaw}.${n}`;
+  } else {
+    return { valid: false, expiresAt: 0, passwordVersion: 0 };
+  }
+
   const expiresAt = Number(expiresAtRaw);
   const now = Date.now();
   if (
     sessionDeliveryId !== expectedId
+    || (expectedVersion !== null && sessionVersion !== expectedVersion)
     || !Number.isSafeInteger(expiresAt)
     || expiresAt <= now
     || expiresAt - now > GALLERY_SESSION_MS
     || !nonce
     || !signature
   ) {
-    return { valid: false, expiresAt: 0 };
+    return { valid: false, expiresAt: 0, passwordVersion: 0 };
   }
-  const payload = `${parts[0]}.${sessionDeliveryId}.${expiresAtRaw}.${nonce}`;
   const expected = await hmacSha256(getAdminPassword(env), payload);
-  if (!safeEqual(signature, expected)) return { valid: false, expiresAt: 0 };
-  return { valid: true, expiresAt };
+  if (!safeEqual(signature, expected)) return { valid: false, expiresAt: 0, passwordVersion: 0 };
+
+  // When callers pass only a deliveryId string (e.g. /api/open-link or /api/click),
+  // verify password_version against the live delivery row so password changes
+  // immediately revoke stale sessions everywhere.
+  if (expectedVersion === null) {
+    const liveDelivery = await getDeliveryById(env, expectedId).catch(() => null);
+    if (!liveDelivery?.id || deliveryPasswordVersion(liveDelivery) !== sessionVersion) {
+      return { valid: false, expiresAt: 0, passwordVersion: 0 };
+    }
+  }
+
+  return { valid: true, expiresAt, passwordVersion: sessionVersion };
 }
 
-async function verifyGallerySessionCookie(request, env, deliveryId) {
-  const session = await readGallerySessionCookie(request, env, deliveryId);
+async function verifyGallerySessionCookie(request, env, deliveryOrId) {
+  const session = await readGallerySessionCookie(request, env, deliveryOrId);
   return session.valid;
 }
 
@@ -718,6 +767,7 @@ function hasStoredDeliveryPassword(delivery = {}) {
 }
 
 async function deliveryPasswordForDisplay(delivery = {}, env = null) {
+  if (delivery?.password_set_by_client) return '';
   const plain = String(delivery.password || '').trim();
   if (plain && plain !== '[protected]') return plain;
   const text = [delivery.generated_text_instagram, delivery.generated_text_whatsapp].filter(Boolean).join('\n');
@@ -1322,6 +1372,7 @@ async function publicDeliveryPayload(env, delivery) {
       hasEditingSession: Boolean(hasEditingSession),
       delivery_done: !!delivery.delivery_done,
       deliveryDone: !!delivery.delivery_done,
+      passwordSetByClient: Boolean(delivery.password_set_by_client),
       guestShare: activeGuestCode
         ? { enabled: true, code: activeGuestCode, path: `/s/${activeGuestCode}` }
         : { enabled: false, code: '', path: '' }
@@ -2155,7 +2206,7 @@ async function handleAdminOpenDelivery(request, env) {
   const shortCode = deliveryShortCode(delivery) || explicitShortCode(delivery);
   if (!shortCode) return json({ error: 'Delivery short link is unavailable.' }, 404);
 
-  const gallerySession = await createGallerySession(env, delivery.id);
+  const gallerySession = await createGallerySession(env, delivery.id, deliveryPasswordVersion(delivery));
   return new Response(null, {
     status: 302,
     headers: {
@@ -2204,7 +2255,7 @@ async function handleUnlock(request, env) {
     return json({ error: 'Delivery not found.' }, 404);
   }
 
-  const gallerySession = await readGallerySessionCookie(request, env, delivery.id);
+  const gallerySession = await readGallerySessionCookie(request, env, delivery);
   if (adminBypass) {
     // Distinct event so admin previews don't pollute the
     // password_success / opens stats with operator-side traffic.
@@ -2252,12 +2303,96 @@ async function handleUnlock(request, env) {
     const sessionExpiresAt = gallerySession.valid ? gallerySession.expiresAt : adminSession.expiresAt;
     return json({ ok: true, sessionExpiresAt, ...payload });
   }
-  const newGallerySession = await createGallerySession(env, delivery.id);
+  const newGallerySession = await createGallerySession(env, delivery.id, deliveryPasswordVersion(delivery));
   return json(
     { ok: true, sessionExpiresAt: newGallerySession.expiresAt, ...payload },
     200,
     { 'Set-Cookie': newGallerySession.cookie, 'Cache-Control': 'no-store' }
   );
+}
+
+async function handlePublicPasswordChange(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const slug = String(body.slug || body.shortCode || '').trim();
+  const currentPassword = String(body.currentPassword || '').trim();
+  const newPassword = String(body.newPassword || '').trim();
+  if (!slug) return json({ error: 'Missing delivery slug.' }, 400);
+
+  // Strict per-IP + per-slug rate limit (5 attempts / 5 min, 15 min block)
+  const limited = enforceRateLimit(
+    request,
+    `public-password-change:${slug.toLowerCase()}`,
+    { limit: 5, windowMs: 5 * 60 * 1000, blockMs: 15 * 60 * 1000 }
+  );
+  if (limited) return limited;
+
+  if (!currentPassword) return json({ error: 'Enter your current access key.' }, 400);
+  if (newPassword.length < 6) return json({ error: 'New access key must be at least 6 characters.' }, 400);
+  if (newPassword.length > 72) return json({ error: 'Use 72 characters or fewer.' }, 400);
+  if (newPassword === currentPassword) {
+    return json({ error: 'New access key must be different from your current access key.' }, 400);
+  }
+
+  try {
+    const delivery = await getDeliveryByLookup(env, slug);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    // Strictly owner (valid v3/v2 ss_gallery_session) or admin only; ss_guest_session is rejected with 401.
+    const authorized = await verifyAdminSessionCookie(request, env)
+      || await verifyGallerySessionCookie(request, env, delivery);
+    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+
+    // Constant-time PBKDF2 verification of currentPassword
+    if (!(await verifyGalleryPassword(delivery, currentPassword))) {
+      await insertLog(env, request, delivery.id, 'password_change_failed');
+      return json({ error: 'Current access key is incorrect.' }, 401);
+    }
+
+    const hashed = await hashGalleryPassword(newPassword);
+    const nextVersion = deliveryPasswordVersion(delivery) + 1;
+    const redactPassLine = (text = '') =>
+      String(text || '').replace(/(Password\s*:\s*)([^\r\n]+)/gi, '$1[protected]');
+    const cleanWhatsapp = redactPassLine(stripPasswordHistoryMarker(delivery.generated_text_whatsapp || ''));
+    const cleanInstagram = await withPasswordHistoryMarker(
+      redactPassLine(delivery.generated_text_instagram || delivery.generated_text_whatsapp || ''),
+      deliveryPasswordHistory(delivery),
+      '',
+      null
+    );
+
+    const patch = {
+      ...hashed,
+      password: '',
+      password_version: nextVersion,
+      password_set_by_client: true,
+      generated_text_whatsapp: cleanWhatsapp,
+      generated_text_instagram: cleanInstagram
+    };
+
+    await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(delivery.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify(patch)
+    });
+
+    await insertLog(env, request, delivery.id, 'client_password_changed');
+
+    // Re-issue fresh v3 ss_gallery_session for this browser; all prior sessions
+    // on other devices carry the older password_version and are immediately invalidated.
+    const refreshed = await createGallerySession(env, delivery.id, nextVersion);
+    return json(
+      {
+        ok: true,
+        passwordSetByClient: true,
+        passwordVersion: nextVersion,
+        sessionExpiresAt: refreshed.expiresAt
+      },
+      200,
+      { 'Set-Cookie': refreshed.cookie, 'Cache-Control': 'no-store' }
+    );
+  } catch (error) {
+    return json({ error: publicServerError('public-password-change', error, 'Could not update access key.') }, 500);
+  }
 }
 
 async function handleGallerySessionCheck(request, env) {
@@ -2282,9 +2417,9 @@ async function handleGallerySessionCheck(request, env) {
     return json({ ok: false }, 404, { 'Cache-Control': 'no-store' });
   }
 
-  // The gallery cookie is delivery-bound. An admin session may also
-  // access the page, but this endpoint never returns delivery data.
-  const gallerySession = await readGallerySessionCookie(request, env, delivery.id);
+  // The gallery cookie is delivery-bound + password_version-bound. An admin
+  // session may also access the page, but this endpoint never returns delivery data.
+  const gallerySession = await readGallerySessionCookie(request, env, delivery);
   const session = gallerySession.valid ? gallerySession : adminSession;
   if (!session.valid || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= Date.now()) {
     return json({ ok: false, error: 'Gallery session is no longer active.' }, 401, { 'Cache-Control': 'no-store' });
@@ -2596,6 +2731,8 @@ async function handleDbSearch(request, env, ctx) {
       short_url: shortPath,
       guest_code: cleanGuestCode(d.guest_code) || '',
       guest_enabled: Boolean(d.guest_enabled),
+      password_set_by_client: Boolean(d.password_set_by_client),
+      password_version: deliveryPasswordVersion(d),
       needs_secure_repair: !shortCode,
       gallery_code: galleryCodeFromSlug(d.base_slug),
       related_invoice: invoiceSummary(relatedByClientKey(d, latestInvoiceByClient)),
@@ -2966,6 +3103,8 @@ async function handleDbRepairDelivery(request, env) {
 
   if (!hasStoredHash || rotatePassword || customPassword) {
     Object.assign(patch, await hashGalleryPassword(displayPassword));
+    patch.password_version = deliveryPasswordVersion(delivery) + 1;
+    patch.password_set_by_client = false;
   }
 
   let repairedRows;
@@ -2982,6 +3121,8 @@ async function handleDbRepairDelivery(request, env) {
   } catch (error) {
     if (!isSchemaError(error)) throw error;
     delete patch.password_history;
+    delete patch.password_version;
+    delete patch.password_set_by_client;
     repairedRows = await supabaseFetch(
       env,
       `/rest/v1/deliveries?id=eq.${encodeURIComponent(id)}`,
@@ -3461,6 +3602,7 @@ async function handleClientDelete(request, env) {
   if (deliveryIds.size > 0) {
     for (const delId of deliveryIds) {
       await deleteDeliveryR2Prefix(env, delId).catch(() => {});
+      await deleteDeliveryHighlightsR2Prefix(env, delId).catch(() => {});
     }
     const inList = [...deliveryIds].map((id) => encodeURIComponent(id)).join(',');
     await supabaseFetch(env, `/rest/v1/delivery_access_logs?delivery_id=in.(${inList})`, {
@@ -3934,7 +4076,7 @@ async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
         const delivery = await getDeliveryByLookup(env, slug);
         if (!delivery?.id) return new Response('Not found.', { status: 404 });
         const authorized = await verifyAdminSessionCookie(request, env)
-          || await verifyGallerySessionCookie(request, env, delivery.id);
+          || await verifyGallerySessionCookie(request, env, delivery);
         if (!authorized) return new Response('Unauthorized.', { status: 401 });
         allowedDeliveryId = delivery.id;
       }
@@ -4046,7 +4188,7 @@ async function handlePublicGuestShareUpdate(request, env) {
 
     // Strictly owner (ss_gallery_session) or admin only; ss_guest_session is rejected with 401.
     const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery.id);
+      || await verifyGallerySessionCookie(request, env, delivery);
     if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
 
     const regenerate = Boolean(body.regenerate);
@@ -4254,7 +4396,7 @@ async function handlePrintPhotoImageGet(request, env, isPublic = false) {
       const delivery = await getDeliveryByLookup(env, slug);
       if (!delivery?.id) return new Response('Not found.', { status: 404 });
       const authorized = await verifyAdminSessionCookie(request, env)
-        || await verifyGallerySessionCookie(request, env, delivery.id);
+        || await verifyGallerySessionCookie(request, env, delivery);
       if (!authorized) return new Response('Unauthorized.', { status: 401 });
       allowedDeliveryId = delivery.id;
     } else {
@@ -4292,7 +4434,7 @@ async function handlePublicPrintPhotosGet(request, env) {
     const delivery = await getDeliveryByLookup(env, slug);
     if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
     const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery.id);
+      || await verifyGallerySessionCookie(request, env, delivery);
     if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
 
     const photos = await loadPrintPhotosForDelivery(env, delivery.id);
@@ -4321,7 +4463,7 @@ async function handlePublicPrintToggle(request, env) {
     const delivery = await getDeliveryByLookup(env, slug);
     if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
     const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery.id);
+      || await verifyGallerySessionCookie(request, env, delivery);
     if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
     if (delivery.print_submitted_at) {
       return json({ error: 'Print selection has already been submitted.' }, 409);
@@ -4507,7 +4649,7 @@ async function handlePublicPrintExtraRequest(request, env, ctx) {
     const delivery = await getDeliveryByLookup(env, slug);
     if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
     const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery.id);
+      || await verifyGallerySessionCookie(request, env, delivery);
     if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
 
     const origin = new URL(request.url).origin;
@@ -4535,7 +4677,7 @@ async function handlePublicPrintSubmit(request, env, ctx) {
     const delivery = await getDeliveryByLookup(env, slug);
     if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
     const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery.id);
+      || await verifyGallerySessionCookie(request, env, delivery);
     if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
 
     const submittedAt = delivery.print_submitted_at || new Date().toISOString();
@@ -4574,7 +4716,7 @@ async function handlePublicInvoiceGet(request, env) {
   if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
 
   const allowed = await verifyAdminSessionCookie(request, env)
-    || await verifyGallerySessionCookie(request, env, delivery.id);
+    || await verifyGallerySessionCookie(request, env, delivery);
   if (!allowed) return json({ error: 'Unlock the delivery first.' }, 401);
 
   const invoice = await findInvoiceForDelivery(env, delivery);
@@ -4773,7 +4915,7 @@ async function authorizePublicPaymentProofRequest(request, env, lookup = '') {
   if (!delivery?.id) return { error: json({ error: 'Delivery not found.' }, 404) };
 
   const authorized = await verifyAdminSessionCookie(request, env)
-    || await verifyGallerySessionCookie(request, env, delivery.id);
+    || await verifyGallerySessionCookie(request, env, delivery);
   if (!authorized) return { error: json({ error: 'Unlock the delivery first.' }, 401) };
 
   const invoice = await findInvoiceForDelivery(env, delivery);
@@ -7284,6 +7426,7 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/admin-open-delivery') return await handleAdminOpenDelivery(request, env);
       if (request.method === 'POST' && url.pathname === '/api/unlock') return await handleUnlock(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-password-change') return await handlePublicPasswordChange(request, env);
       if (request.method === 'GET' && url.pathname === '/api/gallery-session-check') return await handleGallerySessionCheck(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-payment-proofs') return await handlePublicPaymentProofsGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-payment-proof-image') return await handlePublicPaymentProofImageGet(request, env);

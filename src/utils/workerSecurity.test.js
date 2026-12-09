@@ -632,3 +632,183 @@ test('POST /api/public-guest-share allows owner session to auto-enable, reset, a
     assert.equal(storedEnabled, false);
   });
 });
+
+test('POST /api/public-password-change verifies currentPassword, strips [SS_ENC_PASS], bumps v3 password_version to invalidate other sessions, and rejects guest cookies', async () => {
+  const ip = '198.51.100.19';
+  const INITIAL_PASS = 'oldpass7';
+  const NEW_PASS = 'my-private-key-99';
+
+  // Compute a real PBKDF2-SHA256 hash matching _worker.js format so unlock + password change exercise full crypto
+  const salt = 'testsalt12345678';
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(INITIAL_PASS), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' },
+    keyMat,
+    256,
+  );
+  const b64u = Buffer.from(new Uint8Array(bits)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  let liveDelivery = {
+    ...PASSWORDED_DELIVERY,
+    id: 'del-pwd-change-1',
+    short_code: 'pwdchg123456',
+    password: '',
+    password_hash: `pbkdf2_sha256$100000$${b64u}`,
+    password_salt: salt,
+    password_version: 1,
+    password_set_by_client: false,
+    guest_enabled: true,
+    guest_code: 'guestpwd9988',
+    generated_text_whatsapp: 'Password: oldpass7',
+    generated_text_instagram: 'Hello!\n\n[SS_ENC_PASS:v1:abc123.def456]',
+  };
+  let lastPatch = null;
+
+  await withMockFetch(async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/delivery_access_logs') && method === 'POST') {
+      return new Response('', { status: 201 });
+    }
+    if (u.includes('/rest/v1/deliveries?') && method === 'GET') {
+      return new Response(JSON.stringify([liveDelivery]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/deliveries?') && method === 'PATCH') {
+      lastPatch = JSON.parse(String(init?.body || '{}'));
+      liveDelivery = { ...liveDelivery, ...lastPatch };
+      return new Response(null, { status: 204 });
+    }
+    if (u.includes('/rest/v1/delivery_links?') || u.includes('/rest/v1/delivery_highlights?') || u.includes('/rest/v1/cull_sessions?') || u.includes('/rest/v1/invoices?')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  }, async () => {
+    // 1. Guest cookie must be rejected with 401
+    const guestRes = await worker.fetch(makeReq(`/api/guest-gallery?code=${liveDelivery.guest_code}`, { ip }), BASE_ENV, {});
+    const guestCookie = String(guestRes.headers.get('set-cookie') || '').split(';')[0];
+    const guestPwdRes = await worker.fetch(
+      makeReq('/api/public-password-change', {
+        method: 'POST',
+        ip: '198.51.100.20',
+        headers: { cookie: guestCookie },
+        body: { slug: liveDelivery.short_code, currentPassword: INITIAL_PASS, newPassword: NEW_PASS },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(guestPwdRes.status, 401);
+
+    // 2. Unlock on Device A and Device B -> both get v3 cookies bound to password_version=1
+    const unlockA = await worker.fetch(
+      makeReq('/api/unlock', { method: 'POST', ip, body: { slug: liveDelivery.short_code, password: INITIAL_PASS } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(unlockA.status, 200);
+    const cookieDeviceA = String(unlockA.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(decodeURIComponent(cookieDeviceA), /^ss_gallery_session=v3\./);
+
+    const unlockB = await worker.fetch(
+      makeReq('/api/unlock', { method: 'POST', ip, body: { slug: liveDelivery.short_code, password: INITIAL_PASS } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(unlockB.status, 200);
+    const cookieDeviceB = String(unlockB.headers.get('set-cookie') || '').split(';')[0];
+
+    // 3. Rejects short password (400) and wrong current password (401)
+    const tooShort = await worker.fetch(
+      makeReq('/api/public-password-change', {
+        method: 'POST',
+        ip,
+        headers: { cookie: cookieDeviceA },
+        body: { slug: liveDelivery.short_code, currentPassword: INITIAL_PASS, newPassword: '12345' },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(tooShort.status, 400);
+
+    const wrongCurrent = await worker.fetch(
+      makeReq('/api/public-password-change', {
+        method: 'POST',
+        ip,
+        headers: { cookie: cookieDeviceA },
+        body: { slug: liveDelivery.short_code, currentPassword: 'wrong-key', newPassword: NEW_PASS },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(wrongCurrent.status, 401);
+
+    // 4. Valid password change succeeds, strips [SS_ENC_PASS:...], bumps version to 2, issues new v3 cookie
+    const changeRes = await worker.fetch(
+      makeReq('/api/public-password-change', {
+        method: 'POST',
+        ip,
+        headers: { cookie: cookieDeviceA },
+        body: { slug: liveDelivery.short_code, currentPassword: INITIAL_PASS, newPassword: NEW_PASS },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(changeRes.status, 200);
+    const changeJson = await changeRes.json();
+    assert.equal(changeJson.ok, true);
+    assert.equal(changeJson.passwordSetByClient, true);
+    assert.equal(changeJson.passwordVersion, 2);
+
+    const newCookieA = String(changeRes.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(decodeURIComponent(newCookieA), /^ss_gallery_session=v3\.del-pwd-change-1\.2\./);
+
+    // Verify [SS_ENC_PASS:...] and plaintext password were completely stripped
+    assert.equal(lastPatch.password, '');
+    assert.equal(lastPatch.password_set_by_client, true);
+    assert.equal(lastPatch.password_version, 2);
+    assert.equal(lastPatch.generated_text_instagram.includes('[SS_ENC_PASS:'), false);
+    assert.equal(lastPatch.generated_text_whatsapp.includes(INITIAL_PASS), false);
+
+    // 5. Device B's old v3 cookie (version=1) is IMMEDIATELY invalidated (401), while Device A's refreshed v3 cookie (version=2) works (200)
+    const staleCheckB = await worker.fetch(
+      makeReq(`/api/gallery-session-check?slug=${liveDelivery.short_code}`, { ip, headers: { cookie: cookieDeviceB } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(staleCheckB.status, 401);
+
+    const stalePrintB = await worker.fetch(
+      makeReq(`/api/public-print-photos?slug=${liveDelivery.short_code}`, { ip, headers: { cookie: cookieDeviceB } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(stalePrintB.status, 401);
+
+    const freshCheckA = await worker.fetch(
+      makeReq(`/api/gallery-session-check?slug=${liveDelivery.short_code}`, { ip, headers: { cookie: newCookieA } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(freshCheckA.status, 200);
+
+    // 6. Old password no longer unlocks; new password unlocks
+    const oldUnlock = await worker.fetch(
+      makeReq('/api/unlock', { method: 'POST', ip, body: { slug: liveDelivery.short_code, password: INITIAL_PASS } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(oldUnlock.status, 401);
+
+    const newUnlock = await worker.fetch(
+      makeReq('/api/unlock', { method: 'POST', ip, body: { slug: liveDelivery.short_code, password: NEW_PASS } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(newUnlock.status, 200);
+  });
+});
