@@ -5,6 +5,8 @@ import {
   WebGLPhotoRenderer,
   computeAutoWhiteBalanceFromImage,
   computeSkinMatchSettings,
+  computeSmartPasteSettings,
+  extractCenterSkinLuminanceFromImage,
   extractSkinStatsFromImage,
   sampleImageWhiteBalanceAt,
   sampleSkinStatsAt,
@@ -43,6 +45,20 @@ import { LrSlider } from './LrSlider.jsx';
 import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 
 const EXPORT_CHUNK_SIZE = 50;
+
+function loadImageForSkinAnalysis(url) {
+  return new Promise((resolve) => {
+    if (!url) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
 const UPLOAD_CONCURRENCY = 2;
 const EDIT_SAVE_DEBOUNCE_MS = 550;
 const MAX_UNDO_STACK = 40;
@@ -213,6 +229,9 @@ export function EditPage() {
   const hudTimerRef = useRef(null);
   const hudSeqRef = useRef(0);
   const [copiedSettings, setCopiedSettings] = useState(null);
+  const [copiedSkinLuma, setCopiedSkinLuma] = useState(null);
+  const [smartPasting, setSmartPasting] = useState(false);
+  const copySeqRef = useRef(0);
   const [loadProgress, setLoadProgress] = useState(null); // { done, total, skipped, label }
   const [exportOpen, setExportOpen] = useState(false);
   const [exportScope, setExportScope] = useState('all'); // 'active' | 'picked' | 'selected' | 'all'
@@ -1558,9 +1577,23 @@ export function EditPage() {
 
   const handleCopySettings = useCallback(() => {
     if (!activePhoto) return;
+    const seq = ++copySeqRef.current;
     setCopiedSettings(cloneEditSettings(activePhoto.settings));
+    const currentImg = viewMode === 'single' ? activeImageRef.current : null;
+    if (currentImg && currentImg.complete && currentImg.naturalWidth > 0) {
+      setCopiedSkinLuma(extractCenterSkinLuminanceFromImage(currentImg));
+    } else {
+      setCopiedSkinLuma(null);
+      const srcUrl = activePhoto.thumbUrl || activePhoto.proxyUrl;
+      if (srcUrl) {
+        loadImageForSkinAnalysis(srcUrl).then((img) => {
+          if (copySeqRef.current !== seq) return;
+          setCopiedSkinLuma(img ? extractCenterSkinLuminanceFromImage(img) : null);
+        });
+      }
+    }
     showToast(`Copied settings from ${stripFileExtension(activePhoto.name)}`);
-  }, [activePhoto, showToast]);
+  }, [activePhoto, viewMode, showToast]);
 
   const handlePasteSettings = useCallback(() => {
     if (!copiedSettings) return;
@@ -1576,6 +1609,97 @@ export function EditPage() {
     }
     showToast(targets.size > 1 ? `Pasted settings to ${targets.size} selected photos` : 'Pasted settings');
   }, [copiedSettings, getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+
+  const handleSmartPasteSettings = useCallback(async () => {
+    if (!copiedSettings || smartPasting) return;
+    const targets = getTargetIds();
+    if (!targets.size) return;
+
+    if (!copiedSkinLuma) {
+      setPhotos((prev) => prev.map((p) => (
+        targets.has(p.id) ? { ...p, settings: cloneEditSettings(copiedSettings) } : p
+      )));
+      if (targets.size === 1) {
+        persistSinglePhotoCloud(Array.from(targets)[0], { editSettings: copiedSettings });
+      } else {
+        persistBatchPhotosCloud(targets, { editSettings: copiedSettings });
+      }
+      showToast('Smart Paste: no skin in source — applied exact settings');
+      return;
+    }
+
+    const targetPhotos = photos.filter((p) => targets.has(p.id));
+    if (!targetPhotos.length) return;
+
+    setSmartPasting(true);
+    try {
+      const resultsById = new Map();
+      const CONCURRENCY = 6;
+      for (let i = 0; i < targetPhotos.length; i += CONCURRENCY) {
+        const chunk = targetPhotos.slice(i, i + CONCURRENCY);
+        const chunkResults = await Promise.all(chunk.map(async (photo) => {
+          let img = null;
+          if (
+            targetPhotos.length === 1
+            && viewMode === 'single'
+            && activePhoto?.id === photo.id
+            && activeImageRef.current?.complete
+            && activeImageRef.current?.naturalWidth > 0
+          ) {
+            img = activeImageRef.current;
+          } else {
+            img = await loadImageForSkinAnalysis(photo.thumbUrl || photo.proxyUrl);
+          }
+          const targetSkin = img ? extractCenterSkinLuminanceFromImage(img) : null;
+          const computed = computeSmartPasteSettings(copiedSettings, copiedSkinLuma, targetSkin);
+          return [photo.id, computed];
+        }));
+        for (const [id, computed] of chunkResults) {
+          resultsById.set(id, computed);
+        }
+      }
+
+      setPhotos((prev) => prev.map((p) => {
+        const res = resultsById.get(p.id);
+        return res ? { ...p, settings: res.settings } : p;
+      }));
+
+      const entries = Array.from(resultsById.entries());
+      for (let i = 0; i < entries.length; i += CONCURRENCY) {
+        await Promise.allSettled(
+          entries.slice(i, i + CONCURRENCY).map(([id, res]) => (
+            persistSinglePhotoCloud(id, { editSettings: res.settings })
+          )),
+        );
+      }
+
+      if (entries.length === 1) {
+        const [, single] = entries[0];
+        if (single.adjusted) {
+          const sign = single.deltaEv >= 0 ? '+' : '';
+          showToast(`Smart Pasted (${sign}${single.deltaEv.toFixed(2)} EV skin match)`);
+        } else {
+          showToast('Smart Pasted (exact look applied)');
+        }
+      } else {
+        const adjustedCount = entries.filter(([, r]) => r.adjusted).length;
+        showToast(`Smart Pasted ${entries.length} photos (${adjustedCount} skin EV matched)`);
+      }
+    } finally {
+      setSmartPasting(false);
+    }
+  }, [
+    copiedSettings,
+    copiedSkinLuma,
+    smartPasting,
+    getTargetIds,
+    photos,
+    viewMode,
+    activePhoto?.id,
+    persistSinglePhotoCloud,
+    persistBatchPhotosCloud,
+    showToast,
+  ]);
 
   const handlePasteAll = useCallback(() => {
     if (!copiedSettings || !photos.length) return;
@@ -1650,7 +1774,8 @@ export function EditPage() {
       }
       if (mod && e.key.toLowerCase() === 'v') {
         e.preventDefault();
-        handlePasteSettings();
+        if (e.shiftKey) handleSmartPasteSettings();
+        else handlePasteSettings();
         return;
       }
       if (mod && e.key.toLowerCase() === 'a') {
@@ -1764,6 +1889,7 @@ export function EditPage() {
     handleRedo,
     handleCopySettings,
     handlePasteSettings,
+    handleSmartPasteSettings,
     stepPhoto,
     stepCompareRight,
     cycleZoom,
@@ -3002,6 +3128,19 @@ export function EditPage() {
                   title="Paste Settings (Ctrl+V)"
                 >
                   {selectedIds.size > 0 ? `Paste (${selectedIds.size})` : 'Paste'}
+                </button>
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-ghost"
+                  disabled={!copiedSettings || smartPasting}
+                  onClick={handleSmartPasteSettings}
+                  title="Smart Paste: apply copied look + auto-match skin exposure (Ctrl+Shift+V)"
+                >
+                  {smartPasting
+                    ? 'Matching…'
+                    : selectedIds.size > 0
+                      ? `Smart (${selectedIds.size})`
+                      : 'Smart Paste'}
                 </button>
                 {photos.length > 1 ? (
                   <button

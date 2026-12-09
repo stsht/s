@@ -8,6 +8,8 @@ import {
   computeAutoWhiteBalanceFromPixels,
   isToneCurveActive,
   computeSkinMatchSettings,
+  computeSmartPasteSettings,
+  extractCenterSkinLuminanceFromPixels,
   extractSkinStatsFromPixels,
   solveWhiteBalanceFromRgb,
   cloneEditSettings,
@@ -159,4 +161,48 @@ test('extractSkinStatsFromPixels and computeSkinMatchSettings support Skin Only 
   const hybrid = computeSkinMatchSettings(refStats, tgtStats, base, 'hybrid');
   assert.ok(hybrid.exposure > 0, 'Hybrid gently lifts Exposure toward reference');
   assert.ok(hybrid.hsl.orange.l > 0, 'Hybrid also fine-tunes Orange Luminance');
+});
+
+test('extractCenterSkinLuminanceFromPixels and computeSmartPasteSettings adapt EV safely for darker/brighter/no-skin targets', () => {
+  const mkImage = (w, h, bg, centerColor) => {
+    const buf = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const inCenter = x >= w * 0.25 && x < w * 0.75 && y >= h * 0.25 && y < h * 0.75;
+        const c = (inCenter && centerColor) ? centerColor : bg;
+        const idx = (y * w + x) * 4;
+        buf[idx] = c[0];
+        buf[idx + 1] = c[1];
+        buf[idx + 2] = c[2];
+        buf[idx + 3] = 255;
+      }
+    }
+    return buf;
+  };
+
+  // Bright well-lit center skin vs darker target skin (same dark blue background)
+  const srcSkin = extractCenterSkinLuminanceFromPixels(mkImage(20, 20, [25, 40, 80], [220, 170, 140]), 20, 20);
+  const darkTargetSkin = extractCenterSkinLuminanceFromPixels(mkImage(20, 20, [25, 40, 80], [150, 112, 92]), 20, 20);
+  const noSkin = extractCenterSkinLuminanceFromPixels(mkImage(20, 20, [30, 80, 180], null), 20, 20);
+
+  assert.ok(srcSkin && srcSkin.region === 'center', 'Extracts center-weighted skin luminance');
+  assert.ok(darkTargetSkin && darkTargetSkin.medianLinearLuma < srcSkin.medianLinearLuma, 'Darker target has lower linear luma');
+  assert.equal(noSkin, null, 'Returns null for non-skin scenes (decor/rings)');
+
+  const copied = createDefaultEditSettings();
+  copied.exposure = 0.2;
+  copied.contrast = 14;
+  copied.temp = 8;
+
+  const matched = computeSmartPasteSettings(copied, srcSkin, darkTargetSkin);
+  assert.equal(matched.adjusted, true);
+  assert.ok(matched.deltaEv > 0 && matched.deltaEv <= 1.2, 'Lifts exposure within +1.2 EV safety clamp');
+  assert.ok(matched.settings.exposure > copied.exposure);
+  assert.equal(matched.settings.contrast, 14, 'Preserves copied non-exposure look sliders');
+  assert.equal(matched.settings.temp, 8, 'Preserves copied WB');
+
+  const skipped = computeSmartPasteSettings(copied, srcSkin, noSkin);
+  assert.equal(skipped.adjusted, false);
+  assert.equal(skipped.deltaEv, 0);
+  assert.equal(skipped.settings.exposure, copied.exposure, 'Skips EV shift safely when target has no skin');
 });

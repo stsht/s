@@ -315,6 +315,99 @@ export function computeSkinMatchSettings(refStats, targetStats, baseSettings, mo
   return next;
 }
 
+export function extractCenterSkinLuminanceFromPixels(pixels, width, height) {
+  if (!pixels || !width || !height) return null;
+
+  const collectRegion = (x0, x1, y0, y1) => {
+    const samples = [];
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = x0; x < x1; x += 1) {
+        const idx = (y * width + x) * 4;
+        if (pixels[idx + 3] < 200) continue;
+        const r255 = pixels[idx];
+        const g255 = pixels[idx + 1];
+        const b255 = pixels[idx + 2];
+        const { hDeg, sat, lum } = rgbToHslStats(r255, g255, b255);
+        const r = r255 / 255;
+        const g = g255 / 255;
+        const b = b255 / 255;
+        if (hDeg < 4 || hDeg > 50 || sat < 0.12 || sat > 0.68 || lum < 0.12 || lum > 0.90) continue;
+        if (r <= g || g <= b * 0.85) continue;
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        samples.push(Math.pow(Math.max(0.004, luma), 2.2));
+      }
+    }
+    return samples;
+  };
+
+  const cx0 = Math.floor(width * 0.20);
+  const cx1 = Math.ceil(width * 0.80);
+  const cy0 = Math.floor(height * 0.15);
+  const cy1 = Math.ceil(height * 0.85);
+
+  let region = 'center';
+  let samples = collectRegion(cx0, cx1, cy0, cy1);
+  if (samples.length < 18) {
+    region = 'full';
+    samples = collectRegion(0, width, 0, height);
+  }
+  if (samples.length < 12) return null;
+
+  samples.sort((a, b) => a - b);
+  const mid = Math.floor(samples.length / 2);
+  const medianLinearLuma = samples.length % 2 === 1
+    ? samples[mid]
+    : (samples[mid - 1] + samples[mid]) * 0.5;
+
+  return {
+    medianLinearLuma,
+    sampleCount: samples.length,
+    region,
+  };
+}
+
+export function extractCenterSkinLuminanceFromImage(imageSource) {
+  if (!imageSource || typeof document === 'undefined') return null;
+  const sw = imageSource.naturalWidth || imageSource.videoWidth || imageSource.width || 0;
+  const sh = imageSource.naturalHeight || imageSource.videoHeight || imageSource.height || 0;
+  if (!sw || !sh) return null;
+  const scale = Math.min(1, 96 / Math.max(sw, sh));
+  const w = Math.max(16, Math.round(sw * scale));
+  const h = Math.max(16, Math.round(sh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(imageSource, 0, 0, w, h);
+  try {
+    const { data } = ctx.getImageData(0, 0, w, h);
+    return extractCenterSkinLuminanceFromPixels(data, w, h);
+  } catch {
+    return null;
+  }
+}
+
+export function computeSmartPasteSettings(copiedSettings, sourceSkin, targetSkin) {
+  const next = cloneEditSettings(copiedSettings);
+  const srcLuma = Number(sourceSkin?.medianLinearLuma);
+  const dstLuma = Number(targetSkin?.medianLinearLuma);
+  if (!Number.isFinite(srcLuma) || !Number.isFinite(dstLuma) || srcLuma <= 0.002 || dstLuma <= 0.002) {
+    return { settings: next, adjusted: false, deltaEv: 0 };
+  }
+
+  const rawEv = Math.log2(srcLuma / dstLuma);
+  // 85% damping keeps natural skin variation across subjects while matching lighting shifts
+  const dampedEv = Math.max(-1.2, Math.min(1.2, rawEv * 0.85));
+  const deltaEv = Math.round(dampedEv * 100) / 100;
+  if (Math.abs(deltaEv) < 0.03) {
+    return { settings: next, adjusted: false, deltaEv: 0 };
+  }
+
+  next.exposure = Math.round(Math.max(-3, Math.min(3, (Number(next.exposure) || 0) + deltaEv)) * 100) / 100;
+  return { settings: next, adjusted: true, deltaEv };
+}
+
 
 export function normalizeToneCurvePoints(points) {
   if (!Array.isArray(points) || points.length < 2) {
