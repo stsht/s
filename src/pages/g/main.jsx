@@ -128,6 +128,12 @@ function deliverySlug() {
   return parts[0] || '';
 }
 
+function guestShareCodeFromPath() {
+  const parts = window.location.pathname.split('/').filter(Boolean);
+  if (parts[0]?.toLowerCase() === 's' && parts[1]) return parts[1];
+  return '';
+}
+
 const BANK_DETAILS = {
   bank: 'Mandiri',
   accountNumber: '1050023197043',
@@ -496,6 +502,7 @@ function GalleryLinks({ payload }) {
   const [printLimit, setPrintLimit] = useState(null);
   const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
   const [highlightLightboxIndex, setHighlightLightboxIndex] = useState(-1);
+  const [guestShareCopied, setGuestShareCopied] = useState(false);
 
   const { cover: coverHighlight, peeks: peekHighlights } = useMemo(
     () => splitHighlights(payload?.highlights || []),
@@ -1465,6 +1472,56 @@ function GalleryLinks({ payload }) {
             </p>
           </div>
         )}
+        {delivery.guestShare?.enabled && delivery.guestShare?.path ? (
+          <div className="public-family-share">
+            <button
+              type="button"
+              className="public-family-share-btn"
+              onClick={async () => {
+                const origin = typeof window !== 'undefined' && window.location?.origin
+                  ? window.location.origin
+                  : 'https://sshots.pages.dev';
+                const shareUrl = `${origin}${delivery.guestShare.path}`;
+                const title = folderLabel ? `${folderLabel} — StarShots` : 'StarShots Photo Gallery';
+                if (canNativeShare) {
+                  try {
+                    await navigator.share({
+                      title,
+                      text: `View our photo highlights & gallery:`,
+                      url: shareUrl,
+                    });
+                    return;
+                  } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                  }
+                }
+                try {
+                  if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(shareUrl);
+                  } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = shareUrl;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    ta.remove();
+                  }
+                  setGuestShareCopied(true);
+                  setTimeout(() => setGuestShareCopied(false), 1800);
+                } catch {}
+              }}
+            >
+              <IconShare />
+              <span>{guestShareCopied ? 'Family Link Copied' : 'Share to Family & Friends'}</span>
+            </button>
+            <span className="public-family-share-note">
+              Read-only link · Highlights &amp; gallery only (no invoice or pricing)
+            </span>
+          </div>
+        ) : null}
         <p className="public-delivery-signoff">With Love, StarShots ID</p>
       </section>
 
@@ -2181,8 +2238,222 @@ function GalleryGate() {
   );
 }
 
+const GUEST_SERVICE_META = [
+  { key: 'gd', fallback: 'Google Drive', icon: 'GD' },
+  { key: 'db', fallback: 'Dropbox', icon: 'DB' },
+  { key: 'wt', fallback: 'WeTransfer', icon: 'WT' },
+];
+
+function GuestGalleryView({ guestCode }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [payload, setPayload] = useState(null);
+  const [lightboxIndex, setLightboxIndex] = useState(-1);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    fetch(`/api/guest-gallery?code=${encodeURIComponent(guestCode)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'This shared gallery link is unavailable.');
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!active) return;
+        setPayload(data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err?.message || 'This shared gallery link is unavailable.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [guestCode]);
+
+  const delivery = payload?.delivery || {};
+  const folderLabel = String(delivery.folderName || '').trim();
+  const displayClientName = formatDeliveryGreetingName(delivery.clientName);
+  const titleText = folderLabel || (displayClientName ? `${displayClientName}'s Gallery` : 'Photo Gallery');
+  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(
+    () => splitHighlights(payload?.highlights || []),
+    [payload?.highlights],
+  );
+  const lightboxHighlights = useMemo(
+    () => buildLightboxHighlightList(payload?.highlights || []),
+    [payload?.highlights],
+  );
+  const availableLinks = useMemo(() => {
+    const incoming = Array.isArray(payload?.links) ? payload.links : [];
+    return GUEST_SERVICE_META
+      .map((meta) => {
+        const found = incoming.find((item) => item?.service === meta.key);
+        const url = found?.openUrl || found?.url || '';
+        return url ? { ...meta, label: found?.label || meta.fallback, url } : null;
+      })
+      .filter(Boolean);
+  }, [payload?.links]);
+
+  if (loading) {
+    return (
+      <main className="public-delivery-page">
+        <GlobalBackground />
+        <section className="public-delivery-card public-guest-card" aria-busy="true">
+          <header className="public-delivery-header">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+              <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+            </picture>
+          </header>
+          <p className="public-delivery-subcopy">Opening shared gallery…</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (error || !payload) {
+    return (
+      <main className="public-delivery-page">
+        <GlobalBackground />
+        <section className="public-delivery-card public-guest-card" role="status">
+          <header className="public-delivery-header">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+              <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+            </picture>
+          </header>
+          <div className="public-delivery-divider" role="presentation" />
+          <h1 className="public-delivery-greeting">Link Unavailable</h1>
+          <p className="public-delivery-subcopy">{error || 'This shared gallery link has expired or been turned off.'}</p>
+          <p className="public-delivery-signoff">With Love, StarShots ID</p>
+        </section>
+      </main>
+    );
+  }
+
+  const isDone = Boolean(delivery.delivery_done || delivery.deliveryDone);
+
+  return (
+    <main className="public-delivery-page">
+      <GlobalBackground />
+      <section className="public-delivery-card public-guest-card" aria-label="Shared photo gallery">
+        <header className="public-delivery-header">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
+            <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
+          </picture>
+          <span className="public-guest-badge">Family &amp; Guest Gallery</span>
+        </header>
+        <div className="public-delivery-divider" role="presentation" />
+
+        {coverHighlight ? (
+          <button
+            type="button"
+            className="public-cover-hero"
+            onClick={() => setLightboxIndex(0)}
+            aria-label="Open cover photo"
+          >
+            <img
+              src={coverHighlight.imageUrl}
+              alt={`${titleText} cover`}
+              className="public-cover-hero-img"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </button>
+        ) : null}
+
+        <h1 className="public-delivery-greeting">{titleText}</h1>
+
+        {peekHighlights.length ? (
+          <section className="public-sneak-peek" aria-label="Sneak peek highlights">
+            <div className="public-sneak-peek-head">
+              <span className="public-sneak-peek-kicker">Sneak Peek</span>
+              <span className="public-sneak-peek-count">
+                {peekHighlights.length} {peekHighlights.length === 1 ? 'Highlight' : 'Highlights'}
+              </span>
+            </div>
+            <div className="public-sneak-peek-grid" data-count={peekHighlights.length}>
+              {peekHighlights.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="public-sneak-peek-tile"
+                  onClick={() => setLightboxIndex((coverHighlight ? 1 : 0) + idx)}
+                  aria-label={`View sneak peek ${idx + 1}`}
+                >
+                  <img
+                    src={item.imageUrl}
+                    alt={`Sneak peek ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {availableLinks.length ? (
+          <>
+            <p className="public-delivery-subcopy">View &amp; download the full gallery</p>
+            <div className="public-delivery-list">
+              {availableLinks.map((item) => (
+                <a
+                  key={item.key}
+                  className={`public-delivery-row is-active${isDone ? '' : ' is-preview'}`}
+                  href={item.url}
+                  rel="noopener"
+                  target="_blank"
+                >
+                  <span className="public-delivery-icon">{item.icon}</span>
+                  <span className="public-delivery-name">{item.label}</span>
+                  <span className="public-delivery-state">{isDone ? 'Open' : 'PREVIEW'}</span>
+                </a>
+              ))}
+            </div>
+          </>
+        ) : !coverHighlight && !peekHighlights.length ? (
+          <div className="public-delivery-preparing" role="status">
+            <span className="public-delivery-preparing-dot" aria-hidden="true" />
+            <strong className="public-delivery-preparing-title">Photos are being prepared…</strong>
+            <p className="public-delivery-preparing-copy">
+              Please check back soon once the gallery highlights are ready.
+            </p>
+          </div>
+        ) : null}
+
+        <p className="public-delivery-signoff">With Love, StarShots ID</p>
+      </section>
+
+      <HighlightLightbox
+        open={lightboxIndex >= 0}
+        items={lightboxHighlights}
+        index={Math.max(0, lightboxIndex)}
+        onIndexChange={setLightboxIndex}
+        onClose={() => setLightboxIndex(-1)}
+        folderLabel={titleText}
+      />
+    </main>
+  );
+}
+
+function GalleryEntry() {
+  const guestCode = useMemo(() => guestShareCodeFromPath(), []);
+  if (guestCode) return <GuestGalleryView guestCode={guestCode} />;
+  return <GalleryGate />;
+}
+
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <GalleryGate />
+    <GalleryEntry />
   </React.StrictMode>,
 );
