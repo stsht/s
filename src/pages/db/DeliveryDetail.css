@@ -1586,3 +1586,78 @@
   justify-content:space-between;
   gap:8px;
 }
+
+.dd-vault{
+  display:grid;
+  gap:10px;
+  padding:14px;
+  border:1px solid var(--line);
+  border-radius:16px;
+  background:var(--surface, #fff);
+}
+.dd-highlights-pill.is-repeat{
+  background:rgba(37,99,235,.12);
+  color:#1d4ed8;
+}
+.dd-vault-passcode-banner{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:10px 12px;
+  border:1px solid rgba(22,163,74,.28);
+  border-radius:12px;
+  background:rgba(22,163,74,.08);
+}
+.dd-vault-passcode-meta{
+  display:grid;
+  gap:2px;
+  min-width:0;
+}
+.dd-vault-passcode-meta span{
+  font-size:0.68rem;
+  font-weight:650;
+  color:#15803d;
+}
+.dd-vault-passcode-meta strong{
+  font-size:0.96rem;
+  font-weight:750;
+  letter-spacing:.08em;
+  color:var(--ink);
+  font-variant-numeric:tabular-nums;
+}
+.dd-vault-custom-form{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.dd-vault-input{
+  flex:1;
+  min-width:140px;
+  height:30px;
+  padding:0 10px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:transparent;
+  color:var(--ink);
+  font:inherit;
+  font-size:0.74rem;
+}
+@media (prefers-color-scheme:dark){
+  .dd-vault{
+    background:rgba(255,255,255,.02);
+    border-color:rgba(255,255,255,.08);
+  }
+  .dd-highlights-pill.is-repeat{
+    background:rgba(96,165,250,.16);
+    color:#93c5fd;
+  }
+  .dd-vault-passcode-banner{
+    border-color:rgba(74,222,128,.28);
+    background:rgba(74,222,128,.10);
+  }
+  .dd-vault-passcode-meta span{
+    color:#4ade80;
+  }
+}

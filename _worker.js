@@ -54,6 +54,9 @@ const GALLERY_SESSION_MS = 2 * 60 * 60 * 1000;
 const GUEST_SESSION_COOKIE = 'ss_guest_session';
 const GUEST_SESSION_MS = 24 * 60 * 60 * 1000;
 const GUEST_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+const VAULT_SESSION_COOKIE = 'ss_vault_session';
+const VAULT_SESSION_MS = 24 * 60 * 60 * 1000;
+const VAULT_PASSCODE_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz';
 const GALLERY_HASH_ALGO = 'pbkdf2_sha256';
 const GALLERY_HASH_ITERATIONS = 100000;
 const RATE_LIMITS = new Map();
@@ -567,6 +570,127 @@ async function getDeliveryByGuestCode(env, code) {
   ).catch(() => []);
   const row = Array.isArray(rows) ? rows[0] : rows;
   if (!row?.id || !row.guest_enabled || cleanGuestCode(row.guest_code) !== clean) return null;
+  return row;
+}
+
+function cleanVaultCode(value = '') {
+  const clean = String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return clean.length >= 8 && clean.length <= 24 ? clean : '';
+}
+
+function generateVaultCode(length = 12) {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += GUEST_CODE_ALPHABET[bytes[i] % GUEST_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+function generateVaultPasscode(length = 6) {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += VAULT_PASSCODE_ALPHABET[bytes[i] % VAULT_PASSCODE_ALPHABET.length];
+  }
+  return out;
+}
+
+function clientVaultVersion(client) {
+  const num = Math.floor(Number(client?.vault_version) || 1);
+  return num >= 1 ? num : 1;
+}
+
+async function hashVaultPasscode(passcode) {
+  const salt = randomToken(16);
+  const digest = await deriveGalleryPasswordDigest(String(passcode || '').trim(), salt);
+  return `${GALLERY_HASH_ALGO}$${GALLERY_HASH_ITERATIONS}$${salt}$${digest}`;
+}
+
+async function verifyVaultPasscode(client, passcode) {
+  const stored = String(client?.vault_passcode_hash || '').trim();
+  const attempt = String(passcode || '').trim();
+  if (!stored || !attempt) return false;
+  const parts = stored.split('$');
+  if (parts.length !== 4 || parts[0] !== GALLERY_HASH_ALGO) return false;
+  const iterations = Number(parts[1]);
+  const salt = parts[2];
+  const expectedDigest = parts[3];
+  if (!Number.isFinite(iterations) || iterations < 10000 || iterations > 500000 || !salt || !expectedDigest) {
+    return false;
+  }
+  const actual = await deriveGalleryPasswordDigest(attempt, salt, iterations);
+  return safeEqual(actual, expectedDigest);
+}
+
+async function createVaultSession(env, clientId, vaultVersion = 1) {
+  const cleanId = String(clientId || '').trim();
+  if (!cleanId) throw new Error('Cannot create a vault session without a client ID.');
+  const version = Math.max(1, Math.floor(Number(vaultVersion) || 1));
+  const expiresAt = Date.now() + VAULT_SESSION_MS;
+  const payload = `v1:${cleanId}:${version}:${expiresAt}`;
+  const signature = await hmacSha256(getAdminPassword(env), payload);
+  const cookie = `${VAULT_SESSION_COOKIE}=${encodeURIComponent(`${payload}:${signature}`)}; Path=/; Max-Age=${Math.floor(VAULT_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
+  return { cookie, expiresAt, vaultVersion: version };
+}
+
+async function readVaultSessionCookie(request, env, expectedClientOrId = null) {
+  const token = getCookie(request, VAULT_SESSION_COOKIE);
+  const parts = token.split(':');
+  if (parts.length !== 5 || parts[0] !== 'v1') {
+    return { valid: false, clientId: '', vaultVersion: 0, expiresAt: 0 };
+  }
+  const [, sessionClientId, verRaw, expRaw, signature] = parts;
+  const sessionVersion = Number(verRaw);
+  const expiresAt = Number(expRaw);
+  const now = Date.now();
+  const hasClientObj = Boolean(expectedClientOrId && typeof expectedClientOrId === 'object');
+  const expectedId = String(hasClientObj ? expectedClientOrId.id : (expectedClientOrId || '')).trim();
+  const expectedVersion = hasClientObj ? clientVaultVersion(expectedClientOrId) : null;
+
+  if (
+    !sessionClientId
+    || !Number.isSafeInteger(sessionVersion)
+    || sessionVersion < 1
+    || (expectedId && sessionClientId !== expectedId)
+    || (expectedVersion !== null && sessionVersion !== expectedVersion)
+    || !Number.isSafeInteger(expiresAt)
+    || expiresAt <= now
+    || expiresAt - now > VAULT_SESSION_MS
+    || !signature
+  ) {
+    return { valid: false, clientId: '', vaultVersion: 0, expiresAt: 0 };
+  }
+  const payload = `v1:${sessionClientId}:${verRaw}:${expRaw}`;
+  const expected = await hmacSha256(getAdminPassword(env), payload);
+  if (!safeEqual(signature, expected)) {
+    return { valid: false, clientId: '', vaultVersion: 0, expiresAt: 0 };
+  }
+  return { valid: true, clientId: sessionClientId, vaultVersion: sessionVersion, expiresAt };
+}
+
+async function getClientById(env, clientId) {
+  const cleanId = String(clientId || '').trim();
+  if (!cleanId) return null;
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/clients?select=*&id=eq.${encodeURIComponent(cleanId)}&limit=1`
+  ).catch(() => []);
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  return row?.id ? row : null;
+}
+
+async function getClientByVaultCode(env, code) {
+  const clean = cleanVaultCode(code);
+  if (!clean) return null;
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/clients?select=*&vault_code=eq.${encodeURIComponent(clean)}&vault_enabled=eq.true&limit=1`
+  ).catch(() => []);
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.id || !row.vault_enabled || cleanVaultCode(row.vault_code) !== clean) return null;
   return row;
 }
 
@@ -1570,6 +1694,10 @@ function buildClientSummaries(clientRows = [], invoices = [], deliveries = [], q
     contact: cleanText(seed.contact || seed.client_contact || '', 240),
     normalized_name: seed.normalized_name || normalizeClientName(seed.name || seed.client_name),
     updated_at: seed.updated_at || seed.created_at || '',
+    vault_enabled: source === 'client' ? Boolean(seed.vault_enabled) : false,
+    vault_code: source === 'client' ? (cleanVaultCode(seed.vault_code) || '') : '',
+    has_passcode: source === 'client' ? Boolean(String(seed.vault_passcode_hash || '').trim()) : false,
+    vault_version: source === 'client' ? clientVaultVersion(seed) : 1,
     invoice_count: 0,
     delivery_count: 0,
     invoice_ids: [],
@@ -2624,6 +2752,17 @@ async function handleDbSearch(request, env, ctx) {
     }
   }
 
+  const clientById = new Map();
+  for (const client of (Array.isArray(clientRows) ? clientRows : [])) {
+    const cid = String(client?.id || '').trim();
+    if (cid) clientById.set(cid, client);
+  }
+  const deliveryCountByClientId = new Map();
+  for (const del of allDeliveries) {
+    const cid = String(del?.client_id || '').trim();
+    if (cid) deliveryCountByClientId.set(cid, (deliveryCountByClientId.get(cid) || 0) + 1);
+  }
+
   const items = await Promise.all(allDeliveries.map(async (d) => {
     const key = String(d.id);
     const dl = linksByDelivery.get(key) || [];
@@ -2733,6 +2872,19 @@ async function handleDbSearch(request, env, ctx) {
       guest_enabled: Boolean(d.guest_enabled),
       password_set_by_client: Boolean(d.password_set_by_client),
       password_version: deliveryPasswordVersion(d),
+      client_vault: (() => {
+        const cid = String(d.client_id || '').trim();
+        const client = cid ? clientById.get(cid) : null;
+        if (!client) return null;
+        return {
+          client_id: cid,
+          vault_enabled: Boolean(client.vault_enabled),
+          vault_code: cleanVaultCode(client.vault_code) || '',
+          has_passcode: Boolean(String(client.vault_passcode_hash || '').trim()),
+          vault_version: clientVaultVersion(client),
+          delivery_count: deliveryCountByClientId.get(cid) || 1
+        };
+      })(),
       needs_secure_repair: !shortCode,
       gallery_code: galleryCodeFromSlug(d.base_slug),
       related_invoice: invoiceSummary(relatedByClientKey(d, latestInvoiceByClient)),
@@ -4118,9 +4270,18 @@ async function handleGuestGalleryGet(request, env) {
   try {
     const url = new URL(request.url);
     const code = cleanGuestCode(url.searchParams.get('code') || '');
-    if (!code) return json({ error: 'This guest link is unavailable.' }, 404);
+    const hasVaultCookie = Boolean(getCookie(request, VAULT_SESSION_COOKIE));
+    if (!code) {
+      return hasVaultCookie
+        ? json({ error: 'Unauthorized.' }, 401)
+        : json({ error: 'This guest link is unavailable.' }, 404);
+    }
     const delivery = await getDeliveryByGuestCode(env, code);
-    if (!delivery?.id) return json({ error: 'This guest link is unavailable or has been disabled.' }, 404);
+    if (!delivery?.id) {
+      return hasVaultCookie
+        ? json({ error: 'Unauthorized.' }, 401)
+        : json({ error: 'This guest link is unavailable or has been disabled.' }, 404);
+    }
 
     const isAdmin = await verifyAdminSessionCookie(request, env);
     if (!isAdmin) {
@@ -4219,6 +4380,235 @@ async function handlePublicGuestShareUpdate(request, env) {
     });
   } catch (error) {
     return json({ error: publicServerError('public-guest-share', error, 'Could not update family share link.') }, 500);
+  }
+}
+
+async function handleAdminClientVaultUpdate(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const clientId = String(body.clientId || body.client_id || body.id || '').trim();
+    const action = String(body.action || '').trim().toLowerCase();
+    if (!clientId) return json({ error: 'Missing clientId.' }, 400);
+    if (!['enable', 'disable', 'regenerate', 'reset_passcode'].includes(action)) {
+      return json({ error: 'Invalid vault action.' }, 400);
+    }
+
+    const client = await getClientById(env, clientId);
+    if (!client?.id) return json({ error: 'Client not found.' }, 404);
+
+    let nextCode = cleanVaultCode(client.vault_code);
+    let nextEnabled = Boolean(client.vault_enabled);
+    let nextPassHash = String(client.vault_passcode_hash || '').trim();
+    let nextVersion = clientVaultVersion(client);
+    let generatedPasscode = '';
+
+    if (action === 'enable') {
+      if (!nextCode) nextCode = generateVaultCode();
+      if (!nextPassHash) {
+        generatedPasscode = generateVaultPasscode(6);
+        nextPassHash = await hashVaultPasscode(generatedPasscode);
+      }
+      nextEnabled = true;
+    } else if (action === 'disable') {
+      nextEnabled = false;
+    } else if (action === 'regenerate') {
+      nextCode = generateVaultCode();
+      nextVersion += 1;
+      nextEnabled = true;
+      if (!nextPassHash) {
+        generatedPasscode = generateVaultPasscode(6);
+        nextPassHash = await hashVaultPasscode(generatedPasscode);
+      }
+    } else if (action === 'reset_passcode') {
+      const customRaw = typeof body.passcode === 'string' ? body.passcode.trim() : '';
+      if (customRaw) {
+        if (customRaw.length < 4) return json({ error: 'Passcode must be at least 4 characters.' }, 400);
+        if (customRaw.length > 72) return json({ error: 'Passcode must be 72 characters or fewer.' }, 400);
+        generatedPasscode = customRaw;
+      } else {
+        generatedPasscode = generateVaultPasscode(6);
+      }
+      nextPassHash = await hashVaultPasscode(generatedPasscode);
+      nextVersion += 1;
+      if (!nextCode) nextCode = generateVaultCode();
+    }
+
+    const nowIso = new Date().toISOString();
+    await supabaseFetch(env, `/rest/v1/clients?id=eq.${encodeURIComponent(client.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        vault_code: nextCode || null,
+        vault_enabled: nextEnabled,
+        vault_passcode_hash: nextPassHash || null,
+        vault_version: nextVersion,
+        vault_updated_at: nowIso
+      })
+    });
+
+    return json({
+      ok: true,
+      vault: {
+        client_id: String(client.id),
+        vault_enabled: nextEnabled,
+        vault_code: nextCode || '',
+        has_passcode: Boolean(nextPassHash),
+        vault_version: nextVersion,
+        vault_path: nextCode ? `/v/${nextCode}` : ''
+      },
+      ...(generatedPasscode ? { generatedPasscode } : {})
+    });
+  } catch (error) {
+    return json({ error: publicServerError('db-client-vault', error, 'Could not update client vault.') }, 500);
+  }
+}
+
+async function buildVaultSessionsPayload(env, client) {
+  const deliveries = await supabaseFetch(
+    env,
+    `/rest/v1/deliveries?select=id,client_id,folder_name,base_slug,short_code,event_date,delivery_done,created_at&client_id=eq.${encodeURIComponent(client.id)}&order=event_date.desc.nullslast,created_at.desc&limit=100`
+  ).catch(() => []);
+  const list = Array.isArray(deliveries) ? deliveries : [];
+  const deliveryIds = list.map((d) => String(d?.id || '').trim()).filter(Boolean);
+
+  const coverByDelivery = new Map();
+  if (deliveryIds.length) {
+    const inList = deliveryIds.map((id) => encodeURIComponent(id)).join(',');
+    const coverRows = await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?select=id,delivery_id,role&delivery_id=in.(${inList})&role=eq.cover`
+    ).catch(() => []);
+    for (const row of (Array.isArray(coverRows) ? coverRows : [])) {
+      const did = String(row?.delivery_id || '').trim();
+      if (did && !coverByDelivery.has(did)) coverByDelivery.set(did, row);
+    }
+  }
+
+  // Strictly read-only session cards: zero prices, zero invoices,
+  // zero payment proofs, zero raw R2 keys.
+  return list.map((d) => {
+    const shortCode = explicitShortCode(d) || cleanShortCode(d.short_code) || '';
+    const cover = coverByDelivery.get(String(d.id)) || null;
+    return {
+      id: String(d.id),
+      folder: String(d.folder_name || d.base_slug || 'Photo Session').trim(),
+      eventDate: String(d.event_date || '').trim(),
+      galleryPath: shortCode ? `/g/${encodeURIComponent(shortCode)}` : '',
+      status: d.delivery_done ? 'Delivered' : 'In Progress',
+      coverImageUrl: cover?.id
+        ? `/api/vault-highlight-image?deliveryId=${encodeURIComponent(d.id)}&id=${encodeURIComponent(cover.id)}`
+        : ''
+    };
+  });
+}
+
+function formatVaultClientName(client = {}) {
+  return [String(client?.title || '').trim(), String(client?.name || '').trim()]
+    .filter(Boolean)
+    .join(' ') || 'Client';
+}
+
+async function handleVaultGet(request, env) {
+  const limited = enforceRateLimit(request, 'vault-read', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+  if (limited) return limited;
+  try {
+    const url = new URL(request.url);
+    const code = cleanVaultCode(url.searchParams.get('code') || '');
+    if (!code) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
+
+    const client = await getClientByVaultCode(env, code);
+    if (!client?.id) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
+
+    const clientName = formatVaultClientName(client);
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    const session = isAdmin ? { valid: true } : await readVaultSessionCookie(request, env, client);
+    if (!session.valid) {
+      return json({ ok: true, locked: true, clientName }, 200, { 'Cache-Control': 'no-store' });
+    }
+
+    const sessions = await buildVaultSessionsPayload(env, client);
+    return json({ ok: true, locked: false, clientName, sessions }, 200, { 'Cache-Control': 'no-store' });
+  } catch (error) {
+    return json({ error: publicServerError('vault-get', error, 'Could not load vault.') }, 500, { 'Cache-Control': 'no-store' });
+  }
+}
+
+async function handleVaultUnlock(request, env) {
+  const limited = enforceRateLimit(request, 'vault-unlock', { limit: 12, windowMs: 60 * 1000, blockMs: 15 * 60 * 1000 });
+  if (limited) return limited;
+  try {
+    const body = await request.json().catch(() => ({}));
+    const code = cleanVaultCode(body.code || '');
+    const passcode = String(body.passcode || '').trim();
+    if (!code) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
+    if (!passcode) return json({ error: 'Enter your vault passcode.' }, 400, { 'Cache-Control': 'no-store' });
+
+    const client = await getClientByVaultCode(env, code);
+    if (!client?.id) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
+
+    const valid = await verifyVaultPasscode(client, passcode);
+    if (!valid) return json({ error: 'Incorrect passcode.' }, 401, { 'Cache-Control': 'no-store' });
+
+    const vaultSession = await createVaultSession(env, client.id, clientVaultVersion(client));
+    const sessions = await buildVaultSessionsPayload(env, client);
+    const clientName = formatVaultClientName(client);
+    return json(
+      { ok: true, locked: false, clientName, sessions, sessionExpiresAt: vaultSession.expiresAt },
+      200,
+      { 'Set-Cookie': vaultSession.cookie, 'Cache-Control': 'no-store' }
+    );
+  } catch (error) {
+    return json({ error: publicServerError('vault-unlock', error, 'Could not unlock vault.') }, 500, { 'Cache-Control': 'no-store' });
+  }
+}
+
+async function handleVaultHighlightImageGet(request, env) {
+  try {
+    const bucket = requireProofingBucket(env);
+    const url = new URL(request.url);
+    const deliveryId = String(url.searchParams.get('deliveryId') || '').trim();
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!deliveryId || !id) return new Response('Missing deliveryId or id.', { status: 400 });
+
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    const session = isAdmin ? null : await readVaultSessionCookie(request, env);
+    if (!isAdmin && !session?.valid) return new Response('Unauthorized.', { status: 401 });
+
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return new Response('Photo not found.', { status: 404 });
+
+    if (!isAdmin) {
+      if (!delivery.client_id || String(delivery.client_id) !== String(session.clientId)) {
+        return new Response('Unauthorized.', { status: 401 });
+      }
+      const client = await getClientById(env, session.clientId);
+      if (!client?.id || !client.vault_enabled || clientVaultVersion(client) !== session.vaultVersion) {
+        return new Response('Unauthorized.', { status: 401 });
+      }
+    }
+
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key&id=eq.${encodeURIComponent(id)}&delivery_id=eq.${encodeURIComponent(delivery.id)}&role=eq.cover&limit=1`
+    );
+    const photo = Array.isArray(rows) ? rows[0] : rows;
+    if (!photo?.r2_key || !String(photo.r2_key).startsWith('highlights/')) {
+      return new Response('Photo not found.', { status: 404 });
+    }
+
+    const obj = await bucket.get(photo.r2_key);
+    if (!obj) return new Response('Photo not found in storage.', { status: 404 });
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
+        'Cache-Control': 'private, max-age=2592000, immutable',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    });
+  } catch (error) {
+    return new Response(publicServerError('vault-highlight-image', error, 'Could not load photo.'), { status: 500 });
   }
 }
 
@@ -7406,6 +7796,10 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/guest-gallery') return await handleGuestGalleryGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/db-guest-share') return await handleAdminGuestShareUpdate(request, env);
       if (request.method === 'POST' && url.pathname === '/api/public-guest-share') return await handlePublicGuestShareUpdate(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/db-client-vault') return await handleAdminClientVaultUpdate(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/vault') return await handleVaultGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/vault-unlock') return await handleVaultUnlock(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/vault-highlight-image') return await handleVaultHighlightImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);
@@ -7444,6 +7838,31 @@ export default {
 	      if (request.method === 'POST' && url.pathname === '/api/db-clear-logs') return await handleDbClearLogs(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-repair-delivery') return await handleDbRepairDelivery(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-update-delivery') return await handleDbUpdateDelivery(request, env);
+
+      const vaultShareMatch = url.pathname.match(/^\/v\/([a-z0-9]{8,24})\/?$/i);
+      if (request.method === 'GET' && vaultShareMatch) {
+        const limited = enforceRateLimit(request, 'vault-alias', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+        if (limited) return limited;
+        const vaultCode = cleanVaultCode(vaultShareMatch[1]);
+        const client = vaultCode ? await getClientByVaultCode(env, vaultCode) : null;
+        if (client) {
+          const assetUrl = new URL(request.url);
+          assetUrl.pathname = '/g/';
+          const res = withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+          const headers = new Headers(res.headers);
+          headers.set('X-Robots-Tag', 'noindex, nofollow');
+          return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+        }
+        return withFreshHtmlHeaders(
+          new Response(notFoundPage(url.pathname), {
+            status: 404,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'X-Robots-Tag': 'noindex, nofollow'
+            }
+          })
+        );
+      }
 
       const guestShareMatch = url.pathname.match(/^\/s\/([a-z0-9]{8,24})\/?$/i);
       if (request.method === 'GET' && guestShareMatch) {

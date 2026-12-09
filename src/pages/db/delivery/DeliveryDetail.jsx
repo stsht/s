@@ -17,6 +17,7 @@ import { DeliveryLinkEditor } from './DeliveryLinkEditor.jsx';
 import { DeliveryMessageBox } from './DeliveryMessageBox.jsx';
 import { DeliveryHighlightsSection } from './DeliveryHighlightsSection.jsx';
 import { DeliveryGuestShareSection } from './DeliveryGuestShareSection.jsx';
+import { DeliveryVaultSection } from './DeliveryVaultSection.jsx';
 import { DeliveryAccessLogs } from './DeliveryAccessLogs.jsx';
 import { buildDeliveryMessage, buildPaymentMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { readUseLastNamePref, writeUseLastNamePref } from '../../../utils/salutationPrefs.js';
@@ -597,6 +598,16 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
                   onRepaired?.(next);
                 }}
               />
+              {currentDelivery?.client_id ? (
+                <DeliveryVaultSection
+                  delivery={currentDelivery}
+                  onUpdated={(patch) => {
+                    const next = { ...currentDelivery, ...patch };
+                    setCurrentDelivery(next);
+                    onRepaired?.(next);
+                  }}
+                />
+              ) : null}
             </>
           ) : null}
           <DeliveryMessageBox
