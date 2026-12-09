@@ -505,6 +505,166 @@ export function isToneCurveActive(points) {
   return false;
 }
 
+
+export function computeStraightenCropScale(angleDeg, width = 3, height = 2) {
+  const rad = Math.abs(Number(angleDeg) || 0) * (Math.PI / 180);
+  if (rad < 1e-6) return 1;
+  const w = Math.max(1, Number(width) || 1);
+  const h = Math.max(1, Number(height) || 1);
+  const aspect = w / h;
+  const maxAspect = Math.max(aspect, 1 / aspect);
+  return Math.cos(rad) + maxAspect * Math.sin(rad);
+}
+
+export function computeAutoStraightenFromPixels(pixels, width, height) {
+  if (!pixels || width < 16 || height < 16) {
+    return { angle: 0, confidence: 0, detected: false };
+  }
+
+  const lum = new Float32Array(width * height);
+  for (let i = 0; i < width * height; i += 1) {
+    const idx = i * 4;
+    lum[i] = 0.2126 * pixels[idx] + 0.7152 * pixels[idx + 1] + 0.0722 * pixels[idx + 2];
+  }
+
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const hEdges = [];
+  const vEdges = [];
+
+  for (let y = 1; y < height - 1; y += 1) {
+    const rowUp = (y - 1) * width;
+    const rowMid = y * width;
+    const rowDn = (y + 1) * width;
+    for (let x = 1; x < width - 1; x += 1) {
+      const gx = -lum[rowUp + x - 1] + lum[rowUp + x + 1]
+        - 2 * lum[rowMid + x - 1] + 2 * lum[rowMid + x + 1]
+        - lum[rowDn + x - 1] + lum[rowDn + x + 1];
+      const gy = -lum[rowUp + x - 1] - 2 * lum[rowUp + x] - lum[rowUp + x + 1]
+        + lum[rowDn + x - 1] + 2 * lum[rowDn + x] + lum[rowDn + x + 1];
+      const mag = Math.hypot(gx, gy);
+      if (mag < 40) continue;
+
+      const absGx = Math.abs(gx);
+      const absGy = Math.abs(gy);
+      if (absGy > absGx * 1.8) {
+        hEdges.push(x - cx, y - cy, mag);
+      } else if (absGx > absGy * 1.8) {
+        vEdges.push(x - cx, y - cy, mag);
+      }
+    }
+  }
+
+  const totalEdges = (hEdges.length + vEdges.length) / 3;
+  if (totalEdges < 20) {
+    return { angle: 0, confidence: 0, detected: false };
+  }
+
+  const maxDim = Math.ceil(Math.hypot(width, height)) + 4;
+  const offset = Math.floor(maxDim / 2);
+  const rowBins = new Float64Array(maxDim);
+  const colBins = new Float64Array(maxDim);
+
+  // Evaluate Radon/Hough projection energy for candidate straighten angle (deg: + tilts CW, - tilts CCW)
+  const evalAngle = (deg) => {
+    const rad = deg * (Math.PI / 180);
+    const c = Math.cos(rad);
+    const sn = Math.sin(rad);
+    rowBins.fill(0);
+    colBins.fill(0);
+
+    for (let i = 0; i < hEdges.length; i += 3) {
+      const x = hEdges[i];
+      const y = hEdges[i + 1];
+      const w = hEdges[i + 2];
+      // After rotating image by +deg CW: y' = x*sin + y*cos
+      const b = Math.round(x * sn + y * c) + offset;
+      if (b >= 0 && b < maxDim) rowBins[b] += w;
+    }
+    for (let i = 0; i < vEdges.length; i += 3) {
+      const x = vEdges[i];
+      const y = vEdges[i + 1];
+      const w = vEdges[i + 2];
+      // After rotating image by +deg CW: x' = x*cos - y*sin
+      const b = Math.round(x * c - y * sn) + offset;
+      if (b >= 0 && b < maxDim) colBins[b] += w;
+    }
+
+    let energy = 0;
+    for (let i = 0; i < maxDim; i += 1) {
+      const rv = rowBins[i];
+      const cv = colBins[i];
+      energy += rv * rv + cv * cv;
+    }
+    return energy;
+  };
+
+  let bestDeg = 0;
+  let bestEnergy = -1;
+  const energies = [];
+  for (let d10 = -80; d10 <= 80; d10 += 2) {
+    const deg = d10 / 10;
+    const e = evalAngle(deg);
+    energies.push(e);
+    if (e > bestEnergy) {
+      bestEnergy = e;
+      bestDeg = deg;
+    }
+  }
+
+  energies.sort((a, b) => a - b);
+  const medianEnergy = energies[Math.floor(energies.length / 2)] || 1;
+  const confidence = bestEnergy / medianEnergy;
+  if (confidence < 1.12) {
+    return { angle: 0, confidence, detected: false };
+  }
+
+  // Fine 0.1 deg refinement around bestDeg
+  let fineDeg = bestDeg;
+  let fineEnergy = bestEnergy;
+  const start10 = Math.max(-80, Math.round(bestDeg * 10) - 3);
+  const end10 = Math.min(80, Math.round(bestDeg * 10) + 3);
+  for (let d10 = start10; d10 <= end10; d10 += 1) {
+    const deg = d10 / 10;
+    const e = evalAngle(deg);
+    if (e > fineEnergy) {
+      fineEnergy = e;
+      fineDeg = deg;
+    }
+  }
+
+  const angle = Math.round(fineDeg * 10) / 10;
+  return {
+    angle: Math.abs(angle) < 0.1 ? 0 : angle,
+    confidence,
+    detected: true,
+  };
+}
+
+export function computeAutoStraightenFromImage(imageSource) {
+  if (!imageSource || typeof document === 'undefined') {
+    return { angle: 0, confidence: 0, detected: false };
+  }
+  const sw = imageSource.naturalWidth || imageSource.videoWidth || imageSource.width || 0;
+  const sh = imageSource.naturalHeight || imageSource.videoHeight || imageSource.height || 0;
+  if (!sw || !sh) return { angle: 0, confidence: 0, detected: false };
+  const scale = Math.min(1, 180 / Math.max(sw, sh));
+  const w = Math.max(24, Math.round(sw * scale));
+  const h = Math.max(24, Math.round(sh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { angle: 0, confidence: 0, detected: false };
+  ctx.drawImage(imageSource, 0, 0, w, h);
+  try {
+    const { data } = ctx.getImageData(0, 0, w, h);
+    return computeAutoStraightenFromPixels(data, w, h);
+  } catch {
+    return { angle: 0, confidence: 0, detected: false };
+  }
+}
+
 export function createDefaultEditSettings() {
   const hsl = {};
   for (const ch of HSL_CHANNELS) {
@@ -524,6 +684,7 @@ export function createDefaultEditSettings() {
     texture: 0,     // -100 .. +100
     clarity: 0,     // -100 .. +100
     dehaze: 0,      // -100 .. +100
+    straighten: 0,  // -15.0 .. +15.0 deg (auto-cropped)
     toneCurve: DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]),
     hsl,
   };
@@ -558,7 +719,7 @@ export function hasActiveEdits(settings) {
   if (!settings || typeof settings !== 'object') return false;
   const keys = [
     'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
-    'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze',
+    'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'straighten',
   ];
   for (const k of keys) {
     if (Math.abs(Number(settings[k] || 0)) > 0.0001) return true;
@@ -639,6 +800,9 @@ uniform float u_dehaze;
 uniform vec3 u_hsl[8]; // x=hue(-1..1), y=sat(-1..1), z=lum(-1..1)
 uniform sampler2D u_curveLut;
 uniform float u_hasCurve;
+uniform float u_straightenRad;
+uniform float u_straightenScale;
+uniform float u_aspect;
 
 varying vec2 v_uv;
 
@@ -720,16 +884,24 @@ vec3 sampleBlur(vec2 uv, float radius) {
 }
 
 void main() {
-  vec3 col = texture2D(u_tex, v_uv).rgb;
+  vec2 uv = v_uv;
+  if (abs(u_straightenRad) > 0.0001) {
+    vec2 p = vec2((v_uv.x - 0.5) * u_aspect, v_uv.y - 0.5);
+    float c = cos(u_straightenRad);
+    float s = sin(u_straightenRad);
+    vec2 r = vec2(p.x * c + p.y * s, -p.x * s + p.y * c) / max(u_straightenScale, 1.0);
+    uv = vec2(r.x / u_aspect + 0.5, r.y + 0.5);
+  }
+  vec3 col = texture2D(u_tex, uv).rgb;
 
   // 1. Presence pre-pass in sRGB space (Texture = fine micro-contrast, Clarity = midtone local contrast)
   if (abs(u_texture) > 0.001) {
-    vec3 fineBlur = sampleBlur(v_uv, 1.25);
+    vec3 fineBlur = sampleBlur(uv, 1.25);
     vec3 detail = col - fineBlur;
     col = clamp(col + detail * (u_texture * 0.55), 0.0, 1.0);
   }
   if (abs(u_clarity) > 0.001) {
-    vec3 midBlur = sampleBlur(v_uv, 4.5);
+    vec3 midBlur = sampleBlur(uv, 4.5);
     float y = luma(col);
     float midMask = clamp(1.0 - abs(y - 0.5) * 1.8, 0.15, 1.0);
     col = clamp(col + (col - midBlur) * (u_clarity * 0.45 * midMask), 0.0, 1.0);
@@ -926,6 +1098,9 @@ export class WebGLPhotoRenderer {
       hsl: gl.getUniformLocation(this.program, 'u_hsl[0]'),
       curveLut: gl.getUniformLocation(this.program, 'u_curveLut'),
       hasCurve: gl.getUniformLocation(this.program, 'u_hasCurve'),
+      straightenRad: gl.getUniformLocation(this.program, 'u_straightenRad'),
+      straightenScale: gl.getUniformLocation(this.program, 'u_straightenScale'),
+      aspect: gl.getUniformLocation(this.program, 'u_aspect'),
     };
 
     this.curveTexture = gl.createTexture();
@@ -1005,6 +1180,10 @@ export class WebGLPhotoRenderer {
     gl.uniform1f(u.texture, Number(s.texture || 0) / 100);
     gl.uniform1f(u.clarity, Number(s.clarity || 0) / 100);
     gl.uniform1f(u.dehaze, Number(s.dehaze || 0) / 100);
+    const straightenDeg = Math.max(-15, Math.min(15, Number(s.straighten || 0)));
+    gl.uniform1f(u.straightenRad, straightenDeg * (Math.PI / 180));
+    gl.uniform1f(u.straightenScale, computeStraightenCropScale(straightenDeg, this.imageWidth, this.imageHeight));
+    gl.uniform1f(u.aspect, this.imageWidth / Math.max(1, this.imageHeight));
 
     const hslFlat = new Float32Array(24);
     for (let i = 0; i < HSL_CHANNELS.length; i += 1) {
