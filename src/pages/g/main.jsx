@@ -509,6 +509,19 @@ function GalleryLinks({ payload }) {
   ));
   const [guestShareBusy, setGuestShareBusy] = useState(false);
   const [guestShareFeedback, setGuestShareFeedback] = useState('');
+  const [passwordSetByClient, setPasswordSetByClient] = useState(Boolean(delivery?.passwordSetByClient));
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [pwdCurrent, setPwdCurrent] = useState('');
+  const [pwdNext, setPwdNext] = useState('');
+  const [pwdConfirm, setPwdConfirm] = useState('');
+  const [pwdShow, setPwdShow] = useState(false);
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const [pwdError, setPwdError] = useState('');
+  const [pwdSuccess, setPwdSuccess] = useState('');
+
+  useEffect(() => {
+    setPasswordSetByClient(Boolean(delivery?.passwordSetByClient));
+  }, [delivery?.passwordSetByClient]);
 
   useEffect(() => {
     if (delivery?.guestShare && typeof delivery.guestShare === 'object') {
@@ -1636,8 +1649,169 @@ function GalleryLinks({ payload }) {
             ) : null}
           </div>
         ) : null}
+        <div className="public-pwd-trigger-wrap">
+          <button
+            type="button"
+            className="public-pwd-trigger"
+            onClick={() => {
+              setPwdCurrent('');
+              setPwdNext('');
+              setPwdConfirm('');
+              setPwdShow(false);
+              setPwdError('');
+              setPwdSuccess('');
+              setPwdModalOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
+              <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+            </svg>
+            <span>{passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key'}</span>
+          </button>
+          {pwdSuccess ? <span className="public-pwd-toast" role="status">{pwdSuccess}</span> : null}
+        </div>
         <p className="public-delivery-signoff">With Love, StarShots ID</p>
       </section>
+
+      {pwdModalOpen ? (
+        <div
+          className="public-pwd-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Access Key"
+          onClick={() => { if (!pwdBusy) setPwdModalOpen(false); }}
+        >
+          <form
+            className="public-pwd-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (pwdBusy) return;
+              const cur = pwdCurrent.trim();
+              const next = pwdNext.trim();
+              const conf = pwdConfirm.trim();
+              if (!cur) {
+                setPwdError('Enter your current access key.');
+                return;
+              }
+              if (next.length < 6) {
+                setPwdError('New access key must be at least 6 characters.');
+                return;
+              }
+              if (next.length > 72) {
+                setPwdError('Use 72 characters or fewer.');
+                return;
+              }
+              if (next !== conf) {
+                setPwdError('New access keys do not match.');
+                return;
+              }
+              if (next === cur) {
+                setPwdError('Choose a different access key from your current one.');
+                return;
+              }
+              setPwdBusy(true);
+              setPwdError('');
+              try {
+                const res = await fetch('/api/public-password-change', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ slug, currentPassword: cur, newPassword: next }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data?.ok) {
+                  throw new Error(data?.error || 'Could not update access key.');
+                }
+                setPasswordSetByClient(true);
+                setPwdModalOpen(false);
+                setPwdSuccess('Access key updated');
+                setTimeout(() => setPwdSuccess((val) => (val === 'Access key updated' ? '' : val)), 3000);
+              } catch (err) {
+                setPwdError(err?.message || 'Could not update access key.');
+              } finally {
+                setPwdBusy(false);
+              }
+            }}
+          >
+            <div className="public-pwd-head">
+              <h3>Change Access Key</h3>
+              <button
+                type="button"
+                className="public-pwd-close"
+                disabled={pwdBusy}
+                onClick={() => setPwdModalOpen(false)}
+                aria-label="Close"
+              >
+                <IconClose />
+              </button>
+            </div>
+            <p className="public-pwd-copy">
+              Set your own private access key (min. 6 characters). Other signed-in devices will be signed out automatically.
+            </p>
+            <label className="public-pwd-field">
+              <span>Current Access Key</span>
+              <input
+                type={pwdShow ? 'text' : 'password'}
+                value={pwdCurrent}
+                onChange={(e) => setPwdCurrent(e.target.value)}
+                autoComplete="current-password"
+                autoFocus
+                disabled={pwdBusy}
+              />
+            </label>
+            <label className="public-pwd-field">
+              <span>New Access Key</span>
+              <input
+                type={pwdShow ? 'text' : 'password'}
+                value={pwdNext}
+                onChange={(e) => setPwdNext(e.target.value)}
+                autoComplete="new-password"
+                placeholder="At least 6 characters"
+                disabled={pwdBusy}
+              />
+            </label>
+            <label className="public-pwd-field">
+              <span>Confirm New Access Key</span>
+              <input
+                type={pwdShow ? 'text' : 'password'}
+                value={pwdConfirm}
+                onChange={(e) => setPwdConfirm(e.target.value)}
+                autoComplete="new-password"
+                disabled={pwdBusy}
+              />
+            </label>
+            <label className="public-pwd-toggle">
+              <input
+                type="checkbox"
+                checked={pwdShow}
+                onChange={(e) => setPwdShow(e.target.checked)}
+                disabled={pwdBusy}
+              />
+              <span>Show access keys</span>
+            </label>
+            {pwdError ? <p className="public-pwd-error" role="alert">{pwdError}</p> : null}
+            <div className="public-pwd-actions">
+              <button
+                type="button"
+                className="public-pwd-btn is-ghost"
+                disabled={pwdBusy}
+                onClick={() => setPwdModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="public-pwd-btn is-primary"
+                disabled={pwdBusy}
+              >
+                {pwdBusy ? 'Saving…' : 'Save Access Key'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
 
       {invoiceOpen ? (
         <div className="public-invoice-viewer" role="dialog" aria-modal="true" aria-label="Invoice preview">

@@ -1574,3 +1574,15 @@
     background:rgba(255,255,255,.08);
   }
 }
+
+.dd-client-password-box{
+  display:grid;
+  gap:6px;
+  padding:12px 14px;
+}
+.dd-client-password-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}

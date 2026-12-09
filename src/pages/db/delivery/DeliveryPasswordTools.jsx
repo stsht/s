@@ -108,6 +108,75 @@ export function DeliveryPasswordTools({
                   </>
                 )}
               </div>
+            ) : currentDelivery?.password_set_by_client ? (
+              <div className="dd-card dd-card--password" aria-label="Client private password">
+                {editingPassword ? (
+                  <div className="dd-password-edit">
+                    <span className="dd-eyebrow">Set Custom Password</span>
+                    <input
+                      type="text"
+                      className="dd-password-input"
+                      value={customPasswordValue}
+                      onChange={(event) => setCustomPasswordValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') { event.preventDefault(); submitCustomPassword(); }
+                        if (event.key === 'Escape') { event.preventDefault(); cancelEditPassword(); }
+                      }}
+                      placeholder="Enter a new password"
+                      aria-label="Custom password"
+                      autoFocus
+                      spellCheck="false"
+                      autoComplete="off"
+                    />
+                    <div className="dd-password-edit-actions">
+                      <button
+                        type="button"
+                        className="ghost-button compact"
+                        onClick={submitCustomPassword}
+                        disabled={rotatingPassword}
+                      >
+                        {rotatingPassword ? 'Saving\u2026' : 'Save'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-button compact"
+                        onClick={cancelEditPassword}
+                        disabled={rotatingPassword}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {passwordEditError ? <span className="dd-card-hint">{passwordEditError}</span> : null}
+                  </div>
+                ) : (
+                  <div className="dd-client-password-box">
+                    <div className="dd-client-password-head">
+                      <span className="dd-eyebrow">Password</span>
+                      <span className="dd-highlights-pill is-set">Client Private</span>
+                    </div>
+                    <strong className="dd-card-strong dd-card-strong--muted">••••••••</strong>
+                    <span className="dd-card-hint">Changed by client. Reset if they forget it.</span>
+                    <div className="dd-password-edit-actions">
+                      <button
+                        type="button"
+                        className="ghost-button compact"
+                        onClick={() => setConfirmRotatePassword(true)}
+                        disabled={rotatingPassword}
+                      >
+                        {rotatingPassword ? 'Resetting\u2026' : 'Reset Password'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-button compact"
+                        onClick={startEditPassword}
+                        disabled={rotatingPassword}
+                      >
+                        Set Custom
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="dd-card dd-card--muted" aria-label="No password">
                 <span className="dd-eyebrow">Password</span>
