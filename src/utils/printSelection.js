@@ -338,3 +338,50 @@ export function getPrintSubmitQuotaState(selectedCount = 0, printLimit = null) {
     isUnderQuota: hasLimit && remaining > 0,
   };
 }
+
+export function resolveInitialComparePair(total = 0, anchorIndex = 0) {
+  const count = Math.max(0, Math.floor(Number(total) || 0));
+  if (count < 2) return [0, 0];
+  const anchor = Math.min(Math.max(0, Math.floor(Number(anchorIndex) || 0)), count - 1);
+  if (anchor + 1 < count) return [anchor, anchor + 1];
+  return [count - 2, count - 1];
+}
+
+export function clampComparePair(pair = [0, 1], total = 0) {
+  const count = Math.max(0, Math.floor(Number(total) || 0));
+  if (count < 2) return [0, 0];
+  const rawLeft = Array.isArray(pair) ? pair[0] : 0;
+  const rawRight = Array.isArray(pair) ? pair[1] : 1;
+  const left = Math.min(Math.max(0, Math.floor(Number(rawLeft) || 0)), count - 1);
+  let right = Math.min(Math.max(0, Math.floor(Number(rawRight) || 0)), count - 1);
+  if (right === left) {
+    right = left + 1 < count ? left + 1 : left - 1;
+  }
+  return [left, right];
+}
+
+export function stepCompareIndex(currentIndex = 0, delta = 1, total = 0, otherIndex = -1) {
+  const count = Math.max(0, Math.floor(Number(total) || 0));
+  if (count < 2) return 0;
+  const step = delta >= 0 ? 1 : -1;
+  const start = Math.min(Math.max(0, Math.floor(Number(currentIndex) || 0)), count - 1);
+  let next = start + step;
+  while (next >= 0 && next < count) {
+    if (next !== otherIndex) return next;
+    next += step;
+  }
+  return start;
+}
+
+export function pickCompareSlotIndex(pair = [0, 1], slot = 0, targetIndex = 0, total = 0) {
+  const [left, right] = clampComparePair(pair, total);
+  const count = Math.max(0, Math.floor(Number(total) || 0));
+  if (count < 2) return [0, 0];
+  const target = Math.min(Math.max(0, Math.floor(Number(targetIndex) || 0)), count - 1);
+  if (slot === 0) {
+    if (target === right) return [right, left];
+    return [target, right];
+  }
+  if (target === left) return [right, left];
+  return [left, target];
+}

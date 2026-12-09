@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  clampComparePair,
   formatPrintCopyList,
   getPrintSubmitQuotaState,
+  pickCompareSlotIndex,
+  resolveInitialComparePair,
   sortPrintPhotos,
+  stepCompareIndex,
   stripFileExtension,
 } from '../utils/printSelection.js';
 import './PublicPrintModal.css';
@@ -43,6 +47,35 @@ function ChevronIcon({ dir = 'left' }) {
   );
 }
 
+function SwapIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M7 7h11m0 0-3-3m3 3-3 3M17 17H6m0 0 3-3m-3 3 3 3"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ZoomIcon({ zoomed = false }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.9" />
+      <path d="m16 16 4.2 4.2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path
+        d={zoomed ? 'M8.5 11h5' : 'M11 8.5v5M8.5 11h5'}
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function PublicPrintModal({
   open,
   onClose,
@@ -58,6 +91,13 @@ export function PublicPrintModal({
   const [viewMode, setViewMode] = useState('single');
   const [gridFilter, setGridFilter] = useState('all');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [comparePair, setComparePair] = useState([0, 1]);
+  const [activeCompareSlot, setActiveCompareSlot] = useState(0);
+  const [comparePickerSlot, setComparePickerSlot] = useState(null);
+  const [comparePickerFilter, setComparePickerFilter] = useState('all');
+  const [compareHeartBurst, setCompareHeartBurst] = useState({ slot: -1, seq: 0 });
+  const [compareZoom, setCompareZoom] = useState(1);
+  const [comparePan, setComparePan] = useState({ x: 0, y: 0 });
   const [saveState, setSaveState] = useState('Saved');
   const [toast, setToast] = useState('');
   const [confirmSubmit, setConfirmSubmit] = useState(false);
@@ -75,26 +115,48 @@ export function PublicPrintModal({
   const panDragRef = useRef(null);
   const didPanRef = useRef(false);
 
+  const comparePaneRefs = useRef([null, null]);
+  const compareZoomRef = useRef(1);
+  const comparePanRef = useRef({ x: 0, y: 0 });
+  const comparePinchRef = useRef(null);
+  const comparePanDragRef = useRef(null);
+  const compareDidPanRef = useRef(false);
+  const compareSwipeRefs = useRef([null, null]);
+  const compareLastTapRef = useRef({ slot: -1, time: 0 });
+
   const sortedPhotos = useMemo(() => sortPrintPhotos(photos), [photos]);
+  const canCompare = sortedPhotos.length >= 2;
+  const resolvedViewMode = viewMode === 'compare' && !canCompare ? 'single' : viewMode;
   const selectedCount = useMemo(() => sortedPhotos.filter((p) => p.selected).length, [sortedPhotos]);
   const filteredGrid = useMemo(() => {
     if (gridFilter === 'selected') return sortedPhotos.filter((p) => p.selected);
     if (gridFilter === 'unselected') return sortedPhotos.filter((p) => !p.selected);
     return sortedPhotos;
   }, [sortedPhotos, gridFilter]);
+  const filteredComparePicker = useMemo(() => {
+    if (comparePickerFilter === 'selected') return sortedPhotos.filter((p) => p.selected);
+    return sortedPhotos;
+  }, [sortedPhotos, comparePickerFilter]);
 
   const safeIndex = Math.min(Math.max(0, activeIndex), Math.max(0, sortedPhotos.length - 1));
   const currentPhoto = sortedPhotos[safeIndex] || null;
+  const safeComparePair = useMemo(
+    () => clampComparePair(comparePair, sortedPhotos.length),
+    [comparePair, sortedPhotos.length],
+  );
+  const comparePhotos = useMemo(
+    () => [sortedPhotos[safeComparePair[0]] || null, sortedPhotos[safeComparePair[1]] || null],
+    [sortedPhotos, safeComparePair],
+  );
   const quotaState = useMemo(
     () => getPrintSubmitQuotaState(selectedCount, printLimit),
     [selectedCount, printLimit],
   );
 
-  function clampPan(nextX, nextY, scaleVal) {
-    const el = photoWrapRef.current;
-    if (!el || scaleVal <= 1) return { x: 0, y: 0 };
-    const maxX = Math.max(0, (el.clientWidth * (scaleVal - 1)) / 2);
-    const maxY = Math.max(0, (el.clientHeight * (scaleVal - 1)) / 2);
+  function clampPan(nextX, nextY, scaleVal, containerEl = photoWrapRef.current) {
+    if (!containerEl || scaleVal <= 1) return { x: 0, y: 0 };
+    const maxX = Math.max(0, (containerEl.clientWidth * (scaleVal - 1)) / 2);
+    const maxY = Math.max(0, (containerEl.clientHeight * (scaleVal - 1)) / 2);
     return {
       x: Math.min(maxX, Math.max(-maxX, nextX)),
       y: Math.min(maxY, Math.max(-maxY, nextY)),
@@ -121,13 +183,69 @@ export function PublicPrintModal({
     applyZoom(1, { x: 0, y: 0 });
   }
 
+  function applyCompareZoom(nextScale, nextPan = null) {
+    const clamped = Math.min(4, Math.max(1, Math.round(nextScale * 100) / 100));
+    const refEl = comparePaneRefs.current[0] || comparePaneRefs.current[1];
+    const resolvedPan = clamped <= 1.01
+      ? { x: 0, y: 0 }
+      : clampPan(
+        nextPan ? nextPan.x : comparePanRef.current.x,
+        nextPan ? nextPan.y : comparePanRef.current.y,
+        clamped,
+        refEl,
+      );
+    const finalScale = clamped <= 1.01 ? 1 : clamped;
+    compareZoomRef.current = finalScale;
+    comparePanRef.current = resolvedPan;
+    setCompareZoom(finalScale);
+    setComparePan(resolvedPan);
+  }
+
+  function resetCompareZoom() {
+    applyCompareZoom(1, { x: 0, y: 0 });
+  }
+
+  function enterCompareMode() {
+    if (!canCompare) return;
+    setComparePair(resolveInitialComparePair(sortedPhotos.length, safeIndex));
+    setActiveCompareSlot(0);
+    setComparePickerSlot(null);
+    resetCompareZoom();
+    setViewMode('compare');
+  }
+
+  function stepComparePane(slot, delta) {
+    if (!canCompare) return;
+    setActiveCompareSlot(slot);
+    setComparePair((prev) => {
+      const [left, right] = clampComparePair(prev, sortedPhotos.length);
+      if (slot === 0) {
+        return [stepCompareIndex(left, delta, sortedPhotos.length, right), right];
+      }
+      return [left, stepCompareIndex(right, delta, sortedPhotos.length, left)];
+    });
+  }
+
+  function swapComparePanes() {
+    if (!canCompare) return;
+    setComparePair((prev) => {
+      const [left, right] = clampComparePair(prev, sortedPhotos.length);
+      return [right, left];
+    });
+  }
+
   useEffect(() => {
     resetZoom();
-  }, [safeIndex, viewMode, open]);
+  }, [safeIndex, resolvedViewMode, open]);
+
+  useEffect(() => {
+    resetCompareZoom();
+    setComparePickerSlot(null);
+  }, [resolvedViewMode, open]);
 
   useEffect(() => {
     const el = photoWrapRef.current;
-    if (!open || viewMode !== 'single' || !el) return undefined;
+    if (!open || resolvedViewMode !== 'single' || !el) return undefined;
 
     const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
@@ -193,7 +311,82 @@ export function PublicPrintModal({
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [open, viewMode, safeIndex]);
+  }, [open, resolvedViewMode, safeIndex]);
+
+  useEffect(() => {
+    if (!open || resolvedViewMode !== 'compare') return undefined;
+    const els = comparePaneRefs.current.filter(Boolean);
+    if (!els.length) return undefined;
+
+    const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onWheel = (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      applyCompareZoom(compareZoomRef.current * factor);
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        compareSwipeRefs.current = [null, null];
+        comparePanDragRef.current = null;
+        comparePinchRef.current = {
+          dist: getTouchDist(e.touches[0], e.touches[1]),
+          scale: compareZoomRef.current,
+        };
+      } else if (e.touches.length === 1 && compareZoomRef.current > 1.01) {
+        compareSwipeRefs.current = [null, null];
+        comparePanDragRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          panX: comparePanRef.current.x,
+          panY: comparePanRef.current.y,
+        };
+        compareDidPanRef.current = false;
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (e.touches.length === 2 && comparePinchRef.current) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        if (comparePinchRef.current.dist > 0) {
+          applyCompareZoom(comparePinchRef.current.scale * (dist / comparePinchRef.current.dist));
+        }
+      } else if (e.touches.length === 1 && comparePanDragRef.current && compareZoomRef.current > 1.01) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - comparePanDragRef.current.x;
+        const dy = e.touches[0].clientY - comparePanDragRef.current.y;
+        if (Math.hypot(dx, dy) > 4) compareDidPanRef.current = true;
+        applyCompareZoom(compareZoomRef.current, {
+          x: comparePanDragRef.current.panX + dx,
+          y: comparePanDragRef.current.panY + dy,
+        });
+      }
+    };
+
+    const onTouchEnd = (e) => {
+      if (e.touches.length < 2) comparePinchRef.current = null;
+      if (e.touches.length === 0) comparePanDragRef.current = null;
+    };
+
+    for (const el of els) {
+      el.addEventListener('wheel', onWheel, { passive: false });
+      el.addEventListener('touchstart', onTouchStart, { passive: true });
+      el.addEventListener('touchmove', onTouchMove, { passive: false });
+      el.addEventListener('touchend', onTouchEnd, { passive: true });
+      el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    }
+    return () => {
+      for (const el of els) {
+        el.removeEventListener('wheel', onWheel);
+        el.removeEventListener('touchstart', onTouchStart);
+        el.removeEventListener('touchmove', onTouchMove);
+        el.removeEventListener('touchend', onTouchEnd);
+        el.removeEventListener('touchcancel', onTouchEnd);
+      }
+    };
+  }, [open, resolvedViewMode, safeComparePair]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -202,25 +395,46 @@ export function PublicPrintModal({
     return () => { document.body.style.overflow = prev; };
   }, [open]);
 
-  // Preload next 3 + previous 1 photos in browser cache for instant swiping
+  // Preload adjacent photos in browser cache for instant swiping & comparing
   useEffect(() => {
     if (!open || !sortedPhotos.length) return;
-    const offsets = [1, 2, 3, -1];
-    for (const off of offsets) {
-      const target = sortedPhotos[safeIndex + off];
+    const candidateIndices = resolvedViewMode === 'compare'
+      ? [
+          safeComparePair[0] - 1,
+          safeComparePair[0] + 1,
+          safeComparePair[1] - 1,
+          safeComparePair[1] + 1,
+        ]
+      : [safeIndex + 1, safeIndex + 2, safeIndex + 3, safeIndex - 1];
+    const unique = new Set(candidateIndices);
+    for (const idx of unique) {
+      const target = sortedPhotos[idx];
       if (target?.imageUrl) {
         const img = new Image();
         img.src = target.imageUrl;
       }
     }
-  }, [open, safeIndex, sortedPhotos]);
+  }, [open, resolvedViewMode, safeIndex, safeComparePair, sortedPhotos]);
 
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-      if (e.key === 'Escape') onClose();
-      if (viewMode === 'single') {
+      if (e.key === 'Escape') {
+        if (comparePickerSlot !== null) {
+          setComparePickerSlot(null);
+          return;
+        }
+        if (confirmSubmit) {
+          setConfirmSubmit(false);
+          return;
+        }
+        onClose();
+        return;
+      }
+      if (comparePickerSlot !== null || confirmSubmit) return;
+
+      if (resolvedViewMode === 'single') {
         if (e.key === 'ArrowRight') setActiveIndex((i) => Math.min(sortedPhotos.length - 1, i + 1));
         if (e.key === 'ArrowLeft') setActiveIndex((i) => Math.max(0, i - 1));
         if (e.key === '0' && zoomScaleRef.current > 1.01) {
@@ -234,6 +448,38 @@ export function PublicPrintModal({
         if ((e.key === 'u' || e.key === 'U') && currentPhoto?.selected && !submittedAt) {
           e.preventDefault();
           togglePhoto(currentPhoto);
+        }
+      } else if (resolvedViewMode === 'compare') {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepComparePane(activeCompareSlot, 1);
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepComparePane(activeCompareSlot, -1);
+        }
+        if (e.key === 'a' || e.key === 'A') setActiveCompareSlot(0);
+        if (e.key === 'b' || e.key === 'B') setActiveCompareSlot(1);
+        if (e.key === '1' && comparePhotos[0] && !submittedAt) {
+          e.preventDefault();
+          togglePhoto(comparePhotos[0]);
+        }
+        if (e.key === '2' && comparePhotos[1] && !submittedAt) {
+          e.preventDefault();
+          togglePhoto(comparePhotos[1]);
+        }
+        if (e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          swapComparePanes();
+        }
+        if (e.key === 'z' || e.key === 'Z') {
+          e.preventDefault();
+          if (compareZoomRef.current > 1.01) resetCompareZoom();
+          else applyCompareZoom(2);
+        }
+        if (e.key === '0' && compareZoomRef.current > 1.01) {
+          e.preventDefault();
+          resetCompareZoom();
         }
       }
     };
@@ -333,17 +579,28 @@ export function PublicPrintModal({
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'single'}
-            className={viewMode === 'single' ? 'is-active' : ''}
+            aria-selected={resolvedViewMode === 'single'}
+            className={resolvedViewMode === 'single' ? 'is-active' : ''}
             onClick={() => setViewMode('single')}
           >
             Single
           </button>
+          {canCompare ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resolvedViewMode === 'compare'}
+              className={resolvedViewMode === 'compare' ? 'is-active' : ''}
+              onClick={enterCompareMode}
+            >
+              Compare
+            </button>
+          ) : null}
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'grid'}
-            className={viewMode === 'grid' ? 'is-active' : ''}
+            aria-selected={resolvedViewMode === 'grid'}
+            className={resolvedViewMode === 'grid' ? 'is-active' : ''}
             onClick={() => setViewMode('grid')}
           >
             Grid
@@ -351,7 +608,7 @@ export function PublicPrintModal({
         </div>
       </header>
 
-      {viewMode === 'single' && currentPhoto ? (
+      {resolvedViewMode === 'single' && currentPhoto ? (
         <div
           className="public-print-stage"
           onTouchStart={(e) => {
@@ -480,6 +737,193 @@ export function PublicPrintModal({
             </button>
           </div>
         </div>
+      ) : resolvedViewMode === 'compare' && comparePhotos[0] && comparePhotos[1] ? (
+        <div className="public-print-compare-stage">
+          <div className="public-print-compare-toolbar">
+            <button
+              type="button"
+              className="public-print-compare-tool-btn"
+              onClick={swapComparePanes}
+              aria-label="Swap photos A and B"
+            >
+              <SwapIcon />
+              <span>Swap A ↔ B</span>
+            </button>
+            <button
+              type="button"
+              className={`public-print-compare-tool-btn${compareZoom > 1.01 ? ' is-active' : ''}`}
+              onClick={() => {
+                if (compareZoomRef.current > 1.01) resetCompareZoom();
+                else applyCompareZoom(2);
+              }}
+              aria-label={compareZoom > 1.01 ? 'Reset synced zoom' : 'Zoom both photos 2x'}
+            >
+              <ZoomIcon zoomed={compareZoom > 1.01} />
+              <span>{compareZoom > 1.01 ? `${compareZoom.toFixed(1)}× · Reset` : 'Sync Zoom 2×'}</span>
+            </button>
+          </div>
+
+          <div className="public-print-compare-grid">
+            {[0, 1].map((slot) => {
+              const photo = comparePhotos[slot];
+              const idx = safeComparePair[slot];
+              const otherIdx = safeComparePair[slot === 0 ? 1 : 0];
+              const slotLabel = slot === 0 ? 'A' : 'B';
+              const canPrev = stepCompareIndex(idx, -1, sortedPhotos.length, otherIdx) !== idx;
+              const canNext = stepCompareIndex(idx, 1, sortedPhotos.length, otherIdx) !== idx;
+              const isBursting = compareHeartBurst.slot === slot && compareHeartBurst.seq > 0;
+              return (
+                <section
+                  key={slotLabel}
+                  className={`public-print-compare-pane${photo.selected ? ' is-selected' : ''}${activeCompareSlot === slot ? ' is-focused' : ''}`}
+                  aria-label={`Compare photo ${slotLabel}`}
+                  onPointerDown={() => setActiveCompareSlot(slot)}
+                >
+                  <div
+                    ref={(node) => { comparePaneRefs.current[slot] = node; }}
+                    className={`public-print-compare-media${compareZoom > 1.01 ? ' is-zoomed' : ''}`}
+                    onTouchStart={(e) => {
+                      if (e.touches.length === 1 && compareZoomRef.current <= 1.01) {
+                        compareSwipeRefs.current[slot] = {
+                          x: e.touches[0].clientX,
+                          y: e.touches[0].clientY,
+                        };
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      if (compareZoomRef.current > 1.01) {
+                        compareSwipeRefs.current[slot] = null;
+                        return;
+                      }
+                      const start = compareSwipeRefs.current[slot];
+                      if (!start || e.changedTouches.length !== 1) return;
+                      const dx = e.changedTouches[0].clientX - start.x;
+                      const dy = e.changedTouches[0].clientY - start.y;
+                      compareSwipeRefs.current[slot] = null;
+                      if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                        stepComparePane(slot, dx < 0 ? 1 : -1);
+                      }
+                    }}
+                    onMouseDown={(e) => {
+                      if (compareZoomRef.current <= 1.01 || e.button !== 0) return;
+                      e.preventDefault();
+                      const startX = e.clientX;
+                      const startY = e.clientY;
+                      const origPan = { ...comparePanRef.current };
+                      compareDidPanRef.current = false;
+                      const onMove = (ev) => {
+                        const dx = ev.clientX - startX;
+                        const dy = ev.clientY - startY;
+                        if (Math.hypot(dx, dy) > 4) compareDidPanRef.current = true;
+                        applyCompareZoom(compareZoomRef.current, {
+                          x: origPan.x + dx,
+                          y: origPan.y + dy,
+                        });
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                      };
+                      window.addEventListener('mousemove', onMove);
+                      window.addEventListener('mouseup', onUp);
+                    }}
+                    onClick={() => {
+                      setActiveCompareSlot(slot);
+                      if (compareDidPanRef.current) {
+                        compareDidPanRef.current = false;
+                        return;
+                      }
+                      if (compareZoomRef.current > 1.01) return;
+                      const now = Date.now();
+                      if (
+                        compareLastTapRef.current.slot === slot
+                        && now - compareLastTapRef.current.time < 300
+                      ) {
+                        compareLastTapRef.current = { slot: -1, time: 0 };
+                        if (!submittedAt && photo) {
+                          if (!photo.selected) {
+                            setCompareHeartBurst((prev) => ({ slot, seq: prev.seq + 1 }));
+                          }
+                          togglePhoto(photo);
+                        }
+                      } else {
+                        compareLastTapRef.current = { slot, time: now };
+                      }
+                    }}
+                  >
+                    <span className="public-print-compare-badge" aria-hidden="true">{slotLabel}</span>
+                    <img
+                      src={photo.imageUrl}
+                      alt={`${slotLabel}: ${stripFileExtension(photo.filename)}`}
+                      className="public-print-compare-img"
+                      draggable={false}
+                      style={compareZoom > 1.01 ? {
+                        transform: `translate3d(${comparePan.x}px, ${comparePan.y}px, 0) scale(${compareZoom})`,
+                      } : undefined}
+                    />
+                    {isBursting ? (
+                      <span
+                        key={`${slot}-${compareHeartBurst.seq}`}
+                        className="public-print-heart-burst"
+                        aria-hidden="true"
+                      >
+                        <HeartIcon filled />
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="public-print-compare-bar">
+                    <div className="public-print-compare-step-group">
+                      <button
+                        type="button"
+                        className="public-print-compare-step"
+                        disabled={!canPrev}
+                        onClick={() => stepComparePane(slot, -1)}
+                        aria-label={`Previous photo for ${slotLabel}`}
+                      >
+                        <ChevronIcon dir="left" />
+                      </button>
+                      <button
+                        type="button"
+                        className="public-print-compare-pick"
+                        onClick={() => {
+                          setActiveCompareSlot(slot);
+                          setComparePickerFilter('all');
+                          setComparePickerSlot(slot);
+                        }}
+                        aria-label={`Choose photo for slot ${slotLabel}`}
+                      >
+                        <span className="public-print-compare-pick-idx">{idx + 1}/{sortedPhotos.length}</span>
+                        <strong className="public-print-compare-pick-name">
+                          {stripFileExtension(photo.filename)}
+                        </strong>
+                      </button>
+                      <button
+                        type="button"
+                        className="public-print-compare-step"
+                        disabled={!canNext}
+                        onClick={() => stepComparePane(slot, 1)}
+                        aria-label={`Next photo for ${slotLabel}`}
+                      >
+                        <ChevronIcon dir="right" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`public-print-heart public-print-heart--compact${photo.selected ? ' is-selected' : ''}`}
+                      disabled={!!submittedAt}
+                      onClick={() => togglePhoto(photo)}
+                      aria-label={photo.selected ? `Remove ${slotLabel} from print selection` : `Select ${slotLabel} for print`}
+                      aria-pressed={!!photo.selected}
+                    >
+                      <HeartIcon filled={!!photo.selected} />
+                    </button>
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
       ) : (
         <div className="public-print-grid-wrap">
           <div className="public-print-filters" role="tablist" aria-label="Filter photos">
@@ -570,6 +1014,86 @@ export function PublicPrintModal({
           <span className="public-print-submitted-pill">Selection Submitted</span>
         )}
       </footer>
+
+      {comparePickerSlot !== null ? (
+        <div
+          className="public-print-picker-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Choose photo for slot ${comparePickerSlot === 0 ? 'A' : 'B'}`}
+          onClick={() => setComparePickerSlot(null)}
+        >
+          <div className="public-print-picker-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="public-print-picker-header">
+              <strong>Choose Photo {comparePickerSlot === 0 ? 'A' : 'B'}</strong>
+              <button
+                type="button"
+                className="public-print-close"
+                onClick={() => setComparePickerSlot(null)}
+                aria-label="Close picker"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="public-print-filters" role="tablist" aria-label="Filter compare picker">
+              {[
+                { key: 'all', label: `All (${sortedPhotos.length})` },
+                { key: 'selected', label: `Selected (${selectedCount})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={comparePickerFilter === tab.key}
+                  className={comparePickerFilter === tab.key ? 'is-active' : ''}
+                  onClick={() => setComparePickerFilter(tab.key)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="public-print-picker-grid">
+              {filteredComparePicker.map((photo) => {
+                const globalIdx = sortedPhotos.findIndex((p) => p.id === photo.id);
+                const slotBadge = globalIdx === safeComparePair[0]
+                  ? 'A'
+                  : (globalIdx === safeComparePair[1] ? 'B' : '');
+                return (
+                  <button
+                    key={photo.id}
+                    type="button"
+                    className={`public-print-picker-tile${photo.selected ? ' is-selected' : ''}${slotBadge ? ' is-loaded' : ''}`}
+                    onClick={() => {
+                      if (globalIdx >= 0) {
+                        setComparePair((prev) => pickCompareSlotIndex(
+                          prev,
+                          comparePickerSlot,
+                          globalIdx,
+                          sortedPhotos.length,
+                        ));
+                      }
+                      setComparePickerSlot(null);
+                    }}
+                  >
+                    <span className="public-print-picker-thumb">
+                      <img src={photo.imageUrl} alt={stripFileExtension(photo.filename)} loading="lazy" />
+                      {slotBadge ? (
+                        <span className="public-print-picker-slot-tag">{slotBadge}</span>
+                      ) : null}
+                      {photo.selected ? (
+                        <span className="public-print-picker-heart-dot" aria-label="Selected">
+                          <HeartIcon filled />
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="public-print-tile-name">{stripFileExtension(photo.filename)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {confirmSubmit ? (
         <div className="public-print-confirm-overlay" role="dialog" aria-modal="true">
