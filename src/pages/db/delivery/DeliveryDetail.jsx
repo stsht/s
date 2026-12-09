@@ -15,6 +15,7 @@ import { DeliveryLinkCards } from './DeliveryLinkCards.jsx';
 import { DeliveryPasswordTools } from './DeliveryPasswordTools.jsx';
 import { DeliveryLinkEditor } from './DeliveryLinkEditor.jsx';
 import { DeliveryMessageBox } from './DeliveryMessageBox.jsx';
+import { DeliveryHighlightsSection } from './DeliveryHighlightsSection.jsx';
 import { DeliveryAccessLogs } from './DeliveryAccessLogs.jsx';
 import { buildDeliveryMessage, buildPaymentMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { readUseLastNamePref, writeUseLastNamePref } from '../../../utils/salutationPrefs.js';
@@ -583,6 +584,9 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
               setEditingLinks={setEditingLinks}
               isVendorDelivery={isVendorDelivery}
             />
+          ) : null}
+          {!isVendorDelivery && currentDelivery?.id ? (
+            <DeliveryHighlightsSection deliveryId={currentDelivery.id} />
           ) : null}
           <DeliveryMessageBox
             useLastName={useLastName}

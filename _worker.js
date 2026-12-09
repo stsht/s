@@ -1202,10 +1202,11 @@ async function hasEditingSessionForDelivery(env, delivery = {}) {
 }
 
 async function publicDeliveryPayload(env, delivery) {
-  const [rows, invoice, hasEditingSession] = await Promise.all([
+  const [rows, invoice, hasEditingSession, highlightRows] = await Promise.all([
     getLinksByDeliveryId(env, delivery.id),
     findInvoiceForDelivery(env, delivery).catch(() => null),
     hasEditingSessionForDelivery(env, delivery).catch(() => false),
+    loadHighlightsForDelivery(env, delivery.id).catch(() => []),
   ]);
   const links = SERVICES.map((service) => {
     const row = rows.find((item) => item.service === service.key);
@@ -1220,6 +1221,7 @@ async function publicDeliveryPayload(env, delivery) {
       link_done: row ? !!row.link_done : false
     };
   });
+  const lookupSlug = explicitShortCode(delivery) || delivery.base_slug || '';
 
   return {
     delivery: {
@@ -1235,6 +1237,9 @@ async function publicDeliveryPayload(env, delivery) {
       deliveryDone: !!delivery.delivery_done
     },
     links,
+    highlights: (Array.isArray(highlightRows) ? highlightRows : []).map((row) =>
+      serializeDeliveryHighlight(row, lookupSlug, false)
+    ),
     invoice: invoiceSummary(invoice)
   };
 }
@@ -2692,6 +2697,7 @@ async function handleDbDelete(request, env) {
 
   for (const id of ids) {
     await deleteDeliveryR2Prefix(env, id).catch(() => {});
+    await deleteDeliveryHighlightsR2Prefix(env, id).catch(() => {});
   }
   const inList = ids.map((id) => encodeURIComponent(id)).join(',');
   await supabaseFetch(env, `/rest/v1/delivery_access_logs?delivery_id=in.(${inList})`, {
@@ -3569,6 +3575,254 @@ async function deleteDeliveryR2Prefix(env, deliveryId) {
     if (keys.length) await env.PROOFING_BUCKET.delete(keys);
     cursor = listed?.truncated ? listed.cursor : undefined;
   } while (cursor);
+}
+
+const MAX_SNEAK_PEEK_HIGHLIGHTS = 6;
+const MAX_HIGHLIGHT_UPLOAD_BYTES = 6 * 1024 * 1024;
+
+async function deleteDeliveryHighlightsR2Prefix(env, deliveryId) {
+  if (!env.PROOFING_BUCKET || !deliveryId) return;
+  const prefix = `highlights/${deliveryId}/`;
+  let cursor = undefined;
+  do {
+    const listed = await env.PROOFING_BUCKET.list({ prefix, cursor });
+    const keys = (listed?.objects || []).map((obj) => obj.key).filter(Boolean);
+    if (keys.length) await env.PROOFING_BUCKET.delete(keys);
+    cursor = listed?.truncated ? listed.cursor : undefined;
+  } while (cursor);
+}
+
+async function loadHighlightsForDelivery(env, deliveryId) {
+  if (!deliveryId) return [];
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key,filename,sort_order,width,height,bytes,created_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&order=sort_order.asc,created_at.asc`
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+function serializeDeliveryHighlight(row, slug = '', isAdmin = false) {
+  const imageUrl = isAdmin
+    ? `/api/delivery-highlight-image?id=${encodeURIComponent(row.id)}`
+    : `/api/public-highlight-image?slug=${encodeURIComponent(slug)}&id=${encodeURIComponent(row.id)}`;
+  return {
+    id: String(row.id),
+    role: String(row.role || 'peek') === 'cover' ? 'cover' : 'peek',
+    filename: String(row.filename || ''),
+    sort_order: Number(row.sort_order || 0),
+    width: Number.isFinite(Number(row.width)) && Number(row.width) > 0 ? Math.round(Number(row.width)) : null,
+    height: Number.isFinite(Number(row.height)) && Number(row.height) > 0 ? Math.round(Number(row.height)) : null,
+    bytes: Math.max(0, Math.round(Number(row.bytes) || 0)),
+    created_at: row.created_at || null,
+    imageUrl
+  };
+}
+
+function detectHighlightImageFormat(bytes, declaredType = '') {
+  if (hasValidImageSignature(bytes, 'webp')) return { ext: 'webp', contentType: 'image/webp' };
+  if (hasValidImageSignature(bytes, 'jpg')) return { ext: 'jpg', contentType: 'image/jpeg' };
+  if (hasValidImageSignature(bytes, 'png')) return { ext: 'png', contentType: 'image/png' };
+  return null;
+}
+
+async function handleAdminDeliveryHighlightsGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  const url = new URL(request.url);
+  const deliveryId = String(url.searchParams.get('deliveryId') || '').trim();
+  if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+  try {
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+    const rows = await loadHighlightsForDelivery(env, delivery.id);
+    const highlights = rows.map((row) => serializeDeliveryHighlight(row, '', true));
+    return json({
+      ok: true,
+      highlights,
+      cover: highlights.find((h) => h.role === 'cover') || null,
+      peeks: highlights.filter((h) => h.role === 'peek')
+    });
+  } catch (error) {
+    if (isSchemaError(error)) {
+      return json({ ok: true, highlights: [], cover: null, peeks: [], migrationMissing: true });
+    }
+    return json({ error: publicServerError('delivery-highlights-get', error, 'Could not load highlights.') }, 500);
+  }
+}
+
+async function handleAdminDeliveryHighlightUpload(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const bucket = requireProofingBucket(env);
+    const form = await request.formData();
+    const deliveryId = String(form.get('deliveryId') || '').trim();
+    const roleRaw = String(form.get('role') || 'peek').trim().toLowerCase();
+    const role = roleRaw === 'cover' ? 'cover' : 'peek';
+    const file = form.get('file');
+    const filename = cleanPrintPhotoFilename(form.get('filename') || file?.name || `${role}.webp`);
+    const widthNum = Number(form.get('width') || 0);
+    const heightNum = Number(form.get('height') || 0);
+    const width = Number.isFinite(widthNum) && widthNum > 0 && widthNum <= 10000 ? Math.round(widthNum) : null;
+    const height = Number.isFinite(heightNum) && heightNum > 0 && heightNum <= 10000 ? Math.round(heightNum) : null;
+
+    if (!deliveryId || !file || typeof file.arrayBuffer !== 'function') {
+      return json({ error: 'Missing deliveryId or image file.' }, 400);
+    }
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    const rawBuffer = await file.arrayBuffer();
+    if (!rawBuffer.byteLength || rawBuffer.byteLength > MAX_HIGHLIGHT_UPLOAD_BYTES) {
+      return json({ error: 'Compressed highlight must be under 6 MB.' }, 400);
+    }
+    const uint8 = new Uint8Array(rawBuffer);
+    const detected = detectHighlightImageFormat(uint8, String(file.type || ''));
+    if (!detected) {
+      return json({ error: 'Invalid image file content. Upload a WebP, JPEG, or PNG image.' }, 400);
+    }
+
+    const existing = await loadHighlightsForDelivery(env, delivery.id);
+    const existingPeeks = existing.filter((row) => row.role === 'peek');
+    const existingCover = existing.find((row) => row.role === 'cover') || null;
+    if (role === 'peek' && existingPeeks.length >= MAX_SNEAK_PEEK_HIGHLIGHTS) {
+      return json({ error: `Maximum ${MAX_SNEAK_PEEK_HIGHLIGHTS} sneak peek photos per delivery.` }, 400);
+    }
+
+    const nextSortOrder = role === 'cover'
+      ? 0
+      : (existingPeeks.reduce((max, item) => Math.max(max, Number(item.sort_order || 0)), 0) + 1);
+    const r2Key = `highlights/${delivery.id}/${crypto.randomUUID()}-${role}.${detected.ext}`;
+
+    await bucket.put(r2Key, uint8, {
+      httpMetadata: {
+        contentType: detected.contentType,
+        cacheControl: 'private, max-age=2592000, immutable'
+      }
+    });
+
+    try {
+      if (role === 'cover' && existingCover?.id) {
+        await supabaseFetch(
+          env,
+          `/rest/v1/delivery_highlights?delivery_id=eq.${encodeURIComponent(delivery.id)}&role=eq.cover`,
+          { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+        );
+      }
+      const inserted = await supabaseFetch(env, '/rest/v1/delivery_highlights', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          delivery_id: delivery.id,
+          role,
+          r2_key: r2Key,
+          filename,
+          sort_order: nextSortOrder,
+          width,
+          height,
+          bytes: uint8.byteLength
+        })
+      });
+      const row = Array.isArray(inserted) ? inserted[0] : inserted;
+      if (role === 'cover' && existingCover?.r2_key && existingCover.r2_key !== r2Key) {
+        await bucket.delete(existingCover.r2_key).catch(() => {});
+      }
+      return json({ ok: true, highlight: serializeDeliveryHighlight(row, '', true) });
+    } catch (dbErr) {
+      await bucket.delete(r2Key).catch(() => {});
+      throw dbErr;
+    }
+  } catch (error) {
+    return json({ error: publicServerError('delivery-highlight-upload', error, 'Could not upload highlight.') }, 500);
+  }
+}
+
+async function handleAdminDeliveryHighlightDelete(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const bucket = requireProofingBucket(env);
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body.deliveryId || '').trim();
+    const id = String(body.id || '').trim();
+    const clearAll = Boolean(body.clearAll);
+    if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+
+    if (clearAll) {
+      await deleteDeliveryHighlightsR2Prefix(env, deliveryId);
+      await supabaseFetch(
+        env,
+        `/rest/v1/delivery_highlights?delivery_id=eq.${encodeURIComponent(deliveryId)}`,
+        { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+      );
+      return json({ ok: true, cleared: true });
+    }
+
+    if (!id) return json({ error: 'Missing highlight id.' }, 400);
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?select=id,delivery_id,r2_key&id=eq.${encodeURIComponent(id)}&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=1`
+    );
+    const target = Array.isArray(rows) ? rows[0] : rows;
+    if (!target?.id) return json({ error: 'Highlight not found.' }, 404);
+
+    await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?id=eq.${encodeURIComponent(target.id)}&delivery_id=eq.${encodeURIComponent(deliveryId)}`,
+      { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+    );
+    if (target.r2_key && String(target.r2_key).startsWith(`highlights/${deliveryId}/`)) {
+      await bucket.delete(target.r2_key).catch(() => {});
+    }
+    return json({ ok: true, deletedId: target.id });
+  } catch (error) {
+    return json({ error: publicServerError('delivery-highlight-delete', error, 'Could not delete highlight.') }, 500);
+  }
+}
+
+async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
+  try {
+    const bucket = requireProofingBucket(env);
+    const url = new URL(request.url);
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!id) return new Response('Missing id.', { status: 400 });
+
+    let allowedDeliveryId = null;
+    if (isPublic) {
+      const slug = String(url.searchParams.get('slug') || '').trim();
+      const delivery = await getDeliveryByLookup(env, slug);
+      if (!delivery?.id) return new Response('Not found.', { status: 404 });
+      const authorized = await verifyAdminSessionCookie(request, env)
+        || await verifyGallerySessionCookie(request, env, delivery.id);
+      if (!authorized) return new Response('Unauthorized.', { status: 401 });
+      allowedDeliveryId = delivery.id;
+    } else {
+      if (!(await verifyAdminSessionCookie(request, env))) return new Response('Unauthorized.', { status: 401 });
+    }
+
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?select=id,delivery_id,r2_key&id=eq.${encodeURIComponent(id)}&limit=1`
+    );
+    const photo = Array.isArray(rows) ? rows[0] : rows;
+    if (
+      !photo?.r2_key
+      || !String(photo.r2_key).startsWith('highlights/')
+      || (allowedDeliveryId !== null && String(photo.delivery_id) !== String(allowedDeliveryId))
+    ) {
+      return new Response('Photo not found.', { status: 404 });
+    }
+
+    const obj = await bucket.get(photo.r2_key);
+    if (!obj) return new Response('Photo not found in storage.', { status: 404 });
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
+        'Cache-Control': 'private, max-age=2592000, immutable',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    });
+  } catch (error) {
+    return new Response(publicServerError('delivery-highlight-image', error, 'Could not load photo.'), { status: 500 });
+  }
 }
 
 async function loadPrintPhotosForDelivery(env, deliveryId) {
@@ -6747,6 +7001,11 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/public-print-submit') return await handlePublicPrintSubmit(request, env, ctx);
       if (request.method === 'POST' && url.pathname === '/api/public-print-extra-request') return await handlePublicPrintExtraRequest(request, env, ctx);
       if (request.method === 'GET' && url.pathname === '/api/public-print-image') return await handlePrintPhotoImageGet(request, env, true);
+      if (request.method === 'GET' && url.pathname === '/api/delivery-highlights') return await handleAdminDeliveryHighlightsGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-upload') return await handleAdminDeliveryHighlightUpload(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-delete') return await handleAdminDeliveryHighlightDelete(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/delivery-highlight-image') return await handleDeliveryHighlightImageGet(request, env, false);
+      if (request.method === 'GET' && url.pathname === '/api/public-highlight-image') return await handleDeliveryHighlightImageGet(request, env, true);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);
