@@ -8,6 +8,7 @@ import {
   getHighlightCompressionPreset,
   MAX_SNEAK_PEEK_PHOTOS,
   PEEK_MAX_DIM,
+  planHighlightUploadBatch,
   splitHighlights,
 } from './highlights.js';
 
@@ -63,4 +64,22 @@ test('formatHighlightBytes formats KB and MB cleanly', () => {
   assert.equal(formatHighlightBytes(0), '');
   assert.equal(formatHighlightBytes(245760), '240 KB');
   assert.equal(formatHighlightBytes(1572864), '1.5 MB');
+});
+
+test('planHighlightUploadBatch caps sneak peeks to remaining slots and keeps single cover', () => {
+  const photos = [{ id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }];
+  const coverPlan = planHighlightUploadBatch(photos, 'cover', 6);
+  assert.equal(coverPlan.role, 'cover');
+  assert.deepEqual(coverPlan.batch.map((p) => p.id), ['1']);
+  assert.equal(coverPlan.clipped, false);
+
+  const peekPlan = planHighlightUploadBatch(photos, 'peek', 4);
+  assert.equal(peekPlan.role, 'peek');
+  assert.deepEqual(peekPlan.batch.map((p) => p.id), ['1', '2']);
+  assert.equal(peekPlan.clipped, true);
+  assert.equal(peekPlan.remainingPeeks, 0);
+
+  const fullPlan = planHighlightUploadBatch(photos, 'peek', 6);
+  assert.equal(fullPlan.batch.length, 0);
+  assert.equal(fullPlan.clipped, true);
 });
