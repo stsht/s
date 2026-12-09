@@ -104,6 +104,8 @@ export function PublicPrintModal({
   const [submitting, setSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [heartBurst, setHeartBurst] = useState(0);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
   const [zoomPan, setZoomPan] = useState({ x: 0, y: 0 });
   const swipeStartRef = useRef(null);
@@ -236,6 +238,8 @@ export function PublicPrintModal({
 
   useEffect(() => {
     resetZoom();
+    setSwipeOffsetX(0);
+    setIsSwiping(false);
   }, [safeIndex, resolvedViewMode, open]);
 
   useEffect(() => {
@@ -258,6 +262,8 @@ export function PublicPrintModal({
     const onTouchStart = (e) => {
       if (e.touches.length === 2) {
         swipeStartRef.current = null;
+        setIsSwiping(false);
+        setSwipeOffsetX(0);
         panDragRef.current = null;
         pinchStateRef.current = {
           dist: getTouchDist(e.touches[0], e.touches[1]),
@@ -265,6 +271,8 @@ export function PublicPrintModal({
         };
       } else if (e.touches.length === 1 && zoomScaleRef.current > 1.01) {
         swipeStartRef.current = null;
+        setIsSwiping(false);
+        setSwipeOffsetX(0);
         panDragRef.current = {
           x: e.touches[0].clientX,
           y: e.touches[0].clientY,
@@ -272,6 +280,14 @@ export function PublicPrintModal({
           panY: zoomPanRef.current.y,
         };
         didPanRef.current = false;
+      } else if (e.touches.length === 1 && zoomScaleRef.current <= 1.01) {
+        swipeStartRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          axis: null,
+          lastDx: 0,
+        };
+        setIsSwiping(true);
       }
     };
 
@@ -291,12 +307,38 @@ export function PublicPrintModal({
           x: panDragRef.current.panX + dx,
           y: panDragRef.current.panY + dy,
         });
+      } else if (e.touches.length === 1 && swipeStartRef.current && zoomScaleRef.current <= 1.01) {
+        const dx = e.touches[0].clientX - swipeStartRef.current.x;
+        const dy = e.touches[0].clientY - swipeStartRef.current.y;
+        if (!swipeStartRef.current.axis && Math.hypot(dx, dy) > 8) {
+          swipeStartRef.current.axis = Math.abs(dx) > Math.abs(dy) * 1.1 ? 'x' : 'y';
+        }
+        if (swipeStartRef.current.axis === 'x') {
+          e.preventDefault();
+          const atStartEdge = safeIndex === 0 && dx > 0;
+          const atEndEdge = safeIndex >= sortedPhotos.length - 1 && dx < 0;
+          const damped = (atStartEdge || atEndEdge) ? dx * 0.32 : dx;
+          swipeStartRef.current.lastDx = damped;
+          setSwipeOffsetX(damped);
+        }
       }
     };
 
     const onTouchEnd = (e) => {
       if (e.touches.length < 2) pinchStateRef.current = null;
-      if (e.touches.length === 0) panDragRef.current = null;
+      if (e.touches.length === 0) {
+        panDragRef.current = null;
+        if (swipeStartRef.current) {
+          const { axis, lastDx } = swipeStartRef.current;
+          swipeStartRef.current = null;
+          setIsSwiping(false);
+          setSwipeOffsetX(0);
+          if (axis === 'x' && Math.abs(lastDx) > 48) {
+            if (lastDx < 0) setActiveIndex((i) => Math.min(sortedPhotos.length - 1, i + 1));
+            else setActiveIndex((i) => Math.max(0, i - 1));
+          }
+        }
+      }
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -609,28 +651,7 @@ export function PublicPrintModal({
       </header>
 
       {resolvedViewMode === 'single' && currentPhoto ? (
-        <div
-          className="public-print-stage"
-          onTouchStart={(e) => {
-            if (e.touches.length === 1 && zoomScaleRef.current <= 1.01) {
-              swipeStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-            }
-          }}
-          onTouchEnd={(e) => {
-            if (zoomScaleRef.current > 1.01) {
-              swipeStartRef.current = null;
-              return;
-            }
-            if (!swipeStartRef.current || e.changedTouches.length !== 1) return;
-            const dx = e.changedTouches[0].clientX - swipeStartRef.current.x;
-            const dy = e.changedTouches[0].clientY - swipeStartRef.current.y;
-            swipeStartRef.current = null;
-            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-              if (dx < 0) setActiveIndex((i) => Math.min(sortedPhotos.length - 1, i + 1));
-              else setActiveIndex((i) => Math.max(0, i - 1));
-            }
-          }}
-        >
+        <div className="public-print-stage">
           <button
             type="button"
             className="public-print-nav public-print-nav--prev"
@@ -682,15 +703,32 @@ export function PublicPrintModal({
               }
             }}
           >
-            <img
-              src={currentPhoto.imageUrl}
-              alt={stripFileExtension(currentPhoto.filename)}
-              className="public-print-photo"
-              draggable={false}
-              style={zoomScale > 1.01 ? {
-                transform: `translate3d(${zoomPan.x}px, ${zoomPan.y}px, 0) scale(${zoomScale})`,
-              } : undefined}
-            />
+            <div
+              className={`public-print-carousel-track${isSwiping ? ' is-dragging' : ''}`}
+              style={{
+                transform: `translate3d(calc(${-safeIndex * 100}% + ${swipeOffsetX}px), 0, 0)`,
+              }}
+            >
+              {sortedPhotos.map((photo, idx) => {
+                const isNear = Math.abs(idx - safeIndex) <= 2;
+                const isCurrent = idx === safeIndex;
+                return (
+                  <div key={photo.id} className="public-print-carousel-slide">
+                    {isNear ? (
+                      <img
+                        src={photo.imageUrl}
+                        alt={stripFileExtension(photo.filename)}
+                        className="public-print-photo"
+                        draggable={false}
+                        style={isCurrent && zoomScale > 1.01 ? {
+                          transform: `translate3d(${zoomPan.x}px, ${zoomPan.y}px, 0) scale(${zoomScale})`,
+                        } : undefined}
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
             {zoomScale > 1.01 ? (
               <button
                 type="button"
