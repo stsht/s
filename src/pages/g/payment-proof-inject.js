@@ -380,71 +380,13 @@ function paymentLabel(dateValue = '', timeValue = '') {
   return time ? `${dateLabel} · ${time[1]}:${time[2]}` : dateLabel;
 }
 
-const MONTH_NAME_MAP = {
-  jan: '01', januari: '01', january: '01',
-  feb: '02', februari: '02', february: '02',
-  mar: '03', maret: '03', march: '03',
-  apr: '04', april: '04',
-  mei: '05', may: '05',
-  jun: '06', juni: '06', june: '06',
-  jul: '07', juli: '07', july: '07',
-  agu: '08', ags: '08', agustus: '08', aug: '08', august: '08',
-  sep: '09', sept: '09', september: '09',
-  okt: '10', oktober: '10', oct: '10', october: '10',
-  nov: '11', november: '11',
-  des: '12', desember: '12', dec: '12', december: '12',
-};
-
-function extractReceiptDateTime(rawText = '') {
-  const text = String(rawText || '').replace(/\s+/g, ' ').trim();
-  if (!text) return { date: '', time: '' };
-
-  let date = '';
-  let time = '';
-
-  // 1. Named month format: e.g. "18 Nov 2026", "18 November 2026"
-  const namedMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[\s\-./]+([A-Za-z]{3,10})[\s\-./]+(20\d{2})\b/);
-  if (namedMatch) {
-    const day = String(namedMatch[1]).padStart(2, '0');
-    const mon = MONTH_NAME_MAP[String(namedMatch[2] || '').toLowerCase()] || '';
-    const year = namedMatch[3];
-    if (mon) date = `${year}-${mon}-${day}`;
-  }
-
-  // 2. Numeric DD/MM/YYYY or DD-MM-YYYY: e.g. "11/10/2026"
-  if (!date) {
-    const dmyMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[\/\-.](0?[1-9]|1[0-2])[\/\-.](20\d{2})\b/);
-    if (dmyMatch) {
-      date = `${dmyMatch[3]}-${String(dmyMatch[2]).padStart(2, '0')}-${String(dmyMatch[1]).padStart(2, '0')}`;
-    }
-  }
-
-  // 3. ISO YYYY-MM-DD: e.g. "2026-11-18"
-  if (!date) {
-    const isoMatch = text.match(/\b(20\d{2})[\/\-.](0?[1-9]|1[0-2])[\/\-.](0?[1-9]|[12]\d|3[01])\b/);
-    if (isoMatch) {
-      date = `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, '0')}-${String(isoMatch[3]).padStart(2, '0')}`;
-    }
-  }
-
-  // Extract transfer time HH:MM(:SS)? — skip status-bar times by preferring times near date/label or with seconds
-  const timeMatches = [...text.matchAll(/\b([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.]([0-5]\d))?\b/g)];
-  if (timeMatches.length) {
-    const withSeconds = timeMatches.find((m) => m[3] !== undefined);
-    const picked = withSeconds || timeMatches[timeMatches.length - 1];
-    time = `${String(picked[1]).padStart(2, '0')}:${picked[2]}`;
-  }
-
-  return { date, time };
-}
-
 async function detectReceiptDateTimeFromFile(file) {
   if (!file) return null;
   try {
     const url = URL.createObjectURL(file);
     try {
       const ocrPromise = (async () => {
-        const { recognizeReceiptText } = await import('../../utils/receiptOcr.js');
+        const { recognizeReceiptText, extractReceiptDateTime } = await import('../../utils/receiptOcr.js');
         const text = await recognizeReceiptText(url, 'eng+ind');
         const parsed = extractReceiptDateTime(text);
         return (parsed.date || parsed.time) ? parsed : null;

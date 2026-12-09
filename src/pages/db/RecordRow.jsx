@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { compactEventDateLabel, jakartaTodayISO } from './dbHelpers.js';
 import { invoicePaymentProofs, paymentState, vendorSummaryState, bookingDeliveryState } from './vendorStatus.js';
 import { rupiah } from '../../utils/rupiah.js';
+import { extractReceiptAmountCandidates } from '../../utils/receiptOcr.js';
 import { DeliveryPrintSection } from './delivery/DeliveryPrintSection.jsx';
 import './RecordRowPolish.css';
 
@@ -758,47 +759,7 @@ export function groupProofEntriesBySubmission(entries = []) {
 }
 
 // Parse Indonesian bank / QRIS transfer receipt text from OCR into ranked IDR candidates.
-export function extractReceiptAmountCandidates(rawText = '', summary = {}) {
-  const text = String(rawText || '');
-  if (!text.trim()) return [];
-  const { grandTotal = 0, remainingBalance = 0, depositDue = 0 } = summary;
-  const targets = [remainingBalance, depositDue, grandTotal].filter((n) => n > 0);
-  const ignoredFees = new Set([2500, 6500, 7500, 1000, 1500]);
-  const candidates = new Map();
-
-  const lines = text.split(/\r?\n/);
-  for (const line of lines) {
-    const cleanLine = line.trim();
-    if (!cleanLine) continue;
-    const hasMoneyKeyword = /(?:rp\b|idr\b|nominal|jumlah|total|amount|transfer|bayar|transaksi)/i.test(cleanLine);
-    const matches = cleanLine.matchAll(/(?:rp\.?|idr)?\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d{5,9})(?!\d)/gi);
-    for (const match of matches) {
-      let token = String(match[1] || '').trim();
-      token = token.replace(/[.,]\d{2}$/, '');
-      const digits = token.replace(/[^\d]/g, '');
-      if (digits.length < 5 || digits.length > 9) continue;
-      const value = Number(digits);
-      if (!Number.isFinite(value) || value < 10000 || ignoredFees.has(value)) continue;
-      if (digits.length === 8 && /^202\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(digits)) continue;
-
-      let score = hasMoneyKeyword ? 50 : 10;
-      if (/(?:nominal|total|jumlah|amount)/i.test(cleanLine)) score += 30;
-      if (/(?:rp|idr)/i.test(match[0] || '')) score += 25;
-      for (const target of targets) {
-        if (value === target) score += 200;
-        else if (Math.abs(value - target) <= 999) score += 120;
-      }
-      if (grandTotal > 0 && value > grandTotal * 2) score -= 40;
-      const prev = candidates.get(value) || -999;
-      if (score > prev) candidates.set(value, score);
-    }
-  }
-
-  return [...candidates.entries()]
-    .sort((a, b) => b[1] - a[1] || b[0] - a[0])
-    .map(([value]) => value)
-    .slice(0, 4);
-}
+export { extractReceiptAmountCandidates };
 
 // Strictly classify transfer amount against the invoice's remaining balance and DP request.
 // Overpayments (> targetBalance) are blocked (canConfirm: false), and Full Paid vs Deposit
