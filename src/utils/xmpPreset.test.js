@@ -140,3 +140,12 @@ test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip crs:ToneCur
   const parsed = parseXmpToEditSettings(xml);
   assert.deepEqual(parsed.settings.toneCurve, s.toneCurve);
 });
+
+test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip crs:StraightenAngle', () => {
+  const s = createDefaultEditSettings();
+  s.straighten = -2.4;
+  const xml = buildXmpFromEditSettings(s, { name: 'Level Test' });
+  assert.match(xml, /crs:StraightenAngle="-2\.4"/);
+  const parsed = parseXmpToEditSettings(xml);
+  assert.equal(parsed.settings.straighten, -2.4);
+});

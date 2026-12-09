@@ -3,6 +3,7 @@ import {
   HSL_CHANNELS,
   WB_PRESETS,
   WebGLPhotoRenderer,
+  computeAutoStraightenFromImage,
   computeAutoWhiteBalanceFromImage,
   computeSkinMatchSettings,
   computeSmartPasteSettings,
@@ -1401,6 +1402,22 @@ export function EditPage() {
     setWbPickerActive(false);
     showToast(`Auto WB: Temp ${wb.temp >= 0 ? `+${wb.temp}` : wb.temp} · Tint ${wb.tint >= 0 ? `+${wb.tint}` : wb.tint}`);
   }, [activePhoto, updateSettingsBatch, showToast]);
+
+  const handleAutoStraighten = useCallback(() => {
+    const img = activeImageRef.current;
+    if (!img || !activePhoto) return;
+    const res = computeAutoStraightenFromImage(img);
+    if (!res.detected) {
+      showToast('No strong horizon or vertical lines detected — adjust manually');
+      return;
+    }
+    updateSetting('straighten', res.angle);
+    if (Math.abs(res.angle) < 0.05) {
+      showToast('Already level (0.0°)');
+    } else {
+      showToast(`Auto Straighten: ${res.angle > 0 ? '+' : ''}${res.angle.toFixed(1)}°`);
+    }
+  }, [activePhoto, updateSetting, showToast]);
 
   const handleSetSkinRefAuto = useCallback(() => {
     const img = activeImageRef.current;
@@ -3624,6 +3641,66 @@ export function EditPage() {
                       value={activeSettings.dehaze}
                       onChange={(v) => updateSetting('dehaze', v)}
                     />
+                    <div className="edit-wb-box edit-skin-box">
+                      <div className="edit-wb-row">
+                        <span className="edit-wb-label">Straighten</span>
+                        <div className="edit-wb-actions">
+                          <button
+                            type="button"
+                            className="edit-wb-btn"
+                            disabled={!activePhoto}
+                            onClick={() => updateSetting(
+                              'straighten',
+                              Math.round(Math.max(-15, (Number(activeSettings.straighten) || 0) - 0.1) * 10) / 10,
+                            )}
+                            title="Tilt left 0.1°"
+                          >
+                            −0.1°
+                          </button>
+                          <button
+                            type="button"
+                            className="edit-wb-btn"
+                            disabled={!activePhoto}
+                            onClick={() => updateSetting(
+                              'straighten',
+                              Math.round(Math.min(15, (Number(activeSettings.straighten) || 0) + 0.1) * 10) / 10,
+                            )}
+                            title="Tilt right 0.1°"
+                          >
+                            +0.1°
+                          </button>
+                          <button
+                            type="button"
+                            className="edit-wb-btn"
+                            disabled={!activePhoto || viewMode !== 'single'}
+                            onClick={handleAutoStraighten}
+                            title="Auto-detect horizon or vertical lines"
+                          >
+                            Auto
+                          </button>
+                          {Math.abs(Number(activeSettings.straighten || 0)) > 0.001 ? (
+                            <button
+                              type="button"
+                              className="edit-wb-btn"
+                              onClick={() => updateSetting('straighten', 0)}
+                              title="Reset straighten angle to 0.0°"
+                            >
+                              0°
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <LrSlider
+                        label="Angle"
+                        value={Number(activeSettings.straighten || 0)}
+                        min={-15}
+                        max={15}
+                        step={0.1}
+                        tapStep={0.1}
+                        formatValue={(v) => `${v > 0 ? '+' : ''}${Number(v || 0).toFixed(1)}°`}
+                        onChange={(v) => updateSetting('straighten', v)}
+                      />
+                    </div>
                   </div>
                 ) : null}
               </div>

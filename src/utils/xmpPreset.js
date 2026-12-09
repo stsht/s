@@ -104,6 +104,9 @@ export function parseXmpToEditSettings(xmlText = '') {
   const dehaze = readXmpNumber(xml, 'crs:Dehaze');
   if (dehaze !== null) settings.dehaze = clampSliderValue(dehaze, -100, 100, 1);
 
+  const straighten = readXmpNumber(xml, 'crs:StraightenAngle');
+  if (straighten !== null) settings.straighten = clampSliderValue(straighten, -15, 15, 0.1);
+
   for (const ch of HSL_CHANNELS) {
     const xmpName = HSL_XMP_NAMES[ch.key];
     const h = readXmpNumber(xml, `crs:HueAdjustment${xmpName}`);
@@ -185,6 +188,9 @@ export function buildXmpFromEditSettings(settings, options = {}) {
     `   crs:Texture="${fmtSignedInt(s.texture)}"`,
     `   crs:Clarity2012="${fmtSignedInt(s.clarity)}"`,
     `   crs:Dehaze="${fmtSignedInt(s.dehaze)}"`,
+    ...(Math.abs(Number(s.straighten || 0)) > 0.0001
+      ? [`   crs:StraightenAngle="${Number(s.straighten).toFixed(1)}"`]
+      : []),
     ...hslAttrs,
     '   >',
     '   <crs:Name>',

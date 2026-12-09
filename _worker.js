@@ -6454,6 +6454,13 @@ function sanitizeCullEditSettings(raw) {
       if (Math.abs(clamped) > 0.0001) out.exposure = clamped;
     }
   }
+  if (raw.straighten !== undefined) {
+    const ang = Number(raw.straighten);
+    if (Number.isFinite(ang)) {
+      const clamped = Math.round(Math.min(15, Math.max(-15, ang)) * 10) / 10;
+      if (Math.abs(clamped) > 0.0001) out.straighten = clamped;
+    }
+  }
   for (const key of CULL_EDIT_RANGE_KEYS) {
     if (raw[key] === undefined) continue;
     const val = Number(raw[key]);

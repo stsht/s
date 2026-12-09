@@ -5,7 +5,9 @@ import {
   TONE_CURVE_PRESETS,
   buildToneCurveLut,
   createDefaultEditSettings,
+  computeAutoStraightenFromPixels,
   computeAutoWhiteBalanceFromPixels,
+  computeStraightenCropScale,
   isToneCurveActive,
   computeSkinMatchSettings,
   computeSmartPasteSettings,
@@ -205,4 +207,52 @@ test('extractCenterSkinLuminanceFromPixels and computeSmartPasteSettings adapt E
   assert.equal(skipped.adjusted, false);
   assert.equal(skipped.deltaEv, 0);
   assert.equal(skipped.settings.exposure, copied.exposure, 'Skips EV shift safely when target has no skin');
+});
+
+test('computeStraightenCropScale constrains all 4 rotated corners inside [0, 1] without blank edges', () => {
+  assert.equal(computeStraightenCropScale(0, 3000, 2000), 1);
+  for (const [w, h, deg] of [[3000, 2000, 4.5], [2000, 3000, -7.2], [1000, 1000, 12]]) {
+    const scale = computeStraightenCropScale(deg, w, h);
+    const aspect = w / h;
+    const rad = deg * (Math.PI / 180);
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const px = (u - 0.5) * aspect;
+      const py = v - 0.5;
+      const rx = (px * c + py * s) / scale;
+      const ry = (-px * s + py * c) / scale;
+      const su = rx / aspect + 0.5;
+      const sv = ry + 0.5;
+      assert.ok(su >= -1e-6 && su <= 1 + 1e-6, `u=${su} stays inside [0,1]`);
+      assert.ok(sv >= -1e-6 && sv <= 1 + 1e-6, `v=${sv} stays inside [0,1]`);
+    }
+  }
+});
+
+test('computeAutoStraightenFromPixels detects tilted horizon accurately and skips flat images', () => {
+  const w = 120;
+  const h = 80;
+  const buf = new Uint8Array(w * h * 4);
+  const tiltRad = 3.0 * (Math.PI / 180);
+  const slope = Math.tan(tiltRad);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const horizonY = h * 0.5 + (x - w * 0.5) * slope;
+      const v = y < horizonY ? 225 : 40;
+      const idx = (y * w + x) * 4;
+      buf[idx] = v;
+      buf[idx + 1] = v;
+      buf[idx + 2] = v;
+      buf[idx + 3] = 255;
+    }
+  }
+  const detected = computeAutoStraightenFromPixels(buf, w, h);
+  assert.equal(detected.detected, true);
+  assert.ok(Math.abs(detected.angle - (-3.0)) <= 0.4, `Expected ~ -3.0 deg correction, got ${detected.angle}`);
+
+  const flat = new Uint8Array(w * h * 4).fill(128);
+  const flatRes = computeAutoStraightenFromPixels(flat, w, h);
+  assert.equal(flatRes.detected, false);
+  assert.equal(flatRes.angle, 0);
 });
