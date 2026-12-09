@@ -30,6 +30,12 @@ import {
 } from '../../utils/cullMedia.js';
 import { notifyDbRefresh } from '../../utils/dbSync.js';
 import {
+  getHighlightCompressionPreset,
+  MAX_SNEAK_PEEK_PHOTOS,
+  planHighlightUploadBatch,
+  splitHighlights,
+} from '../../utils/highlights.js';
+import {
   applyPendingOpsToPhotos,
   cacheSessionMediaOffline,
   enqueuePendingPhotoEdit,
@@ -243,6 +249,10 @@ export function EditPage() {
   const [exportMaxEdge, setExportMaxEdge] = useState(0); // 0 = Original, 1200, 1600, 2048
   const [exportQuality, setExportQuality] = useState(0.9);
   const [exportState, setExportState] = useState(null); // { done, total, part }
+  const [galleryHighlights, setGalleryHighlights] = useState([]);
+  const [galleryMenuOpen, setGalleryMenuOpen] = useState(false);
+  const [galleryUploading, setGalleryUploading] = useState(null); // { role, done, total }
+  const galleryMenuRef = useRef(null);
   const [relinkVersion, setRelinkVersion] = useState(0);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
@@ -2077,6 +2087,143 @@ export function EditPage() {
     return res.blob();
   };
 
+  const galleryDeliveryId = String(activeSession?.delivery_id || '').trim();
+  const gallerySplit = useMemo(() => splitHighlights(galleryHighlights), [galleryHighlights]);
+  const galleryRemainingPeeks = Math.max(0, MAX_SNEAK_PEEK_PHOTOS - gallerySplit.peeks.length);
+
+  useEffect(() => {
+    setGalleryMenuOpen(false);
+    if (!galleryDeliveryId) {
+      setGalleryHighlights([]);
+      return undefined;
+    }
+    let active = true;
+    fetch(`/api/delivery-highlights?deliveryId=${encodeURIComponent(galleryDeliveryId)}`, {
+      credentials: 'same-origin',
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setGalleryHighlights(Array.isArray(data.highlights) ? data.highlights : []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [galleryDeliveryId]);
+
+  useEffect(() => {
+    if (!galleryMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (galleryMenuRef.current && !galleryMenuRef.current.contains(e.target)) {
+        setGalleryMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setGalleryMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [galleryMenuOpen]);
+
+  const handleSendToGallery = async (role) => {
+    if (!galleryDeliveryId || galleryUploading) return;
+    const targets = role === 'cover'
+      ? (activePhoto ? [activePhoto] : [])
+      : (selectedIds.size > 0
+        ? photos.filter((p) => selectedIds.has(p.id))
+        : (activePhoto ? [activePhoto] : []));
+    if (!targets.length) return;
+
+    const plan = planHighlightUploadBatch(targets, role, gallerySplit.peeks.length);
+    if (plan.role === 'peek' && plan.batch.length === 0) {
+      setGalleryMenuOpen(false);
+      showToast(`Sneak Peek is full (${MAX_SNEAK_PEEK_PHOTOS}/${MAX_SNEAK_PEEK_PHOTOS}). Manage in /db.`);
+      return;
+    }
+
+    setGalleryMenuOpen(false);
+    setError('');
+    setGalleryUploading({ role: plan.role, done: 0, total: plan.batch.length });
+
+    let uploadedCount = 0;
+    let failedCount = 0;
+    const preset = getHighlightCompressionPreset(plan.role);
+
+    try {
+      for (let i = 0; i < plan.batch.length; i += 1) {
+        const photo = plan.batch[i];
+        setGalleryUploading({ role: plan.role, done: i, total: plan.batch.length });
+        try {
+          const sourceBlob = await resolveSourceBlobForExport(photo, 'webp');
+          const renderedBlob = await renderEditedImageBlob(sourceBlob, photo.settings, {
+            format: 'webp',
+            quality: preset.quality,
+            maxEdge: preset.maxDim,
+          });
+
+          let width = photo.width || 0;
+          let height = photo.height || 0;
+          if (typeof createImageBitmap === 'function') {
+            const bmp = await createImageBitmap(renderedBlob);
+            width = bmp.width;
+            height = bmp.height;
+            bmp.close();
+          }
+
+          const outName = `${stripFileExtension(photo.name) || plan.role}.webp`;
+          const form = new FormData();
+          form.append('deliveryId', galleryDeliveryId);
+          form.append('role', plan.role);
+          form.append('filename', outName);
+          if (width > 0) form.append('width', String(width));
+          if (height > 0) form.append('height', String(height));
+          form.append('file', renderedBlob, outName);
+
+          const res = await fetch('/api/delivery-highlight-upload', {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: form,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.ok || !data.highlight) {
+            throw new Error(data?.error || `Upload failed (${res.status}).`);
+          }
+          uploadedCount += 1;
+          setGalleryHighlights((prev) => (
+            plan.role === 'cover'
+              ? [data.highlight, ...prev.filter((item) => item.role !== 'cover')]
+              : [...prev, data.highlight]
+          ));
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (uploadedCount > 0) {
+        notifyDbRefresh();
+      }
+
+      if (plan.role === 'cover') {
+        if (uploadedCount > 0) {
+          showToast('Cover photo updated on client gallery');
+        } else {
+          setError('Could not upload cover photo to gallery.');
+        }
+      } else if (failedCount > 0) {
+        showToast(`Sneak Peek: added ${uploadedCount}, failed ${failedCount}`);
+      } else if (plan.clipped) {
+        showToast(`Added ${uploadedCount} to Sneak Peek (capped at ${MAX_SNEAK_PEEK_PHOTOS})`);
+      } else {
+        showToast(`Added ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'} to Sneak Peek`);
+      }
+    } finally {
+      setGalleryUploading(null);
+    }
+  };
+
   const handleRunExport = async () => {
     const list = exportTargetPhotos;
     if (!list.length || exportState) return;
@@ -2636,6 +2783,64 @@ export function EditPage() {
                       ? '✓ Offline'
                       : '↓ Offline'}
                 </button>
+              )}
+              {galleryDeliveryId && photos.length > 0 && (
+                <div className="edit-gallery-menu-wrap" ref={galleryMenuRef}>
+                  <button
+                    type="button"
+                    className={`edit-btn edit-btn-ghost${gallerySplit.cover || gallerySplit.peeks.length ? ' is-gallery-set' : ''}`}
+                    onClick={() => setGalleryMenuOpen((v) => !v)}
+                    disabled={Boolean(galleryUploading || exportState)}
+                    title="Send current edited photo(s) directly to client gallery Cover or Sneak Peek"
+                  >
+                    {galleryUploading
+                      ? `Sending ${galleryUploading.done + 1}/${galleryUploading.total}…`
+                      : '✦ Gallery'}
+                  </button>
+                  {galleryMenuOpen ? (
+                    <div className="edit-gallery-popover" role="menu">
+                      <div className="edit-gallery-popover-head">
+                        <span>Client Gallery Highlights</span>
+                        <span className="edit-gallery-popover-badge">
+                          {gallerySplit.cover ? 'Cover ✓' : 'No Cover'} · {gallerySplit.peeks.length}/{MAX_SNEAK_PEEK_PHOTOS}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="edit-gallery-popover-btn"
+                        disabled={!activePhoto}
+                        onClick={() => handleSendToGallery('cover')}
+                      >
+                        <strong>{gallerySplit.cover ? 'Replace Cover Photo' : 'Set Active as Cover'}</strong>
+                        <span>1920px WebP · Hero banner on /g &amp; /s</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="edit-gallery-popover-btn"
+                        disabled={(!activePhoto && selectedIds.size === 0) || galleryRemainingPeeks <= 0}
+                        onClick={() => handleSendToGallery('peek')}
+                      >
+                        <strong>
+                          {galleryRemainingPeeks <= 0
+                            ? `Sneak Peek Full (${MAX_SNEAK_PEEK_PHOTOS}/${MAX_SNEAK_PEEK_PHOTOS})`
+                            : selectedIds.size > 0
+                              ? `Add ${selectedIds.size} Selected to Sneak Peek`
+                              : 'Add Active to Sneak Peek'}
+                        </strong>
+                        <span>
+                          {galleryRemainingPeeks <= 0
+                            ? 'Remove one in /db to add more'
+                            : `1600px WebP · ${galleryRemainingPeeks} ${galleryRemainingPeeks === 1 ? 'slot' : 'slots'} left`}
+                        </span>
+                      </button>
+                      <p className="edit-gallery-popover-foot">
+                        Renders live edits as WebP · Manage or remove anytime in /db
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
               )}
               <button
                 type="button"

@@ -137,3 +137,26 @@ export async function compressHighlightImage(file, role = 'peek') {
     if (typeof bitmap.close === 'function') bitmap.close();
   }
 }
+
+export function planHighlightUploadBatch(items = [], role = 'peek', existingPeekCount = 0) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const normalized = normalizeHighlightRole(role);
+  if (normalized === 'cover') {
+    const batch = list.length ? [list[0]] : [];
+    return {
+      role: 'cover',
+      batch,
+      clipped: false,
+      remainingPeeks: Math.max(0, MAX_SNEAK_PEEK_PHOTOS - Math.max(0, Number(existingPeekCount) || 0)),
+    };
+  }
+  const current = Math.max(0, Number(existingPeekCount) || 0);
+  const remaining = Math.max(0, MAX_SNEAK_PEEK_PHOTOS - current);
+  const batch = list.slice(0, remaining);
+  return {
+    role: 'peek',
+    batch,
+    clipped: list.length > remaining,
+    remainingPeeks: Math.max(0, remaining - batch.length),
+  };
+}
