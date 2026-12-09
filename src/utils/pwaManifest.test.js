@@ -42,6 +42,10 @@ test('copy-static.mjs includes all PWA shell files and sw.js excludes /api/', ()
   const sw = readFileSync(resolve(root, 'sw.js'), 'utf8');
   assert.equal(sw.includes("request.method !== 'GET'"), true, 'sw.js must skip non-GET requests');
   assert.equal(sw.includes("url.pathname.startsWith('/api/')"), true, 'sw.js must never cache /api/');
+  assert.equal(sw.includes("cache: 'no-cache'"), true, 'sw.js must bypass HTTP cache for HTML navigations');
+
+  const reg = readFileSync(resolve(root, 'pwa-register.js'), 'utf8');
+  assert.equal(reg.includes('vite:preloadError'), true, 'pwa-register.js must auto-recover on stale Vite chunks');
 });
 
 test('workspace HTML pages link manifest.webmanifest and pwa-register.js without touching /g, /t, or /mlbb', () => {

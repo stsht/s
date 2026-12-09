@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'starshots-shell-v1';
+const CACHE_VERSION = 'starshots-shell-v2';
 const OFFLINE_MEDIA_CACHE = 'starshots-edit-media-v1';
 const STATIC_ASSET_RE = /^\/(?:assets\/|favicon(?:-32)?\.png$|apple-touch-icon\.png$|icon-(?:512|maskable-512)\.png$|logo(?:-[a-z]+)*\.png$|animate\.(?:js|css)$|gate\.(?:js|css)$|pwa-register\.js$|manifest\.webmanifest$)/;
 const WORKSPACE_PAGE_RE = /^\/(?:db|edit|inv|l)(?:\/(?:index\.html)?)?$/;
@@ -18,6 +18,15 @@ self.addEventListener('activate', (event) => {
     await self.clients.claim();
   })());
 });
+
+function isCacheableStaticResponse(pathname, res) {
+  if (!res || !res.ok || res.type !== 'basic') return false;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (/\.(?:js|mjs|css)$/.test(pathname) && contentType.includes('text/html')) {
+    return false;
+  }
+  return true;
+}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -39,14 +48,15 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.startsWith('/api/')) return;
 
-  // Network-first for workspace HTML shells so deploys always stay fresh,
-  // with cache fallback if momentarily offline.
+  // Always bypass HTTP cache on HTML navigations so fresh deploys never serve
+  // stale HTML pointing to outdated hashed /assets/* bundles.
   if (request.mode === 'navigate' && WORKSPACE_PAGE_RE.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_VERSION);
       try {
-        const fresh = await fetch(request);
-        if (fresh && fresh.ok && fresh.type === 'basic') {
+        const fresh = await fetch(request, { cache: 'no-cache' });
+        const contentType = (fresh.headers.get('content-type') || '').toLowerCase();
+        if (fresh && fresh.ok && fresh.type === 'basic' && contentType.includes('text/html')) {
           cache.put(request, fresh.clone()).catch(() => {});
         }
         return fresh;
@@ -65,18 +75,20 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_VERSION);
       const cached = await cache.match(request);
-      if (cached && isHashedBundle) return cached;
+      if (cached && isHashedBundle && isCacheableStaticResponse(url.pathname, cached)) {
+        return cached;
+      }
 
       const networkPromise = fetch(request)
         .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
+          if (isCacheableStaticResponse(url.pathname, res)) {
             cache.put(request, res.clone()).catch(() => {});
           }
           return res;
         })
         .catch(() => null);
 
-      if (cached) {
+      if (cached && isCacheableStaticResponse(url.pathname, cached)) {
         event.waitUntil(networkPromise);
         return cached;
       }
