@@ -86,9 +86,10 @@ export function accessLogEventLabel(type = '', service = '') {
   // clicked" / "WeTransfer clicked" so the operator sees exactly
   // which delivery service the visitor opened. A plain link click
   // with no service falls back to "Link clicked".
-  if (cleanType === 'service_click' || cleanType === 'button_click') {
+  if (cleanType === 'service_click' || cleanType === 'button_click' || cleanType === 'guest_click') {
     const nice = serviceLabel ? serviceLabel.replace(/\b\w/g, (c) => c.toUpperCase()) : '';
-    return nice ? `${nice} clicked` : 'Link clicked';
+    const prefix = cleanType === 'guest_click' ? 'Guest · ' : '';
+    return nice ? `${prefix}${nice} clicked` : `${prefix}Link clicked`;
   }
   // Friendly action labels. Both the canonical event types written by
   // the worker (password_success / payment_qr_download / ...) and the
@@ -103,6 +104,7 @@ export function accessLogEventLabel(type = '', service = '') {
     admin_unlock: 'Admin Preview',
     admin_page_view: 'Admin Preview',
     page_view: 'Page Opened',
+    guest_page_view: 'Guest Opened',
     invoice_view: 'Invoice viewed',
     invoice_fullscreen: 'Opened Full Invoice',
     invoice_download: 'Downloaded Invoice',
@@ -372,8 +374,8 @@ export function formatAccessLogStamp(value = '') {
   return [formatAccessLogDay(value), formatAccessLogClock(value)].filter(Boolean).join(' ');
 }
 
-const ACCESS_OPEN_TYPES = new Set(['page_view', 'password_success', 'invoice_view', 'invoice_fullscreen']);
-const ACCESS_CLICK_TYPES = new Set(['service_click', 'button_click']);
+const ACCESS_OPEN_TYPES = new Set(['page_view', 'guest_page_view', 'password_success', 'invoice_view', 'invoice_fullscreen']);
+const ACCESS_CLICK_TYPES = new Set(['service_click', 'button_click', 'guest_click']);
 
 export function accessLogTimeValue(value) {
   const t = new Date(value || 0).getTime();

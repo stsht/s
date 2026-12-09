@@ -1273,3 +1273,78 @@ button.public-delivery-invoice{
   font-weight:600;
   color:rgba(246,248,255,.72);
 }
+
+/* Family & Guest Share button (inside /g) and Guest View badge (inside /s/<code) */
+.public-family-share{
+  margin:22px 0 0;
+  display:grid;
+  justify-items:center;
+  gap:6px;
+}
+.public-family-share-btn{
+  appearance:none;
+  width:100%;
+  min-height:46px;
+  padding:0 16px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  border:1px solid rgba(20,20,20,.10);
+  border-radius:16px;
+  background:#ffffff;
+  color:var(--ink);
+  font:inherit;
+  font-size:13.5px;
+  font-weight:600;
+  letter-spacing:-.01em;
+  cursor:pointer;
+  transition:background .15s ease,border-color .15s ease,transform .15s ease;
+}
+.public-family-share-btn:hover{
+  background:#f4f5f7;
+  border-color:rgba(20,20,20,.16);
+  transform:translateY(-1px);
+}
+.public-family-share-btn:active{
+  transform:translateY(0) scale(.995);
+}
+.public-family-share-btn svg{
+  width:16px;
+  height:16px;
+  flex:none;
+}
+.public-family-share-note{
+  font-size:11px;
+  font-weight:500;
+  color:var(--muted);
+  text-align:center;
+}
+.public-guest-badge{
+  display:inline-flex;
+  align-items:center;
+  height:24px;
+  padding:0 11px;
+  border-radius:999px;
+  background:#f4f5f7;
+  color:#596579;
+  font-size:10px;
+  font-weight:700;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+}
+@media(prefers-color-scheme:dark){
+  .public-family-share-btn{
+    background:#202228;
+    border-color:rgba(255,255,255,.10);
+    color:#f6f8ff;
+  }
+  .public-family-share-btn:hover{
+    background:#282a31;
+    border-color:rgba(255,255,255,.18);
+  }
+  .public-guest-badge{
+    background:#25272e;
+    color:#a1a1aa;
+  }
+}

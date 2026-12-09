@@ -363,3 +363,182 @@ test('delivery highlights endpoints enforce admin/gallery auth, nosniff, and iso
   assert.equal(workerSource.includes("prefix: 'cull/'"), true);
   assert.equal(workerSource.includes('deleteDeliveryHighlightsR2Prefix(env, id)'), true);
 });
+
+test('ss_guest_session allows read-only guest highlights & Drive links, is rejected by all sensitive endpoints, and revokes immediately when disabled/regenerated', async () => {
+  const ip = '198.51.100.17';
+  const GUEST_CODE = 'fam9k2m7p4x8';
+  let guestEnabled = true;
+  let activeGuestCode = GUEST_CODE;
+
+  const makeGuestDelivery = () => ({
+    ...PASSWORDED_DELIVERY,
+    guest_enabled: guestEnabled,
+    guest_code: activeGuestCode,
+  });
+
+  const envWithBucket = {
+    ...BASE_ENV,
+    PROOFING_BUCKET: {
+      async get(key) {
+        return {
+          body: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+          httpMetadata: { contentType: 'image/webp' },
+          key,
+        };
+      },
+    },
+  };
+
+  // Unauthenticated admin toggle must be 401
+  const unauthToggle = await worker.fetch(
+    makeReq('/api/db-guest-share', { method: 'POST', ip, body: { id: PASSWORDED_DELIVERY.id, enabled: true } }),
+    envWithBucket,
+    {},
+  );
+  assert.equal(unauthToggle.status, 401);
+
+  await withMockFetch(async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/delivery_access_logs') && method === 'POST') {
+      return new Response('', { status: 201 });
+    }
+    if (u.includes('/rest/v1/deliveries?')) {
+      const current = makeGuestDelivery();
+      if (u.includes('guest_code=eq.')) {
+        const match = current.guest_enabled && u.includes(`guest_code=eq.${current.guest_code}`);
+        return new Response(JSON.stringify(match ? [current] : []), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([current]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_links?')) {
+      return new Response(JSON.stringify([
+        {
+          id: 'lnk-1',
+          delivery_id: PASSWORDED_DELIVERY.id,
+          service: 'gd',
+          original_url: 'https://drive.google.com/drive/folders/demo-guest',
+          link_done: true,
+        },
+      ]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_highlights?')) {
+      return new Response(JSON.stringify([
+        {
+          id: 'hl-cover-1',
+          delivery_id: PASSWORDED_DELIVERY.id,
+          role: 'cover',
+          r2_key: `highlights/${PASSWORDED_DELIVERY.id}/cover.webp`,
+          filename: 'cover.webp',
+          sort_order: 0,
+          width: 1920,
+          height: 1280,
+          bytes: 210000,
+        },
+      ]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected Supabase fetch during guest test: ${method} ${u}`);
+  }, async () => {
+    // 1. Mint ss_guest_session via /api/guest-gallery
+    const guestRes = await worker.fetch(
+      makeReq(`/api/guest-gallery?code=${GUEST_CODE}`, { ip }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(guestRes.status, 200);
+    const guestCookie = String(guestRes.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(guestCookie.startsWith('ss_guest_session='));
+
+    const guestPayload = await guestRes.json();
+    assert.equal(guestPayload.ok, true);
+    assert.equal(guestPayload.guestMode, true);
+    assert.equal(guestPayload.invoice, undefined);
+    assert.equal(guestPayload.delivery?.shortCode, undefined);
+    assert.equal(guestPayload.delivery?.password, undefined);
+    assert.equal(guestPayload.highlights?.length, 1);
+    assert.match(guestPayload.highlights[0].imageUrl, /\/api\/public-highlight-image\?guestCode=/);
+
+    // 2. Allowed read-only guest operations succeed with ss_guest_session
+    const hlImgRes = await worker.fetch(
+      makeReq(`/api/public-highlight-image?guestCode=${GUEST_CODE}&id=hl-cover-1`, { ip, headers: { cookie: guestCookie } }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(hlImgRes.status, 200);
+    assert.equal(hlImgRes.headers.get('x-content-type-options'), 'nosniff');
+
+    const openLinkRes = await worker.fetch(
+      makeReq(`/api/open-link?deliveryId=${PASSWORDED_DELIVERY.id}&service=gd`, { ip, headers: { cookie: guestCookie } }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(openLinkRes.status, 302);
+    assert.equal(openLinkRes.headers.get('location'), 'https://drive.google.com/drive/folders/demo-guest');
+
+    // 3. ALL sensitive endpoints MUST reject ss_guest_session with 401
+    const slug = PASSWORDED_DELIVERY.short_code;
+    const headers = { cookie: guestCookie };
+    const sensitiveChecks = [
+      makeReq(`/api/public-invoice?slug=${slug}`, { ip, headers }),
+      makeReq(`/api/public-payment-proofs?slug=${slug}`, { ip, headers }),
+      makeReq(`/api/public-payment-proof-image?slug=${slug}&id=proof-1`, { ip, headers }),
+      makeReq('/api/public-payment-proof-delete', { method: 'POST', ip, headers, body: { slug, proofId: 'proof-1' } }),
+      makeReq('/api/payment-proof-submit', {
+        method: 'POST',
+        ip,
+        headers,
+        body: {
+          slug,
+          images: ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='],
+        },
+      }),
+      makeReq(`/api/public-print-photos?slug=${slug}`, { ip, headers }),
+      makeReq(`/api/public-print-image?slug=${slug}&id=print-1`, { ip, headers }),
+      makeReq('/api/public-print-toggle', { method: 'POST', ip, headers, body: { slug, photoId: 'print-1', selected: true } }),
+      makeReq('/api/public-print-submit', { method: 'POST', ip, headers, body: { slug } }),
+      makeReq('/api/public-print-extra-request', { method: 'POST', ip, headers, body: { slug } }),
+      makeReq(`/api/gallery-session-check?slug=${slug}`, { ip, headers }),
+    ];
+
+    for (const req of sensitiveChecks) {
+      const res = await worker.fetch(req, envWithBucket, {});
+      assert.equal(res.status, 401, `Expected 401 for guest cookie on ${req.method} ${new URL(req.url).pathname}, got ${res.status}`);
+    }
+
+    // 4. Regenerating or disabling guest link immediately revokes the existing ss_guest_session cookie
+    activeGuestCode = 'newcode99887';
+    const revokedHlRes = await worker.fetch(
+      makeReq(`/api/public-highlight-image?guestCode=${GUEST_CODE}&id=hl-cover-1`, { ip, headers }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(revokedHlRes.status, 404);
+
+    const revokedOpenRes = await worker.fetch(
+      makeReq(`/api/open-link?deliveryId=${PASSWORDED_DELIVERY.id}&service=gd`, { ip, headers }),
+      envWithBucket,
+      {},
+    );
+    assert.notEqual(revokedOpenRes.headers.get('location'), 'https://drive.google.com/drive/folders/demo-guest');
+
+    guestEnabled = false;
+    const disabledGuestRes = await worker.fetch(
+      makeReq(`/api/guest-gallery?code=${activeGuestCode}`, { ip }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(disabledGuestRes.status, 404);
+  });
+});

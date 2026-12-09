@@ -51,6 +51,9 @@ const ADMIN_SESSION_COOKIE = 'ss_admin_session';
 const ADMIN_SESSION_MS = 60 * 60 * 1000;
 const GALLERY_SESSION_COOKIE = 'ss_gallery_session';
 const GALLERY_SESSION_MS = 2 * 60 * 60 * 1000;
+const GUEST_SESSION_COOKIE = 'ss_guest_session';
+const GUEST_SESSION_MS = 24 * 60 * 60 * 1000;
+const GUEST_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const GALLERY_HASH_ALGO = 'pbkdf2_sha256';
 const GALLERY_HASH_ITERATIONS = 100000;
 const RATE_LIMITS = new Map();
@@ -433,6 +436,89 @@ async function readGallerySessionCookie(request, env, deliveryId) {
 async function verifyGallerySessionCookie(request, env, deliveryId) {
   const session = await readGallerySessionCookie(request, env, deliveryId);
   return session.valid;
+}
+
+function cleanGuestCode(value = '') {
+  const clean = String(value || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return clean.length >= 8 && clean.length <= 24 ? clean : '';
+}
+
+function generateGuestCode(length = 12) {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += GUEST_CODE_ALPHABET[bytes[i] % GUEST_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+async function createGuestSession(env, deliveryId, guestCode) {
+  const cleanId = String(deliveryId || '').trim();
+  const cleanCode = cleanGuestCode(guestCode);
+  if (!cleanId || !cleanCode) throw new Error('Cannot create a guest session without delivery ID and guest code.');
+  const expiresAt = Date.now() + GUEST_SESSION_MS;
+  const nonce = randomToken(12);
+  const payload = `g1.${cleanId}.${cleanCode}.${expiresAt}.${nonce}`;
+  const signature = await hmacSha256(getAdminPassword(env), payload);
+  const cookie = `${GUEST_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; Max-Age=${Math.floor(GUEST_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
+  return { cookie, expiresAt };
+}
+
+async function readGuestSessionCookie(request, env, expectedDeliveryId = '', expectedGuestCode = '') {
+  const token = getCookie(request, GUEST_SESSION_COOKIE);
+  const parts = token.split('.');
+  if (parts.length !== 6 || parts[0] !== 'g1') return { valid: false, deliveryId: '', guestCode: '', expiresAt: 0 };
+  const [, sessionDeliveryId, sessionGuestCode, expiresAtRaw, nonce, signature] = parts;
+  const expiresAt = Number(expiresAtRaw);
+  const now = Date.now();
+  const wantId = String(expectedDeliveryId || '').trim();
+  const wantCode = cleanGuestCode(expectedGuestCode);
+  if (
+    !sessionDeliveryId
+    || !cleanGuestCode(sessionGuestCode)
+    || (wantId && sessionDeliveryId !== wantId)
+    || (wantCode && sessionGuestCode !== wantCode)
+    || !Number.isSafeInteger(expiresAt)
+    || expiresAt <= now
+    || expiresAt - now > GUEST_SESSION_MS
+    || !nonce
+    || !signature
+  ) {
+    return { valid: false, deliveryId: '', guestCode: '', expiresAt: 0 };
+  }
+  const payload = `${parts[0]}.${sessionDeliveryId}.${sessionGuestCode}.${expiresAtRaw}.${nonce}`;
+  const expected = await hmacSha256(getAdminPassword(env), payload);
+  if (!safeEqual(signature, expected)) return { valid: false, deliveryId: '', guestCode: '', expiresAt: 0 };
+  return { valid: true, deliveryId: sessionDeliveryId, guestCode: sessionGuestCode, expiresAt };
+}
+
+async function verifyGuestSessionCookie(request, env, delivery) {
+  if (!delivery?.id || !delivery.guest_enabled) return false;
+  const activeCode = cleanGuestCode(delivery.guest_code);
+  if (!activeCode) return false;
+  const session = await readGuestSessionCookie(request, env, delivery.id, activeCode);
+  return session.valid;
+}
+
+async function verifyGuestSessionForDeliveryId(request, env, deliveryId) {
+  const session = await readGuestSessionCookie(request, env, deliveryId);
+  if (!session.valid) return false;
+  const delivery = await getDeliveryById(env, deliveryId).catch(() => null);
+  if (!delivery?.id || !delivery.guest_enabled) return false;
+  return cleanGuestCode(delivery.guest_code) === session.guestCode;
+}
+
+async function getDeliveryByGuestCode(env, code) {
+  const clean = cleanGuestCode(code);
+  if (!clean) return null;
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/deliveries?select=*&guest_code=eq.${encodeURIComponent(clean)}&guest_enabled=eq.true&limit=1`
+  ).catch(() => []);
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.id || !row.guest_enabled || cleanGuestCode(row.guest_code) !== clean) return null;
+  return row;
 }
 
 async function verifyAdminRequest(request, env) {
@@ -1222,6 +1308,7 @@ async function publicDeliveryPayload(env, delivery) {
     };
   });
   const lookupSlug = explicitShortCode(delivery) || delivery.base_slug || '';
+  const activeGuestCode = delivery.guest_enabled ? cleanGuestCode(delivery.guest_code) : '';
 
   return {
     delivery: {
@@ -1234,13 +1321,55 @@ async function publicDeliveryPayload(env, delivery) {
       eventDate: delivery.event_date || invoice?.event_date || '',
       hasEditingSession: Boolean(hasEditingSession),
       delivery_done: !!delivery.delivery_done,
-      deliveryDone: !!delivery.delivery_done
+      deliveryDone: !!delivery.delivery_done,
+      guestShare: activeGuestCode
+        ? { enabled: true, code: activeGuestCode, path: `/s/${activeGuestCode}` }
+        : { enabled: false, code: '', path: '' }
     },
     links,
     highlights: (Array.isArray(highlightRows) ? highlightRows : []).map((row) =>
       serializeDeliveryHighlight(row, lookupSlug, false)
     ),
     invoice: invoiceSummary(invoice)
+  };
+}
+
+async function guestDeliveryPayload(env, delivery, guestCode) {
+  const [rows, highlightRows] = await Promise.all([
+    getLinksByDeliveryId(env, delivery.id),
+    loadHighlightsForDelivery(env, delivery.id).catch(() => []),
+  ]);
+  const links = SERVICES.map((service) => {
+    const row = rows.find((item) => item.service === service.key);
+    const openUrl = row?.original_url
+      ? `/api/open-link?deliveryId=${encodeURIComponent(delivery.id)}&service=${encodeURIComponent(service.key)}`
+      : '';
+    return {
+      service: service.key,
+      label: service.label,
+      url: openUrl,
+      openUrl,
+      link_done: row ? !!row.link_done : false
+    };
+  });
+
+  // Strict guest-only read-only projection: zero invoice, zero prices,
+  // zero payment proofs, zero print selection, zero private shortCode.
+  return {
+    guestMode: true,
+    delivery: {
+      id: delivery.id,
+      title: delivery.title,
+      clientName: delivery.client_name,
+      folderName: delivery.folder_name,
+      eventDate: delivery.event_date || '',
+      delivery_done: !!delivery.delivery_done,
+      deliveryDone: !!delivery.delivery_done
+    },
+    links,
+    highlights: (Array.isArray(highlightRows) ? highlightRows : []).map((row) =>
+      serializeDeliveryHighlight(row, '', false, guestCode)
+    )
   };
 }
 
@@ -2206,7 +2335,8 @@ async function handleOpenLink(request, env) {
 
   const isAdmin = await verifyAdminSessionCookie(request, env);
   const isGalleryUnlocked = isAdmin || await verifyGallerySessionCookie(request, env, deliveryId);
-  if (!isGalleryUnlocked) {
+  const isGuestUnlocked = !isGalleryUnlocked && await verifyGuestSessionForDeliveryId(request, env, deliveryId);
+  if (!isGalleryUnlocked && !isGuestUnlocked) {
     const delivery = await getDeliveryById(env, deliveryId).catch(() => null);
     const shortCode = delivery ? (deliveryShortCode(delivery) || explicitShortCode(delivery)) : '';
     if (shortCode) {
@@ -2230,7 +2360,7 @@ async function handleOpenLink(request, env) {
   if (!target) return new Response('Link unavailable.', { status: 404 });
 
   if (!isAdmin) {
-    await insertLog(env, request, deliveryId, 'service_click', service);
+    await insertLog(env, request, deliveryId, isGuestUnlocked ? 'guest_click' : 'service_click', service);
   }
   return new Response(null, {
     status: 302,
@@ -2464,6 +2594,8 @@ async function handleDbSearch(request, env, ctx) {
       delivery_url: shortPath,
       short_code: shortCode,
       short_url: shortPath,
+      guest_code: cleanGuestCode(d.guest_code) || '',
+      guest_enabled: Boolean(d.guest_enabled),
       needs_secure_repair: !shortCode,
       gallery_code: galleryCodeFromSlug(d.base_slug),
       related_invoice: invoiceSummary(relatedByClientKey(d, latestInvoiceByClient)),
@@ -3601,10 +3733,13 @@ async function loadHighlightsForDelivery(env, deliveryId) {
   return Array.isArray(rows) ? rows : [];
 }
 
-function serializeDeliveryHighlight(row, slug = '', isAdmin = false) {
+function serializeDeliveryHighlight(row, slug = '', isAdmin = false, guestCode = '') {
+  const cleanGuest = cleanGuestCode(guestCode);
   const imageUrl = isAdmin
     ? `/api/delivery-highlight-image?id=${encodeURIComponent(row.id)}`
-    : `/api/public-highlight-image?slug=${encodeURIComponent(slug)}&id=${encodeURIComponent(row.id)}`;
+    : (cleanGuest
+      ? `/api/public-highlight-image?guestCode=${encodeURIComponent(cleanGuest)}&id=${encodeURIComponent(row.id)}`
+      : `/api/public-highlight-image?slug=${encodeURIComponent(slug)}&id=${encodeURIComponent(row.id)}`);
   return {
     id: String(row.id),
     role: String(row.role || 'peek') === 'cover' ? 'cover' : 'peek',
@@ -3786,13 +3921,23 @@ async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
 
     let allowedDeliveryId = null;
     if (isPublic) {
-      const slug = String(url.searchParams.get('slug') || '').trim();
-      const delivery = await getDeliveryByLookup(env, slug);
-      if (!delivery?.id) return new Response('Not found.', { status: 404 });
-      const authorized = await verifyAdminSessionCookie(request, env)
-        || await verifyGallerySessionCookie(request, env, delivery.id);
-      if (!authorized) return new Response('Unauthorized.', { status: 401 });
-      allowedDeliveryId = delivery.id;
+      const guestCode = cleanGuestCode(url.searchParams.get('guestCode') || '');
+      if (guestCode) {
+        const delivery = await getDeliveryByGuestCode(env, guestCode);
+        if (!delivery?.id) return new Response('Not found.', { status: 404 });
+        const authorized = await verifyAdminSessionCookie(request, env)
+          || await verifyGuestSessionCookie(request, env, delivery);
+        if (!authorized) return new Response('Unauthorized.', { status: 401 });
+        allowedDeliveryId = delivery.id;
+      } else {
+        const slug = String(url.searchParams.get('slug') || '').trim();
+        const delivery = await getDeliveryByLookup(env, slug);
+        if (!delivery?.id) return new Response('Not found.', { status: 404 });
+        const authorized = await verifyAdminSessionCookie(request, env)
+          || await verifyGallerySessionCookie(request, env, delivery.id);
+        if (!authorized) return new Response('Unauthorized.', { status: 401 });
+        allowedDeliveryId = delivery.id;
+      }
     } else {
       if (!(await verifyAdminSessionCookie(request, env))) return new Response('Unauthorized.', { status: 401 });
     }
@@ -3822,6 +3967,69 @@ async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
     });
   } catch (error) {
     return new Response(publicServerError('delivery-highlight-image', error, 'Could not load photo.'), { status: 500 });
+  }
+}
+
+async function handleGuestGalleryGet(request, env) {
+  const limited = enforceRateLimit(request, 'guest-gallery', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+  if (limited) return limited;
+  try {
+    const url = new URL(request.url);
+    const code = cleanGuestCode(url.searchParams.get('code') || '');
+    if (!code) return json({ error: 'This guest link is unavailable.' }, 404);
+    const delivery = await getDeliveryByGuestCode(env, code);
+    if (!delivery?.id) return json({ error: 'This guest link is unavailable or has been disabled.' }, 404);
+
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    if (!isAdmin) {
+      await insertLog(env, request, delivery.id, 'guest_page_view');
+    }
+    const { cookie } = await createGuestSession(env, delivery.id, code);
+    const payload = await guestDeliveryPayload(env, delivery, code);
+    return json({ ok: true, ...payload }, 200, { 'Set-Cookie': cookie });
+  } catch (error) {
+    return json({ error: publicServerError('guest-gallery', error, 'Could not load guest gallery.') }, 500);
+  }
+}
+
+async function handleAdminGuestShareUpdate(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const id = String(body.id || body.deliveryId || '').trim();
+    const regenerate = Boolean(body.regenerate);
+    if (!id) return json({ error: 'Missing delivery id.' }, 400);
+
+    const delivery = await getDeliveryById(env, id);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    let nextCode = cleanGuestCode(delivery.guest_code);
+    let nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : Boolean(delivery.guest_enabled);
+
+    if (regenerate) {
+      nextCode = generateGuestCode();
+      nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+    } else if (nextEnabled && !nextCode) {
+      nextCode = generateGuestCode();
+    }
+
+    await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(delivery.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        guest_code: nextCode || null,
+        guest_enabled: nextEnabled
+      })
+    });
+
+    return json({
+      ok: true,
+      guest_enabled: nextEnabled,
+      guest_code: nextCode || '',
+      guestPath: nextCode ? `/s/${nextCode}` : ''
+    });
+  } catch (error) {
+    return json({ error: publicServerError('db-guest-share', error, 'Could not update family share link.') }, 500);
   }
 }
 
@@ -7006,6 +7214,8 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-delete') return await handleAdminDeliveryHighlightDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-highlight-image') return await handleDeliveryHighlightImageGet(request, env, false);
       if (request.method === 'GET' && url.pathname === '/api/public-highlight-image') return await handleDeliveryHighlightImageGet(request, env, true);
+      if (request.method === 'GET' && url.pathname === '/api/guest-gallery') return await handleGuestGalleryGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/db-guest-share') return await handleAdminGuestShareUpdate(request, env);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);
@@ -7043,6 +7253,22 @@ export default {
 	      if (request.method === 'POST' && url.pathname === '/api/db-clear-logs') return await handleDbClearLogs(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-repair-delivery') return await handleDbRepairDelivery(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-update-delivery') return await handleDbUpdateDelivery(request, env);
+
+      const guestShareMatch = url.pathname.match(/^\/s\/([a-z0-9]{8,24})\/?$/i);
+      if (request.method === 'GET' && guestShareMatch) {
+        const limited = enforceRateLimit(request, 'guest-alias', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+        if (limited) return limited;
+        const guestCode = cleanGuestCode(guestShareMatch[1]);
+        const delivery = guestCode ? await getDeliveryByGuestCode(env, guestCode) : null;
+        if (delivery) {
+          const assetUrl = new URL(request.url);
+          assetUrl.pathname = '/g/';
+          return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+        }
+        return withFreshHtmlHeaders(
+          new Response(notFoundPage(url.pathname), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+        );
+      }
 
       const shortAliasMatch = url.pathname.match(/^\/([a-z0-9]{7}|[a-z0-9]{12})\/?$/i);
       if (request.method === 'GET' && shortAliasMatch) {
