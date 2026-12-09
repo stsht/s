@@ -776,3 +776,216 @@ button.public-delivery-invoice{
     color:#f6f8ff;
   }
 }
+
+/* Live Progress Tracker & WIB Event Countdown (.public-progress) */
+.public-progress{
+  margin:clamp(16px,2.6vw,22px) 0 0;
+  padding:14px 16px;
+  border-radius:18px;
+  background:#f5f5f4;
+  display:grid;
+  gap:12px;
+}
+.public-progress-head{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+}
+.public-progress-summary{
+  font-size:12px;
+  font-weight:600;
+  color:var(--ink);
+  letter-spacing:-.01em;
+  text-align:center;
+}
+.public-progress-steps{
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:grid;
+  grid-template-columns:repeat(var(--step-count,4),minmax(0,1fr));
+  align-items:start;
+}
+.public-progress-step{
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+.public-progress-step:not(:first-child)::before{
+  content:'';
+  position:absolute;
+  top:5px;
+  right:50%;
+  width:100%;
+  height:1.5px;
+  background:rgba(20,20,20,.12);
+  z-index:0;
+}
+.public-progress-step.is-done:not(:first-child)::before,
+.public-progress-step.is-active:not(:first-child)::before{
+  background:rgba(20,20,20,.45);
+}
+.public-progress-dot{
+  position:relative;
+  z-index:1;
+  width:11px;
+  height:11px;
+  border-radius:999px;
+  background:#e5e5e4;
+  border:2px solid #f5f5f4;
+  box-sizing:content-box;
+  transition:background .18s ease,box-shadow .18s ease;
+}
+.public-progress-step.is-done .public-progress-dot{
+  background:#1f1a17;
+}
+.public-progress-step.is-active .public-progress-dot{
+  background:#1f1a17;
+  box-shadow:0 0 0 3px rgba(31,26,23,.14);
+}
+.public-progress-label{
+  font-size:10px;
+  font-weight:600;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:#858585;
+  text-align:center;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  max-width:100%;
+}
+.public-progress-step.is-done .public-progress-label{
+  color:#52525b;
+}
+.public-progress-step.is-active .public-progress-label{
+  color:var(--ink);
+  font-weight:700;
+}
+.public-countdown-bar{
+  padding-top:11px;
+  border-top:1px solid rgba(20,20,20,.075);
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.public-countdown-meta{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+  flex-wrap:wrap;
+}
+.public-countdown-pill{
+  font-size:12px;
+  font-weight:650;
+  color:var(--ink);
+  letter-spacing:-.01em;
+}
+.public-countdown-date{
+  font-size:11px;
+  font-weight:500;
+  color:var(--muted);
+}
+.public-calendar-btn{
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  height:32px;
+  padding:0 12px;
+  border:1px solid rgba(20,20,20,.10);
+  border-radius:10px;
+  background:#ffffff;
+  color:var(--ink);
+  font:inherit;
+  font-size:11.5px;
+  font-weight:600;
+  letter-spacing:-.01em;
+  cursor:pointer;
+  transition:background .15s ease,border-color .15s ease,transform .15s ease;
+}
+.public-calendar-btn:hover{
+  background:#eceef2;
+  border-color:rgba(20,20,20,.16);
+  transform:translateY(-1px);
+}
+.public-calendar-btn:active{
+  transform:translateY(0);
+}
+.public-calendar-icon{
+  width:14px;
+  height:14px;
+  flex-shrink:0;
+}
+@media(prefers-color-scheme:dark){
+  .public-progress{
+    background:#202228;
+  }
+  .public-progress-step:not(:first-child)::before{
+    background:rgba(255,255,255,.12);
+  }
+  .public-progress-step.is-done:not(:first-child)::before,
+  .public-progress-step.is-active:not(:first-child)::before{
+    background:rgba(246,248,255,.48);
+  }
+  .public-progress-dot{
+    background:#383b45;
+    border-color:#202228;
+  }
+  .public-progress-step.is-done .public-progress-dot{
+    background:#f4f4f5;
+  }
+  .public-progress-step.is-active .public-progress-dot{
+    background:#f4f4f5;
+    box-shadow:0 0 0 3px rgba(244,244,245,.18);
+  }
+  .public-progress-label{
+    color:#7c8290;
+  }
+  .public-progress-step.is-done .public-progress-label{
+    color:#b5bac6;
+  }
+  .public-progress-step.is-active .public-progress-label{
+    color:#f6f8ff;
+  }
+  .public-countdown-bar{
+    border-top-color:rgba(255,255,255,.08);
+  }
+  .public-calendar-btn{
+    background:#292c34;
+    border-color:rgba(255,255,255,.10);
+    color:#f4f6fa;
+  }
+  .public-calendar-btn:hover{
+    background:#333741;
+    border-color:rgba(255,255,255,.16);
+  }
+}
+@media(max-width:440px){
+  .public-progress{
+    padding:13px 12px;
+  }
+  .public-progress-label{
+    font-size:9.5px;
+    letter-spacing:.02em;
+  }
+  .public-countdown-bar{
+    flex-direction:column;
+    align-items:stretch;
+  }
+  .public-countdown-meta{
+    justify-content:center;
+  }
+  .public-calendar-btn{
+    justify-content:center;
+    width:100%;
+    height:34px;
+  }
+}

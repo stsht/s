@@ -95,6 +95,48 @@
       .portal-btn:hover { opacity: 1; background: #353a44; }
     }
     .portal-error { margin: 10px 0 0; min-height: 18px; font-size: .76rem; font-weight: 500; color: var(--danger); text-align: left; }
+    .portal-recent {
+      margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb,var(--line) 70%,transparent);
+      text-align: left;
+    }
+    .portal-recent[hidden] { display: none; }
+    .portal-recent-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+    }
+    .portal-recent-title {
+      margin: 0; font-size: .64rem; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
+    }
+    .portal-recent-clear {
+      appearance: none; border: 0; padding: 2px 4px; background: transparent; color: var(--muted);
+      font: 500 .7rem/1 var(--font); cursor: pointer; transition: color 140ms ease;
+    }
+    .portal-recent-clear:hover { color: var(--ink); }
+    .portal-recent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .portal-recent-item {
+      display: flex; align-items: center; gap: 6px; border-radius: 10px;
+      border: 1px solid color-mix(in srgb,var(--line) 78%,transparent);
+      background: var(--field); transition: border-color 140ms ease,background 140ms ease;
+    }
+    .portal-recent-item:hover { border-color: var(--line-strong); }
+    .portal-recent-link {
+      flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 6px 9px 12px; color: var(--ink); text-decoration: none;
+    }
+    .portal-recent-label {
+      min-width: 0; font-size: .8rem; font-weight: 550; letter-spacing: -.01em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .portal-recent-code {
+      flex: 0 0 auto; font-size: .68rem; font-weight: 500; color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .portal-recent-remove {
+      flex: 0 0 auto; appearance: none; width: 28px; height: 28px; margin-right: 4px;
+      border: 0; border-radius: 7px; background: transparent; color: var(--muted);
+      font: 500 1rem/1 var(--font); cursor: pointer; display: inline-grid; place-items: center;
+      transition: color 140ms ease,background 140ms ease;
+    }
+    .portal-recent-remove:hover { color: var(--ink); background: color-mix(in srgb,var(--line) 65%,transparent); }
     .portal-footer {
       margin-top: 22px; padding-top: 18px; border-top: 1px solid color-mix(in srgb,var(--line) 75%,transparent);
       display: flex; align-items: center; justify-content: center; gap: 12px; font-size: .78rem; color: var(--muted);
@@ -127,6 +169,7 @@
       <button class="portal-btn" type="submit">Open</button>
     </form>
     <p class="portal-error" id="portal-error" role="alert" aria-live="polite"></p>
+    <section class="portal-recent" id="portal-recent" hidden aria-label="Recently opened galleries"></section>
     <footer class="portal-footer">
       <a class="portal-ig" href="https://instagram.com/starshots.id" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -138,9 +181,12 @@
   </main>
   <script>
     (function () {
+      var RECENT_KEY = 'ss_recent_galleries_v1';
+      var MAX_RECENT = 5;
       var form = document.getElementById('portal-form');
       var input = document.getElementById('portal-code');
       var error = document.getElementById('portal-error');
+      var recentSection = document.getElementById('portal-recent');
       if (!form || !input) return;
       function extractCode(raw) {
         var val = String(raw || '').trim();
@@ -150,6 +196,108 @@
         var clean = val.toLowerCase().replace(/[^a-z0-9]/g, '');
         return (clean.length === 7 || clean.length === 12) ? clean : '';
       }
+      function readRecent() {
+        try {
+          var raw = window.localStorage.getItem(RECENT_KEY);
+          if (!raw) return [];
+          var parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) return [];
+          var seen = {};
+          var out = [];
+          for (var i = 0; i < parsed.length; i += 1) {
+            var entry = parsed[i];
+            if (!entry || typeof entry !== 'object') continue;
+            var code = String(entry.code || '').trim().toLowerCase();
+            if (!(/^[a-z0-9]{12}$/.test(code) || /^[a-z0-9]{7}$/.test(code))) continue;
+            if (seen[code]) continue;
+            seen[code] = true;
+            var label = String(entry.label || '').replace(/\s+/g, ' ').trim().slice(0, 90) || code;
+            var openedAt = Number(entry.openedAt) || 0;
+            out.push({ code: code, label: label, openedAt: openedAt });
+          }
+          out.sort(function (a, b) { return b.openedAt - a.openedAt; });
+          return out.slice(0, MAX_RECENT);
+        } catch (e) {
+          return [];
+        }
+      }
+      function writeRecent(items) {
+        try {
+          if (!items.length) {
+            window.localStorage.removeItem(RECENT_KEY);
+          } else {
+            window.localStorage.setItem(RECENT_KEY, JSON.stringify(items));
+          }
+        } catch (e) { /* ignore storage errors */ }
+      }
+      function renderRecent() {
+        if (!recentSection) return;
+        var items = readRecent();
+        while (recentSection.firstChild) recentSection.removeChild(recentSection.firstChild);
+        if (!items.length) {
+          recentSection.hidden = true;
+          return;
+        }
+        var head = document.createElement('div');
+        head.className = 'portal-recent-head';
+        var title = document.createElement('p');
+        title.className = 'portal-recent-title';
+        title.textContent = 'Recently Opened';
+        head.appendChild(title);
+        if (items.length > 1) {
+          var clearBtn = document.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.className = 'portal-recent-clear';
+          clearBtn.textContent = 'Clear';
+          clearBtn.addEventListener('click', function () {
+            writeRecent([]);
+            renderRecent();
+          });
+          head.appendChild(clearBtn);
+        }
+        recentSection.appendChild(head);
+
+        var list = document.createElement('ul');
+        list.className = 'portal-recent-list';
+        for (var i = 0; i < items.length; i += 1) {
+          (function (item) {
+            var li = document.createElement('li');
+            li.className = 'portal-recent-item';
+
+            var link = document.createElement('a');
+            link.className = 'portal-recent-link';
+            link.href = '/' + encodeURIComponent(item.code);
+
+            var labelSpan = document.createElement('span');
+            labelSpan.className = 'portal-recent-label';
+            labelSpan.textContent = item.label;
+            link.appendChild(labelSpan);
+
+            var codeSpan = document.createElement('span');
+            codeSpan.className = 'portal-recent-code';
+            codeSpan.textContent = item.code;
+            link.appendChild(codeSpan);
+
+            var removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'portal-recent-remove';
+            removeBtn.setAttribute('aria-label', 'Remove ' + item.label);
+            removeBtn.textContent = '\u00d7';
+            removeBtn.addEventListener('click', function () {
+              var next = readRecent().filter(function (entry) { return entry.code !== item.code; });
+              writeRecent(next);
+              renderRecent();
+            });
+
+            li.appendChild(link);
+            li.appendChild(removeBtn);
+            list.appendChild(li);
+          })(items[i]);
+        }
+        recentSection.appendChild(list);
+        recentSection.hidden = false;
+      }
+      renderRecent();
       input.addEventListener('input', function () { if (error && error.textContent) error.textContent = ''; });
       form.addEventListener('submit', function (event) {
         event.preventDefault();

@@ -1172,8 +1172,41 @@ async function getLinksByDeliveryId(env, deliveryId) {
   return Array.isArray(rows) ? rows : [];
 }
 
+async function hasEditingSessionForDelivery(env, delivery = {}) {
+  const deliveryId = String(delivery?.id || '').trim();
+  if (!deliveryId) return false;
+  try {
+    const byDelivery = await supabaseFetch(
+      env,
+      `/rest/v1/cull_sessions?select=id&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=1`
+    );
+    if (Array.isArray(byDelivery) && byDelivery.length > 0) return true;
+  } catch {
+    return false;
+  }
+  const eventKey = String(delivery?.event_key || '').trim();
+  if (!eventKey) return false;
+  try {
+    const sessionId = String(delivery?.session_id || '').trim();
+    const sessionFilter = sessionId
+      ? `&booking_session_id=eq.${encodeURIComponent(sessionId)}`
+      : '&booking_session_id=is.null';
+    const byEvent = await supabaseFetch(
+      env,
+      `/rest/v1/cull_sessions?select=id&event_key=eq.${encodeURIComponent(eventKey)}${sessionFilter}&limit=1`
+    );
+    return Array.isArray(byEvent) && byEvent.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function publicDeliveryPayload(env, delivery) {
-  const rows = await getLinksByDeliveryId(env, delivery.id);
+  const [rows, invoice, hasEditingSession] = await Promise.all([
+    getLinksByDeliveryId(env, delivery.id),
+    findInvoiceForDelivery(env, delivery).catch(() => null),
+    hasEditingSessionForDelivery(env, delivery).catch(() => false),
+  ]);
   const links = SERVICES.map((service) => {
     const row = rows.find((item) => item.service === service.key);
     const openUrl = row?.original_url
@@ -1188,16 +1221,16 @@ async function publicDeliveryPayload(env, delivery) {
     };
   });
 
-  const invoice = await findInvoiceForDelivery(env, delivery).catch(() => null);
-
   return {
     delivery: {
       id: delivery.id,
+      shortCode: explicitShortCode(delivery) || '',
       title: delivery.title,
       clientName: delivery.client_name,
       folderName: delivery.folder_name,
       baseSlug: delivery.base_slug,
-      eventDate: delivery.event_date || '',
+      eventDate: delivery.event_date || invoice?.event_date || '',
+      hasEditingSession: Boolean(hasEditingSession),
       delivery_done: !!delivery.delivery_done,
       deliveryDone: !!delivery.delivery_done
     },
