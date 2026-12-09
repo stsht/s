@@ -2,7 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import { GlobalBackground } from '../../components/GlobalBackground.jsx';
 import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
+import { HighlightLightbox } from '../../components/HighlightLightbox.jsx';
 import { buildExtraPhotosWhatsAppUrl } from '../../utils/printSelection.js';
+import {
+  buildLightboxHighlightList,
+  splitHighlights,
+} from '../../utils/highlights.js';
 import {
   buildGalleryProgress,
   downloadEventCalendarIcs,
@@ -490,6 +495,16 @@ function GalleryLinks({ payload }) {
   const [printPhotos, setPrintPhotos] = useState([]);
   const [printLimit, setPrintLimit] = useState(null);
   const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
+  const [highlightLightboxIndex, setHighlightLightboxIndex] = useState(-1);
+
+  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(
+    () => splitHighlights(payload?.highlights || []),
+    [payload?.highlights],
+  );
+  const lightboxHighlights = useMemo(
+    () => buildLightboxHighlightList(payload?.highlights || []),
+    [payload?.highlights],
+  );
 
   useEffect(() => {
     if (!slug) return undefined;
@@ -1247,6 +1262,22 @@ function GalleryLinks({ payload }) {
           {folderLabel ? <p className="public-delivery-folder">{folderLabel}</p> : null}
         </header>
         <div className="public-delivery-divider" role="presentation" />
+        {coverHighlight ? (
+          <button
+            type="button"
+            className="public-cover-hero"
+            onClick={() => setHighlightLightboxIndex(0)}
+            aria-label="Open cover photo"
+          >
+            <img
+              src={coverHighlight.imageUrl}
+              alt={folderLabel ? `${folderLabel} cover` : 'Editorial cover photo'}
+              className="public-cover-hero-img"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </button>
+        ) : null}
         <h1 ref={greetingHeadingRef} className="public-delivery-greeting">
           {displayClientName ? (
             <>
@@ -1291,6 +1322,35 @@ function GalleryLinks({ payload }) {
             </div>
           ) : null}
         </section>
+
+        {peekHighlights.length ? (
+          <section className="public-sneak-peek" aria-label="Sneak peek highlights">
+            <div className="public-sneak-peek-head">
+              <span className="public-sneak-peek-kicker">Sneak Peek</span>
+              <span className="public-sneak-peek-count">
+                {peekHighlights.length} {peekHighlights.length === 1 ? 'Highlight' : 'Highlights'}
+              </span>
+            </div>
+            <div className="public-sneak-peek-grid" data-count={peekHighlights.length}>
+              {peekHighlights.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="public-sneak-peek-tile"
+                  onClick={() => setHighlightLightboxIndex((coverHighlight ? 1 : 0) + idx)}
+                  aria-label={`View sneak peek ${idx + 1}`}
+                >
+                  <img
+                    src={item.imageUrl}
+                    alt={`Sneak peek ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         {payload?.invoice ? (
           <a
@@ -1614,6 +1674,15 @@ function GalleryLinks({ payload }) {
         setSubmittedAt={setPrintSubmittedAt}
         extraPhotosUrl={extraPhotosWhatsAppUrl}
         onRequestExtraPhotos={notifyExtraPhotosRequest}
+      />
+
+      <HighlightLightbox
+        open={highlightLightboxIndex >= 0}
+        items={lightboxHighlights}
+        index={Math.max(0, highlightLightboxIndex)}
+        onIndexChange={setHighlightLightboxIndex}
+        onClose={() => setHighlightLightboxIndex(-1)}
+        folderLabel={folderLabel || displayClientName}
       />
 
       {/* Fullscreen Zoomable Invoice / Receipt Preview Modal */}

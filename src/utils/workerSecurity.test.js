@@ -265,3 +265,101 @@ test('static security guards: no plaintext fallback, no dead gate/homepage, and 
   assert.equal(recordRow.includes('receiptOcr.js'), true, 'RecordRow.jsx must use receiptOcr.js');
   assert.equal(proofInject.includes('receiptOcr.js'), true, 'payment-proof-inject.js must use receiptOcr.js');
 });
+
+test('delivery highlights endpoints enforce admin/gallery auth, nosniff, and isolated highlights/ R2 prefix', async () => {
+  const ip = '198.51.100.16';
+  const envWithBucket = {
+    ...BASE_ENV,
+    PROOFING_BUCKET: {
+      async get(key) {
+        return {
+          body: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+          httpMetadata: { contentType: 'image/webp' },
+          key,
+        };
+      },
+    },
+  };
+
+  // Unauthenticated admin highlight endpoints must return 401
+  const unauthList = await worker.fetch(makeReq('/api/delivery-highlights?deliveryId=del-1', { ip }), envWithBucket, {});
+  assert.equal(unauthList.status, 401);
+  const unauthUpload = await worker.fetch(makeReq('/api/delivery-highlight-upload', { method: 'POST', ip }), envWithBucket, {});
+  assert.equal(unauthUpload.status, 401);
+  const unauthDelete = await worker.fetch(makeReq('/api/delivery-highlight-delete', { method: 'POST', ip, body: { deliveryId: 'del-1', id: 'h-1' } }), envWithBucket, {});
+  assert.equal(unauthDelete.status, 401);
+  const unauthImg = await worker.fetch(makeReq('/api/delivery-highlight-image?id=h-1', { ip }), envWithBucket, {});
+  assert.equal(unauthImg.status, 401);
+
+  // Public highlight image rejects unauthenticated visitor (401) and rejects non-highlights/ key (404)
+  await withMockFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/deliveries?')) {
+      return new Response(JSON.stringify([PASSWORDED_DELIVERY]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_highlights?')) {
+      if (u.includes('id=eq.h-foreign')) {
+        return new Response(JSON.stringify([{ id: 'h-foreign', delivery_id: 'other-delivery', r2_key: 'highlights/other-delivery/x.webp' }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes('id=eq.h-badprefix')) {
+        return new Response(JSON.stringify([{ id: 'h-badprefix', delivery_id: PASSWORDED_DELIVERY.id, r2_key: 'cull/s1/x.webp' }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([{ id: 'h-ok', delivery_id: PASSWORDED_DELIVERY.id, r2_key: `highlights/${PASSWORDED_DELIVERY.id}/cover.webp` }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }, async () => {
+    const unauthPublic = await worker.fetch(
+      makeReq(`/api/public-highlight-image?slug=${PASSWORDED_DELIVERY.short_code}&id=h-ok`, { ip }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(unauthPublic.status, 401);
+
+    // Obtain admin session cookie to verify cross-delivery & prefix guards + nosniff
+    const adminRes = await worker.fetch(
+      makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+      envWithBucket,
+      {},
+    );
+    const cookiePair = String(adminRes.headers.get('set-cookie') || '').split(';')[0];
+
+    const foreignRes = await worker.fetch(
+      makeReq(`/api/public-highlight-image?slug=${PASSWORDED_DELIVERY.short_code}&id=h-foreign`, { ip, headers: { cookie: cookiePair } }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(foreignRes.status, 404);
+
+    const badPrefixRes = await worker.fetch(
+      makeReq(`/api/public-highlight-image?slug=${PASSWORDED_DELIVERY.short_code}&id=h-badprefix`, { ip, headers: { cookie: cookiePair } }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(badPrefixRes.status, 404);
+
+    const okRes = await worker.fetch(
+      makeReq(`/api/public-highlight-image?slug=${PASSWORDED_DELIVERY.short_code}&id=h-ok`, { ip, headers: { cookie: cookiePair } }),
+      envWithBucket,
+      {},
+    );
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('x-content-type-options'), 'nosniff');
+  });
+
+  // Static isolation guard: cull cleanup only lists 'cull/' and never touches 'highlights/'
+  const workerSource = readFileSync(resolve(process.cwd(), '_worker.js'), 'utf8');
+  assert.equal(workerSource.includes("prefix: 'cull/'"), true);
+  assert.equal(workerSource.includes('deleteDeliveryHighlightsR2Prefix(env, id)'), true);
+});

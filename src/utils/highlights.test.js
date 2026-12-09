@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildHighlightDownloadFilename,
+  buildLightboxHighlightList,
+  COVER_MAX_DIM,
+  formatHighlightBytes,
+  getHighlightCompressionPreset,
+  MAX_SNEAK_PEEK_PHOTOS,
+  PEEK_MAX_DIM,
+  splitHighlights,
+} from './highlights.js';
+
+test('getHighlightCompressionPreset uses 1920px for cover and 1600px for peek', () => {
+  const cover = getHighlightCompressionPreset('cover');
+  const peek = getHighlightCompressionPreset('peek');
+  assert.equal(cover.role, 'cover');
+  assert.equal(cover.maxDim, COVER_MAX_DIM);
+  assert.equal(cover.maxDim, 1920);
+  assert.equal(peek.role, 'peek');
+  assert.equal(peek.maxDim, PEEK_MAX_DIM);
+  assert.equal(peek.maxDim, 1600);
+});
+
+test('splitHighlights separates cover and sorts/caps sneak peeks to max 6', () => {
+  const items = [
+    { id: 'p3', role: 'peek', sort_order: 3, filename: '3.webp', imageUrl: '/p3' },
+    { id: 'c1', role: 'cover', sort_order: 0, filename: 'cover.webp', imageUrl: '/c1' },
+    { id: 'p1', role: 'peek', sort_order: 1, filename: '1.webp', imageUrl: '/p1' },
+    { id: 'p2', role: 'peek', sort_order: 2, filename: '2.webp', imageUrl: '/p2' },
+    { id: 'p4', role: 'peek', sort_order: 4, filename: '4.webp', imageUrl: '/p4' },
+    { id: 'p5', role: 'peek', sort_order: 5, filename: '5.webp', imageUrl: '/p5' },
+    { id: 'p6', role: 'peek', sort_order: 6, filename: '6.webp', imageUrl: '/p6' },
+    { id: 'p7', role: 'peek', sort_order: 7, filename: '7.webp', imageUrl: '/p7' },
+  ];
+  const { cover, peeks } = splitHighlights(items);
+  assert.equal(cover?.id, 'c1');
+  assert.equal(peeks.length, MAX_SNEAK_PEEK_PHOTOS);
+  assert.deepEqual(peeks.map((p) => p.id), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
+
+  const lightboxList = buildLightboxHighlightList(items);
+  assert.equal(lightboxList.length, 7);
+  assert.equal(lightboxList[0].id, 'c1');
+  assert.equal(lightboxList[1].id, 'p1');
+});
+
+test('buildHighlightDownloadFilename creates clean IG-ready filenames', () => {
+  assert.equal(
+    buildHighlightDownloadFilename({ role: 'cover', filename: 'hero.webp' }, '2026.12.05 - Lyora & Kevin', 0),
+    'StarShots-2026-12-05-Lyora-Kevin-cover.webp',
+  );
+  assert.equal(
+    buildHighlightDownloadFilename({ role: 'peek', filename: 'shot.jpg' }, 'Lyora Wedding', 2),
+    'StarShots-Lyora-Wedding-highlight-03.jpg',
+  );
+  assert.equal(
+    buildHighlightDownloadFilename({ role: 'peek', filename: 'DSC_0412.webp' }, '', 0),
+    'DSC_0412.webp',
+  );
+});
+
+test('formatHighlightBytes formats KB and MB cleanly', () => {
+  assert.equal(formatHighlightBytes(0), '');
+  assert.equal(formatHighlightBytes(245760), '240 KB');
+  assert.equal(formatHighlightBytes(1572864), '1.5 MB');
+});
