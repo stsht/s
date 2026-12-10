@@ -1385,15 +1385,9 @@ function GalleryLinks({ payload }) {
           aria-label="Delivery progress"
         >
           <div className="public-progress-head">
-            <span className="public-progress-status">
-              <span
-                className={`public-progress-pulse${progress.steps.every((s) => s.state === 'done') ? ' is-done' : ''}`}
-                aria-hidden="true"
-              />
-              <span className="public-progress-summary">{progress.summary}</span>
-            </span>
+            <span className="public-progress-summary">{progress.summary}</span>
             <span className="public-progress-badge">
-              {progress.steps.every((s) => s.state === 'done') ? 'Ready' : 'Live'}
+              {progress.steps.every((s) => s.state === 'done') ? 'Ready' : 'In Progress'}
             </span>
           </div>
           <ol className="public-progress-steps" style={{ '--step-count': progress.steps.length }}>
@@ -1745,17 +1739,17 @@ function GalleryLinks({ payload }) {
                 </button>
               </div>
               <div className="public-privacy-section">
-                <div className="public-privacy-row">
-                  <div className="public-privacy-info">
-                    <strong>Private Access Key</strong>
-                    <span>Change the passcode used to unlock this full gallery.</span>
-                  </div>
+                <div className="public-privacy-info">
+                  <strong>Private Access Key</strong>
+                  <span>Change the passcode used to unlock this full gallery.</span>
+                </div>
+                <div className="public-privacy-actions">
                   <button
                     type="button"
                     className="public-pwd-btn is-ghost"
                     onClick={() => setPrivacyView('key')}
                   >
-                    Change Key
+                    Change Access Key
                   </button>
                 </div>
               </div>
