@@ -778,26 +778,82 @@ button.public-delivery-invoice{
 }
 
 /* Live Progress Tracker & WIB Event Countdown (.public-progress) */
+@keyframes ssProgressShimmer{
+  0%{transform:translateX(-100%)}
+  100%{transform:translateX(200%)}
+}
+@keyframes ssPulseDot{
+  0%,100%{transform:scale(1);opacity:1}
+  50%{transform:scale(1.35);opacity:.65}
+}
+@keyframes ssEditorialReveal{
+  from{opacity:0;transform:translateY(10px);filter:blur(4px)}
+  to{opacity:1;transform:translateY(0);filter:blur(0)}
+}
+@keyframes ssKenBurns{
+  0%{transform:scale(1) translate3d(0,0,0)}
+  100%{transform:scale(1.045) translate3d(0,-1%,0)}
+}
+@keyframes ssSlideFadeIn{
+  from{opacity:0;transform:scale(.988)}
+  to{opacity:1;transform:scale(1)}
+}
+.public-delivery-card{
+  animation:ssEditorialReveal .52s cubic-bezier(.16,1,.3,1) both;
+}
 .public-progress{
   margin:clamp(16px,2.6vw,22px) 0 0;
   padding:14px 16px;
-  border-radius:18px;
-  background:#f5f5f4;
+  border-radius:16px;
+  background:rgba(20,20,20,.035);
+  border:1px solid rgba(20,20,20,.07);
   display:grid;
-  gap:12px;
+  gap:11px;
 }
 .public-progress-head{
   display:flex;
   align-items:center;
-  justify-content:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.public-progress-status{
+  display:inline-flex;
+  align-items:center;
   gap:8px;
+  min-width:0;
+}
+.public-progress-pulse{
+  width:7px;
+  height:7px;
+  flex:none;
+  border-radius:999px;
+  background:#1f1a17;
+  animation:ssPulseDot 2.1s ease-in-out infinite;
+}
+.public-progress-pulse.is-done{
+  background:#16a34a;
+  animation:none;
 }
 .public-progress-summary{
-  font-size:12px;
+  font-size:12.5px;
   font-weight:600;
   color:var(--ink);
   letter-spacing:-.01em;
-  text-align:center;
+}
+.public-progress-badge{
+  flex:none;
+  padding:2px 8px;
+  border-radius:999px;
+  font-size:9.5px;
+  font-weight:700;
+  letter-spacing:.09em;
+  text-transform:uppercase;
+  color:#52525b;
+  background:rgba(20,20,20,.06);
+}
+.public-progress.is-complete .public-progress-badge{
+  color:#15803d;
+  background:rgba(22,163,74,.12);
 }
 .public-progress-steps{
   list-style:none;
@@ -805,55 +861,45 @@ button.public-delivery-invoice{
   padding:0;
   display:grid;
   grid-template-columns:repeat(var(--step-count,4),minmax(0,1fr));
+  gap:6px;
   align-items:start;
 }
 .public-progress-step{
-  position:relative;
   display:flex;
   flex-direction:column;
-  align-items:center;
+  align-items:flex-start;
   gap:6px;
   min-width:0;
 }
-.public-progress-step:not(:first-child)::before{
+.public-progress-bar{
+  position:relative;
+  width:100%;
+  height:3px;
+  border-radius:999px;
+  background:rgba(20,20,20,.12);
+  overflow:hidden;
+}
+.public-progress-step.is-done .public-progress-bar{
+  background:#1f1a17;
+}
+.public-progress-step.is-active .public-progress-bar{
+  background:rgba(20,20,20,.26);
+}
+.public-progress-step.is-active .public-progress-bar::after{
   content:'';
   position:absolute;
-  top:5px;
-  right:50%;
-  width:100%;
-  height:1.5px;
-  background:rgba(20,20,20,.12);
-  z-index:0;
-}
-.public-progress-step.is-done:not(:first-child)::before,
-.public-progress-step.is-active:not(:first-child)::before{
-  background:rgba(20,20,20,.45);
-}
-.public-progress-dot{
-  position:relative;
-  z-index:1;
-  width:11px;
-  height:11px;
+  inset:0;
+  width:60%;
   border-radius:999px;
-  background:#e5e5e4;
-  border:2px solid #f5f5f4;
-  box-sizing:content-box;
-  transition:background .18s ease,box-shadow .18s ease;
-}
-.public-progress-step.is-done .public-progress-dot{
-  background:#1f1a17;
-}
-.public-progress-step.is-active .public-progress-dot{
-  background:#1f1a17;
-  box-shadow:0 0 0 3px rgba(31,26,23,.14);
+  background:linear-gradient(90deg,transparent,#1f1a17,transparent);
+  animation:ssProgressShimmer 1.8s ease-in-out infinite;
 }
 .public-progress-label{
-  font-size:10px;
+  font-size:9.5px;
   font-weight:600;
-  letter-spacing:.04em;
+  letter-spacing:.06em;
   text-transform:uppercase;
   color:#858585;
-  text-align:center;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
@@ -926,25 +972,34 @@ button.public-delivery-invoice{
 }
 @media(prefers-color-scheme:dark){
   .public-progress{
-    background:#202228;
+    background:rgba(255,255,255,.04);
+    border-color:rgba(255,255,255,.09);
   }
-  .public-progress-step:not(:first-child)::before{
+  .public-progress-pulse{
+    background:#f4f4f5;
+  }
+  .public-progress-pulse.is-done{
+    background:#4ade80;
+  }
+  .public-progress-badge{
+    color:rgba(246,248,255,.72);
+    background:rgba(255,255,255,.08);
+  }
+  .public-progress.is-complete .public-progress-badge{
+    color:#86efac;
+    background:rgba(34,197,94,.16);
+  }
+  .public-progress-bar{
     background:rgba(255,255,255,.12);
   }
-  .public-progress-step.is-done:not(:first-child)::before,
-  .public-progress-step.is-active:not(:first-child)::before{
-    background:rgba(246,248,255,.48);
+  .public-progress-step.is-done .public-progress-bar{
+    background:rgba(246,248,255,.88);
   }
-  .public-progress-dot{
-    background:#383b45;
-    border-color:#202228;
+  .public-progress-step.is-active .public-progress-bar{
+    background:rgba(255,255,255,.22);
   }
-  .public-progress-step.is-done .public-progress-dot{
-    background:#f4f4f5;
-  }
-  .public-progress-step.is-active .public-progress-dot{
-    background:#f4f4f5;
-    box-shadow:0 0 0 3px rgba(244,244,245,.18);
+  .public-progress-step.is-active .public-progress-bar::after{
+    background:linear-gradient(90deg,transparent,#ffffff,transparent);
   }
   .public-progress-label{
     color:#7c8290;
@@ -1007,15 +1062,20 @@ button.public-delivery-invoice{
   cursor:pointer;
   -webkit-tap-highlight-color:transparent;
 }
+.public-cover-hero::after{
+  content:'';
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:linear-gradient(180deg,transparent 58%,rgba(0,0,0,.28) 100%);
+}
 .public-cover-hero-img{
   width:100%;
   height:100%;
   display:block;
   object-fit:cover;
-  transition:transform .45s cubic-bezier(.16,1,.3,1);
-}
-.public-cover-hero:hover .public-cover-hero-img{
-  transform:scale(1.022);
+  animation:ssKenBurns 18s ease-in-out infinite alternate;
+  will-change:transform;
 }
 
 .public-sneak-peek{
@@ -1061,6 +1121,8 @@ button.public-delivery-invoice{
   background:#eceef2;
   cursor:pointer;
   -webkit-tap-highlight-color:transparent;
+  animation:ssEditorialReveal .48s cubic-bezier(.16,1,.3,1) both;
+  animation-delay:calc(var(--tile-idx, 0) * 65ms);
 }
 .public-sneak-peek-tile img{
   width:100%;
@@ -1189,6 +1251,22 @@ button.public-delivery-invoice{
   object-fit:contain;
   border-radius:10px;
   box-shadow:0 20px 60px rgba(0,0,0,.45);
+  animation:ssSlideFadeIn .32s cubic-bezier(.16,1,.3,1) both;
+}
+.public-hl-action-btn.is-playing{
+  background:rgba(255,255,255,.22);
+  border-color:rgba(255,255,255,.42);
+  color:#ffffff;
+}
+@media (prefers-reduced-motion:reduce){
+  .public-delivery-card,
+  .public-cover-hero-img,
+  .public-sneak-peek-tile,
+  .public-progress-pulse,
+  .public-progress-step.is-active .public-progress-bar::after,
+  .public-hl-lightbox-img{
+    animation:none !important;
+  }
 }
 .public-hl-lightbox-nav{
   position:absolute;

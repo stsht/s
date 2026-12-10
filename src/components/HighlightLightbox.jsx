@@ -37,6 +37,22 @@ function DownloadIcon() {
   );
 }
 
+function PlayIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M8 5.5v13l10.5-6.5L8 5.5Z" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M7 5h3.5v14H7V5Zm6.5 0H17v14h-3.5V5Z" />
+    </svg>
+  );
+}
+
 function ShareIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -89,6 +105,7 @@ export function HighlightLightbox({
 }) {
   const [busyAction, setBusyAction] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [slideshowPlaying, setSlideshowPlaying] = useState(false);
   const swipeStartRef = useRef(null);
   const feedbackTimerRef = useRef(null);
 
@@ -108,11 +125,34 @@ export function HighlightLightbox({
   }, []);
 
   useEffect(() => {
+    if (!open) setSlideshowPlaying(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !slideshowPlaying || items.length <= 1) return undefined;
+    const timer = window.setTimeout(() => {
+      const next = safeIndex + 1 < items.length ? safeIndex + 1 : 0;
+      onIndexChange?.(next);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [open, slideshowPlaying, safeIndex, items.length, onIndexChange]);
+
+  useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') onClose?.();
-      if (e.key === 'ArrowRight' && safeIndex < items.length - 1) onIndexChange?.(safeIndex + 1);
-      if (e.key === 'ArrowLeft' && safeIndex > 0) onIndexChange?.(safeIndex - 1);
+      if (e.key === ' ' && items.length > 1) {
+        e.preventDefault();
+        setSlideshowPlaying((p) => !p);
+      }
+      if (e.key === 'ArrowRight' && safeIndex < items.length - 1) {
+        setSlideshowPlaying(false);
+        onIndexChange?.(safeIndex + 1);
+      }
+      if (e.key === 'ArrowLeft' && safeIndex > 0) {
+        setSlideshowPlaying(false);
+        onIndexChange?.(safeIndex - 1);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -243,6 +283,7 @@ export function HighlightLightbox({
           const dy = e.changedTouches[0].clientY - start.y;
           swipeStartRef.current = null;
           if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            setSlideshowPlaying(false);
             if (dx < 0 && safeIndex < items.length - 1) onIndexChange?.(safeIndex + 1);
             else if (dx > 0 && safeIndex > 0) onIndexChange?.(safeIndex - 1);
           }
@@ -261,9 +302,10 @@ export function HighlightLightbox({
         ) : null}
 
         <img
+          key={current.id || current.imageUrl}
           src={current.imageUrl}
           alt={current.role === 'cover' ? 'Cover photo' : `Sneak peek ${safeIndex + 1}`}
-          className="public-hl-lightbox-img"
+          className={`public-hl-lightbox-img${slideshowPlaying ? ' is-slideshow' : ''}`}
           draggable={false}
         />
 
@@ -281,6 +323,17 @@ export function HighlightLightbox({
       </div>
 
       <footer className="public-hl-lightbox-actions" onClick={(e) => e.stopPropagation()}>
+        {items.length > 1 ? (
+          <button
+            type="button"
+            className={`public-hl-action-btn${slideshowPlaying ? ' is-playing' : ''}`}
+            onClick={() => setSlideshowPlaying((p) => !p)}
+            aria-pressed={slideshowPlaying}
+          >
+            {slideshowPlaying ? <PauseIcon /> : <PlayIcon />}
+            <span>{slideshowPlaying ? 'Pause' : 'Slideshow'}</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="public-hl-action-btn"
