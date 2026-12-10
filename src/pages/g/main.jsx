@@ -11,6 +11,7 @@ import {
 import {
   buildGalleryProgress,
   downloadEventCalendarIcs,
+  parseEditorialFolderTitle,
   normalizeRecentGalleryCode,
   saveRecentGallery,
 } from '../../utils/galleryProgress.js';
@@ -1297,7 +1298,15 @@ function GalleryLinks({ payload }) {
             <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
             <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
           </picture>
-          {folderLabel ? <p className="public-delivery-folder">{folderLabel}</p> : null}
+          {folderLabel ? (() => {
+            const parsed = parseEditorialFolderTitle(folderLabel);
+            const cleanFolder = [parsed.title, parsed.subtitle].filter(Boolean).join(' · ') || folderLabel;
+            return (
+              <p className="public-delivery-folder">
+                {cleanFolder}{parsed.dateLabel ? ` — ${parsed.dateLabel}` : ''}
+              </p>
+            );
+          })() : null}
         </header>
         <div className="public-delivery-divider" role="presentation" />
         {coverHighlight ? (
@@ -2647,6 +2656,7 @@ function GuestGalleryView({ guestCode }) {
   }
 
   const isDone = Boolean(delivery.delivery_done || delivery.deliveryDone);
+  const editorial = parseEditorialFolderTitle(titleText);
 
   return (
     <main className="public-delivery-page">
@@ -2657,7 +2667,15 @@ function GuestGalleryView({ guestCode }) {
             <source media="(prefers-color-scheme: dark)" srcSet="/logo-hero-white.png" />
             <img className="public-delivery-logo" src="/logo-hero.png" alt="StarShots" />
           </picture>
-          <span className="public-guest-badge">Family &amp; Guest Gallery</span>
+          <p className="public-guest-kicker">
+            <span>Guest Gallery</span>
+            {editorial.dateLabel ? (
+              <>
+                <span className="public-guest-kicker-sep" aria-hidden="true">·</span>
+                <span>{editorial.dateLabel}</span>
+              </>
+            ) : null}
+          </p>
         </header>
         <div className="public-delivery-divider" role="presentation" />
 
@@ -2670,7 +2688,7 @@ function GuestGalleryView({ guestCode }) {
           >
             <img
               src={coverHighlight.imageUrl}
-              alt={`${titleText} cover`}
+              alt={`${editorial.title || titleText} cover`}
               className="public-cover-hero-img"
               decoding="async"
               fetchPriority="high"
@@ -2678,7 +2696,12 @@ function GuestGalleryView({ guestCode }) {
           </button>
         ) : null}
 
-        <h1 className="public-delivery-greeting">{titleText}</h1>
+        <div className="public-guest-title-block">
+          <h1 className="public-guest-title">{editorial.title || titleText}</h1>
+          {editorial.subtitle ? (
+            <p className="public-guest-subtitle">{editorial.subtitle}</p>
+          ) : null}
+        </div>
 
         {peekHighlights.length ? (
           <section className="public-sneak-peek" aria-label="Sneak peek highlights">

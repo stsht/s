@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import {
   RECENT_GALLERIES_STORAGE_KEY,
   getTodayInTimeZone,
+  parseEditorialFolderTitle,
   diffCalendarDays,
   getEventCountdown,
   buildGalleryProgress,
@@ -207,4 +208,19 @@ test('portal index.html keeps Recently Opened hidden by default and avoids inner
   assert.equal(html.includes('id="portal-recent" hidden'), true, '#portal-recent must be hidden by default');
   assert.equal(html.includes(RECENT_GALLERIES_STORAGE_KEY), true, 'index.html must read ss_recent_galleries_v1');
   assert.equal(html.includes('innerHTML'), false, 'index.html must not use innerHTML');
+});
+
+test('parseEditorialFolderTitle splits YYMMDD prefix and parenthetical occasion cleanly', () => {
+  assert.deepEqual(
+    parseEditorialFolderTitle('261129 Lyora Aiko Takara (1st Birthday)'),
+    { title: 'Lyora Aiko Takara', subtitle: '1st Birthday', dateLabel: '29 Nov 2026' },
+  );
+  assert.deepEqual(
+    parseEditorialFolderTitle('2026.12.05 - Kevin & Clara (Wedding)'),
+    { title: 'Kevin & Clara', subtitle: 'Wedding', dateLabel: '5 Dec 2026' },
+  );
+  assert.deepEqual(
+    parseEditorialFolderTitle('Family Portrait Session'),
+    { title: 'Family Portrait Session', subtitle: '', dateLabel: '' },
+  );
 });
