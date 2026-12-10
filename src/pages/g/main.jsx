@@ -516,8 +516,12 @@ function GalleryLinks({ payload }) {
   ));
   const [guestShareBusy, setGuestShareBusy] = useState(false);
   const [guestShareFeedback, setGuestShareFeedback] = useState('');
+  const [extraRequestBusy, setExtraRequestBusy] = useState(false);
+  const [extraRequestSent, setExtraRequestSent] = useState(false);
+  const [extraQuotaUpdated, setExtraQuotaUpdated] = useState(null);
   const [passwordSetByClient, setPasswordSetByClient] = useState(Boolean(delivery?.passwordSetByClient));
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [privacyView, setPrivacyView] = useState('key');
   const [pwdCurrent, setPwdCurrent] = useState('');
   const [pwdNext, setPwdNext] = useState('');
   const [pwdConfirm, setPwdConfirm] = useState('');
@@ -1158,16 +1162,58 @@ function GalleryLinks({ payload }) {
     printLimit,
     selectedCount: selectedPrintCount,
   }), [honorific, delivery.clientName, folderLabel, slug, printLimit, selectedPrintCount]);
-  const notifyExtraPhotosRequest = useCallback(() => {
-    if (!slug) return;
-    fetch('/api/public-print-extra-request', {
-      method: 'POST',
-      credentials: 'same-origin',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slug }),
-    }).catch(() => {});
-  }, [slug]);
+  useEffect(() => {
+    if (!slug || typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(`ss_extra_req:${slug}`);
+      if (!raw) {
+        setExtraRequestSent(false);
+        setExtraQuotaUpdated(null);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      const requestedLimit = Number(parsed?.requestedLimit || 0);
+      const currentLimit = Number(printLimit || 0);
+      if (currentLimit > 0 && currentLimit > requestedLimit) {
+        window.localStorage.removeItem(`ss_extra_req:${slug}`);
+        setExtraRequestSent(false);
+        setExtraQuotaUpdated(currentLimit);
+      } else {
+        setExtraRequestSent(true);
+        setExtraQuotaUpdated(null);
+      }
+    } catch {
+      setExtraRequestSent(false);
+    }
+  }, [slug, printLimit]);
+
+  const notifyExtraPhotosRequest = useCallback(async () => {
+    if (!slug || extraRequestBusy || extraRequestSent) return;
+    setExtraRequestBusy(true);
+    try {
+      const res = await fetch('/api/public-print-extra-request', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug }),
+      });
+      if (!res.ok) throw new Error('Request failed');
+      try {
+        window.localStorage.setItem(
+          `ss_extra_req:${slug}`,
+          JSON.stringify({ requestedLimit: Number(printLimit || 0), at: Date.now() }),
+        );
+      } catch {
+        // Ignore private browsing storage errors.
+      }
+      setExtraRequestSent(true);
+      setExtraQuotaUpdated(null);
+    } catch {
+      // Keep button interactive so client can retry.
+    } finally {
+      setExtraRequestBusy(false);
+    }
+  }, [slug, printLimit, extraRequestBusy, extraRequestSent]);
 
   // Resolve EVERY service to its stored link. All three services are
   // rendered so the card layout stays consistent (Invoice + GD/DB/WT)
@@ -1441,16 +1487,33 @@ function GalleryLinks({ payload }) {
               </span>
             </button>
             {extraPhotosWhatsAppUrl ? (
-              <a
-                className="public-delivery-extra-link"
-                href={extraPhotosWhatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                className={`public-delivery-extra-link${extraRequestSent ? ' is-sent' : ''}${extraQuotaUpdated ? ' is-updated' : ''}`}
+                disabled={extraRequestBusy || extraRequestSent}
                 onClick={notifyExtraPhotosRequest}
               >
-                <span className="public-delivery-extra-copy">Need more prints?</span>
-                <span className="public-delivery-extra-cta">Request Extra Photos →</span>
-              </a>
+                <span className="public-delivery-extra-copy">
+                  {extraRequestSent ? (
+                    <>
+                      <span className="public-delivery-extra-dot" aria-hidden="true" />
+                      <span>Extra photos requested</span>
+                    </>
+                  ) : extraQuotaUpdated ? (
+                    <>
+                      <span className="public-delivery-extra-dot is-updated" aria-hidden="true" />
+                      <span>Updated · {extraQuotaUpdated} photos ready</span>
+                    </>
+                  ) : (
+                    'Need more prints?'
+                  )}
+                </span>
+                <span className="public-delivery-extra-cta">
+                  {extraRequestBusy
+                    ? 'Sending…'
+                    : (extraRequestSent ? 'Request Sent' : 'Request Extra')}
+                </span>
+              </button>
             ) : null}
           </div>
         ) : null}
@@ -1624,80 +1687,22 @@ function GalleryLinks({ payload }) {
         ) : null}
         <div className="public-utility-footer">
           <div className="public-utility-links">
-            {(hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path ? (
-              <>
-                <button
-                  type="button"
-                  className="public-utility-link"
-                  disabled={guestShareBusy}
-                  onClick={async () => {
-                    if (guestShareBusy) return;
-                    setGuestShareBusy(true);
-                    try {
-                      const res = await fetch('/api/public-guest-share', {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ slug, regenerate: true, enabled: true }),
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Reset failed.');
-                      setGuestShare(data.guestShare || { enabled: false, code: '', path: '' });
-                      setGuestShareFeedback('New link generated');
-                      setTimeout(() => setGuestShareFeedback((cur) => (cur === 'New link generated' ? '' : cur)), 2200);
-                    } catch (err) {
-                      setGuestShareFeedback(err?.message || 'Could not reset link.');
-                      setTimeout(() => setGuestShareFeedback(''), 2200);
-                    } finally {
-                      setGuestShareBusy(false);
-                    }
-                  }}
-                >
-                  Reset Share Link
-                </button>
-                <span className="public-utility-sep" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  className="public-utility-link is-danger"
-                  disabled={guestShareBusy}
-                  onClick={async () => {
-                    if (guestShareBusy) return;
-                    setGuestShareBusy(true);
-                    try {
-                      const res = await fetch('/api/public-guest-share', {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ slug, enabled: false }),
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Disable failed.');
-                      setGuestShare({ enabled: false, code: '', path: '' });
-                      setGuestShareFeedback('Family link disabled');
-                      setTimeout(() => setGuestShareFeedback((cur) => (cur === 'Family link disabled' ? '' : cur)), 2200);
-                    } catch (err) {
-                      setGuestShareFeedback(err?.message || 'Could not disable link.');
-                      setTimeout(() => setGuestShareFeedback(''), 2200);
-                    } finally {
-                      setGuestShareBusy(false);
-                    }
-                  }}
-                >
-                  Disable Share
-                </button>
-                <span className="public-utility-sep" aria-hidden="true">·</span>
-              </>
-            ) : null}
             <button
               type="button"
               className="public-utility-link public-pwd-trigger"
               onClick={() => {
+                const hasGuestLink = Boolean(
+                  (hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0)
+                  && guestShare?.enabled
+                  && guestShare?.path,
+                );
                 setPwdCurrent('');
                 setPwdNext('');
                 setPwdConfirm('');
                 setPwdShow(false);
                 setPwdError('');
                 setPwdSuccess('');
+                setPrivacyView(hasGuestLink ? 'overview' : 'key');
                 setPwdModalOpen(true);
               }}
             >
@@ -1705,7 +1710,11 @@ function GalleryLinks({ payload }) {
                 <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
                 <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
               </svg>
-              <span>{passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key'}</span>
+              <span>
+                {(hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path
+                  ? 'Privacy & Access'
+                  : (passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key')}
+              </span>
             </button>
           </div>
           {pwdSuccess ? <span className="public-pwd-toast" role="status">{pwdSuccess}</span> : null}
@@ -1718,137 +1727,247 @@ function GalleryLinks({ payload }) {
           className="public-pwd-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Change Access Key"
-          onClick={() => { if (!pwdBusy) setPwdModalOpen(false); }}
+          aria-label={privacyView === 'overview' ? 'Privacy & Access' : 'Change Access Key'}
+          onClick={() => { if (!pwdBusy && !guestShareBusy) setPwdModalOpen(false); }}
         >
-          <form
-            className="public-pwd-card"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (pwdBusy) return;
-              const cur = pwdCurrent.trim();
-              const next = pwdNext.trim();
-              const conf = pwdConfirm.trim();
-              if (!cur) {
-                setPwdError('Enter your current access key.');
-                return;
-              }
-              if (next.length < 6) {
-                setPwdError('New access key must be at least 6 characters.');
-                return;
-              }
-              if (next.length > 72) {
-                setPwdError('Use 72 characters or fewer.');
-                return;
-              }
-              if (next !== conf) {
-                setPwdError('New access keys do not match.');
-                return;
-              }
-              if (next === cur) {
-                setPwdError('Choose a different access key from your current one.');
-                return;
-              }
-              setPwdBusy(true);
-              setPwdError('');
-              try {
-                const res = await fetch('/api/public-password-change', {
-                  method: 'POST',
-                  credentials: 'same-origin',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ slug, currentPassword: cur, newPassword: next }),
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || !data?.ok) {
-                  throw new Error(data?.error || 'Could not update access key.');
+          {privacyView === 'overview' ? (
+            <div className="public-pwd-card" onClick={(e) => e.stopPropagation()}>
+              <div className="public-pwd-head">
+                <h3>Privacy &amp; Access</h3>
+                <button
+                  type="button"
+                  className="public-pwd-close"
+                  disabled={guestShareBusy}
+                  onClick={() => setPwdModalOpen(false)}
+                  aria-label="Close"
+                >
+                  <IconClose />
+                </button>
+              </div>
+              <div className="public-privacy-section">
+                <div className="public-privacy-row">
+                  <div className="public-privacy-info">
+                    <strong>Private Access Key</strong>
+                    <span>Change the passcode used to unlock this full gallery.</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="public-pwd-btn is-ghost"
+                    onClick={() => setPrivacyView('key')}
+                  >
+                    Change Key
+                  </button>
+                </div>
+              </div>
+              {guestShare?.enabled && guestShare?.path ? (
+                <div className="public-privacy-section">
+                  <div className="public-privacy-info">
+                    <strong>Family &amp; Friends Link</strong>
+                    <span>
+                      Anyone with this link can view highlights &amp; photos without seeing your invoice. Generating a new link immediately turns off the old one.
+                    </span>
+                  </div>
+                  <div className="public-privacy-actions">
+                    <button
+                      type="button"
+                      className="public-pwd-btn is-ghost"
+                      disabled={guestShareBusy}
+                      onClick={async () => {
+                        if (guestShareBusy) return;
+                        setGuestShareBusy(true);
+                        try {
+                          const res = await fetch('/api/public-guest-share', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ slug, regenerate: true, enabled: true }),
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok || !data?.ok) throw new Error(data?.error || 'Reset failed.');
+                          setGuestShare(data.guestShare || { enabled: false, code: '', path: '' });
+                          setGuestShareFeedback('New link generated');
+                          setTimeout(() => setGuestShareFeedback((cur) => (cur === 'New link generated' ? '' : cur)), 2200);
+                          setPwdModalOpen(false);
+                        } catch (err) {
+                          setGuestShareFeedback(err?.message || 'Could not reset link.');
+                          setTimeout(() => setGuestShareFeedback(''), 2200);
+                        } finally {
+                          setGuestShareBusy(false);
+                        }
+                      }}
+                    >
+                      {guestShareBusy ? 'Updating…' : 'New Link'}
+                    </button>
+                    <button
+                      type="button"
+                      className="public-pwd-btn is-danger"
+                      disabled={guestShareBusy}
+                      onClick={async () => {
+                        if (guestShareBusy) return;
+                        setGuestShareBusy(true);
+                        try {
+                          const res = await fetch('/api/public-guest-share', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ slug, enabled: false }),
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok || !data?.ok) throw new Error(data?.error || 'Disable failed.');
+                          setGuestShare({ enabled: false, code: '', path: '' });
+                          setGuestShareFeedback('Family link turned off');
+                          setTimeout(() => setGuestShareFeedback((cur) => (cur === 'Family link turned off' ? '' : cur)), 2200);
+                          setPwdModalOpen(false);
+                        } catch (err) {
+                          setGuestShareFeedback(err?.message || 'Could not turn off link.');
+                          setTimeout(() => setGuestShareFeedback(''), 2200);
+                        } finally {
+                          setGuestShareBusy(false);
+                        }
+                      }}
+                    >
+                      Turn Off
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <form
+              className="public-pwd-card"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (pwdBusy) return;
+                const cur = pwdCurrent.trim();
+                const next = pwdNext.trim();
+                const conf = pwdConfirm.trim();
+                if (!cur) {
+                  setPwdError('Enter your current access key.');
+                  return;
                 }
-                setPasswordSetByClient(true);
-                setPwdModalOpen(false);
-                setPwdSuccess('Access key updated');
-                setTimeout(() => setPwdSuccess((val) => (val === 'Access key updated' ? '' : val)), 3000);
-              } catch (err) {
-                setPwdError(err?.message || 'Could not update access key.');
-              } finally {
-                setPwdBusy(false);
-              }
-            }}
-          >
-            <div className="public-pwd-head">
-              <h3>Change Access Key</h3>
-              <button
-                type="button"
-                className="public-pwd-close"
-                disabled={pwdBusy}
-                onClick={() => setPwdModalOpen(false)}
-                aria-label="Close"
-              >
-                <IconClose />
-              </button>
-            </div>
-            <p className="public-pwd-copy">
-              Set your own private access key (min. 6 characters). Other signed-in devices will be signed out automatically.
-            </p>
-            <label className="public-pwd-field">
-              <span>Current Access Key</span>
-              <input
-                type={pwdShow ? 'text' : 'password'}
-                value={pwdCurrent}
-                onChange={(e) => setPwdCurrent(e.target.value)}
-                autoComplete="current-password"
-                autoFocus
-                disabled={pwdBusy}
-              />
-            </label>
-            <label className="public-pwd-field">
-              <span>New Access Key</span>
-              <input
-                type={pwdShow ? 'text' : 'password'}
-                value={pwdNext}
-                onChange={(e) => setPwdNext(e.target.value)}
-                autoComplete="new-password"
-                placeholder="At least 6 characters"
-                disabled={pwdBusy}
-              />
-            </label>
-            <label className="public-pwd-field">
-              <span>Confirm New Access Key</span>
-              <input
-                type={pwdShow ? 'text' : 'password'}
-                value={pwdConfirm}
-                onChange={(e) => setPwdConfirm(e.target.value)}
-                autoComplete="new-password"
-                disabled={pwdBusy}
-              />
-            </label>
-            <label className="public-pwd-toggle">
-              <input
-                type="checkbox"
-                checked={pwdShow}
-                onChange={(e) => setPwdShow(e.target.checked)}
-                disabled={pwdBusy}
-              />
-              <span>Show access keys</span>
-            </label>
-            {pwdError ? <p className="public-pwd-error" role="alert">{pwdError}</p> : null}
-            <div className="public-pwd-actions">
-              <button
-                type="button"
-                className="public-pwd-btn is-ghost"
-                disabled={pwdBusy}
-                onClick={() => setPwdModalOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="public-pwd-btn is-primary"
-                disabled={pwdBusy}
-              >
-                {pwdBusy ? 'Saving…' : 'Save Access Key'}
-              </button>
-            </div>
-          </form>
+                if (next.length < 6) {
+                  setPwdError('New access key must be at least 6 characters.');
+                  return;
+                }
+                if (next.length > 72) {
+                  setPwdError('Use 72 characters or fewer.');
+                  return;
+                }
+                if (next !== conf) {
+                  setPwdError('New access keys do not match.');
+                  return;
+                }
+                if (next === cur) {
+                  setPwdError('Choose a different access key from your current one.');
+                  return;
+                }
+                setPwdBusy(true);
+                setPwdError('');
+                try {
+                  const res = await fetch('/api/public-password-change', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ slug, currentPassword: cur, newPassword: next }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok || !data?.ok) {
+                    throw new Error(data?.error || 'Could not update access key.');
+                  }
+                  setPasswordSetByClient(true);
+                  setPwdModalOpen(false);
+                  setPwdSuccess('Access key updated');
+                  setTimeout(() => setPwdSuccess((val) => (val === 'Access key updated' ? '' : val)), 3000);
+                } catch (err) {
+                  setPwdError(err?.message || 'Could not update access key.');
+                } finally {
+                  setPwdBusy(false);
+                }
+              }}
+            >
+              <div className="public-pwd-head">
+                <h3>Change Access Key</h3>
+                <button
+                  type="button"
+                  className="public-pwd-close"
+                  disabled={pwdBusy}
+                  onClick={() => setPwdModalOpen(false)}
+                  aria-label="Close"
+                >
+                  <IconClose />
+                </button>
+              </div>
+              <p className="public-pwd-copy">
+                Set your own private access key (min. 6 characters). Other signed-in devices will be signed out automatically.
+              </p>
+              <label className="public-pwd-field">
+                <span>Current Access Key</span>
+                <input
+                  type={pwdShow ? 'text' : 'password'}
+                  value={pwdCurrent}
+                  onChange={(e) => setPwdCurrent(e.target.value)}
+                  autoComplete="current-password"
+                  autoFocus
+                  disabled={pwdBusy}
+                />
+              </label>
+              <label className="public-pwd-field">
+                <span>New Access Key</span>
+                <input
+                  type={pwdShow ? 'text' : 'password'}
+                  value={pwdNext}
+                  onChange={(e) => setPwdNext(e.target.value)}
+                  autoComplete="new-password"
+                  placeholder="At least 6 characters"
+                  disabled={pwdBusy}
+                />
+              </label>
+              <label className="public-pwd-field">
+                <span>Confirm New Access Key</span>
+                <input
+                  type={pwdShow ? 'text' : 'password'}
+                  value={pwdConfirm}
+                  onChange={(e) => setPwdConfirm(e.target.value)}
+                  autoComplete="new-password"
+                  disabled={pwdBusy}
+                />
+              </label>
+              <label className="public-pwd-toggle">
+                <input
+                  type="checkbox"
+                  checked={pwdShow}
+                  onChange={(e) => setPwdShow(e.target.checked)}
+                  disabled={pwdBusy}
+                />
+                <span>Show access keys</span>
+              </label>
+              {pwdError ? <p className="public-pwd-error" role="alert">{pwdError}</p> : null}
+              <div className="public-pwd-actions">
+                <button
+                  type="button"
+                  className="public-pwd-btn is-ghost"
+                  disabled={pwdBusy}
+                  onClick={() => {
+                    if ((hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path) {
+                      setPrivacyView('overview');
+                    } else {
+                      setPwdModalOpen(false);
+                    }
+                  }}
+                >
+                  {(hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path ? 'Back' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  className="public-pwd-btn is-primary"
+                  disabled={pwdBusy}
+                >
+                  {pwdBusy ? 'Saving…' : 'Save Access Key'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       ) : null}
 
@@ -2057,6 +2176,8 @@ function GalleryLinks({ payload }) {
         submittedAt={printSubmittedAt}
         setSubmittedAt={setPrintSubmittedAt}
         extraPhotosUrl={extraPhotosWhatsAppUrl}
+        extraRequestBusy={extraRequestBusy}
+        extraRequestSent={extraRequestSent}
         onRequestExtraPhotos={notifyExtraPhotosRequest}
       />
 

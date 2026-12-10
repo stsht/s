@@ -86,6 +86,8 @@ export function PublicPrintModal({
   submittedAt,
   setSubmittedAt,
   extraPhotosUrl = '',
+  extraRequestBusy = false,
+  extraRequestSent = false,
   onRequestExtraPhotos,
 }) {
   const [viewMode, setViewMode] = useState('single');
@@ -1027,16 +1029,17 @@ export function PublicPrintModal({
           >
             {copied ? 'Copied List' : 'Copy List'}
           </button>
-          {extraPhotosUrl ? (
-            <a
-              className="public-print-btn public-print-btn--ghost public-print-btn--extra"
-              href={extraPhotosUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+          {onRequestExtraPhotos || extraPhotosUrl ? (
+            <button
+              type="button"
+              className={`public-print-btn public-print-btn--ghost public-print-btn--extra${extraRequestSent ? ' is-sent' : ''}`}
+              disabled={extraRequestBusy || extraRequestSent}
               onClick={onRequestExtraPhotos}
             >
-              Request Extra Photos
-            </a>
+              {extraRequestBusy
+                ? 'Sending…'
+                : (extraRequestSent ? 'Request Sent' : 'Request Extra Photos')}
+            </button>
           ) : null}
         </div>
         {!submittedAt ? (
