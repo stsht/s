@@ -1448,7 +1448,8 @@ function GalleryLinks({ payload }) {
                 rel="noopener noreferrer"
                 onClick={notifyExtraPhotosRequest}
               >
-                Request Extra Photos
+                <span className="public-delivery-extra-copy">Need more prints?</span>
+                <span className="public-delivery-extra-cta">Request Extra Photos →</span>
               </a>
             ) : null}
           </div>
@@ -1602,21 +1603,32 @@ function GalleryLinks({ payload }) {
                 }
               }}
             >
-              <IconShare />
-              <span>
-                {guestShareBusy
-                  ? 'Preparing link…'
-                  : (guestShareFeedback || 'Share to Family & Friends')}
+              <span className="public-family-share-icon" aria-hidden="true">
+                <IconShare />
+              </span>
+              <span className="public-family-share-copy">
+                <span className="public-family-share-title">
+                  {guestShareBusy
+                    ? 'Preparing link…'
+                    : (guestShareFeedback || 'Share with Family & Friends')}
+                </span>
+                <span className="public-family-share-sub">
+                  Read-only gallery · no invoice or pricing
+                </span>
+              </span>
+              <span className="public-family-share-cta">
+                {guestShareBusy ? 'WAIT' : 'SHARE'}
               </span>
             </button>
-            <span className="public-family-share-note">
-              Read-only · Highlights &amp; gallery only (no invoice or pricing)
-            </span>
-            {guestShare?.enabled && guestShare?.path ? (
-              <div className="public-family-share-manage">
+          </div>
+        ) : null}
+        <div className="public-utility-footer">
+          <div className="public-utility-links">
+            {(hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path ? (
+              <>
                 <button
                   type="button"
-                  className="public-family-share-link-btn"
+                  className="public-utility-link"
                   disabled={guestShareBusy}
                   onClick={async () => {
                     if (guestShareBusy) return;
@@ -1641,12 +1653,12 @@ function GalleryLinks({ payload }) {
                     }
                   }}
                 >
-                  Reset Link
+                  Reset Share Link
                 </button>
-                <span aria-hidden="true">·</span>
+                <span className="public-utility-sep" aria-hidden="true">·</span>
                 <button
                   type="button"
-                  className="public-family-share-link-btn is-danger"
+                  className="public-utility-link is-danger"
                   disabled={guestShareBusy}
                   onClick={async () => {
                     if (guestShareBusy) return;
@@ -1671,32 +1683,31 @@ function GalleryLinks({ payload }) {
                     }
                   }}
                 >
-                  Disable
+                  Disable Share
                 </button>
-              </div>
+                <span className="public-utility-sep" aria-hidden="true">·</span>
+              </>
             ) : null}
+            <button
+              type="button"
+              className="public-utility-link public-pwd-trigger"
+              onClick={() => {
+                setPwdCurrent('');
+                setPwdNext('');
+                setPwdConfirm('');
+                setPwdShow(false);
+                setPwdError('');
+                setPwdSuccess('');
+                setPwdModalOpen(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
+                <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              </svg>
+              <span>{passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key'}</span>
+            </button>
           </div>
-        ) : null}
-        <div className="public-pwd-trigger-wrap">
-          <button
-            type="button"
-            className="public-pwd-trigger"
-            onClick={() => {
-              setPwdCurrent('');
-              setPwdNext('');
-              setPwdConfirm('');
-              setPwdShow(false);
-              setPwdError('');
-              setPwdSuccess('');
-              setPwdModalOpen(true);
-            }}
-          >
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
-              <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-            </svg>
-            <span>{passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key'}</span>
-          </button>
           {pwdSuccess ? <span className="public-pwd-toast" role="status">{pwdSuccess}</span> : null}
         </div>
         <p className="public-delivery-signoff">With Love, StarShots ID</p>
