@@ -1852,3 +1852,94 @@ button.public-delivery-invoice{
     color:#8e96a6;
   }
 }
+
+/* Refined Editorial Guest Gallery (/s/<code>) */
+.public-guest-card{
+  border:1px solid rgba(20,20,20,.08);
+  box-shadow:0 24px 60px rgba(15,23,42,.06);
+}
+.public-guest-kicker{
+  margin:4px 0 0;
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  font-size:10px;
+  font-weight:650;
+  letter-spacing:.18em;
+  text-transform:uppercase;
+  color:var(--muted);
+}
+.public-guest-kicker-sep{
+  opacity:.45;
+}
+.public-guest-title-block{
+  display:grid;
+  gap:4px;
+  justify-items:center;
+  text-align:center;
+  margin:4px 0 2px;
+}
+.public-guest-title{
+  margin:0;
+  font-size:clamp(19px,2.8vw,23px);
+  font-weight:550;
+  line-height:1.25;
+  letter-spacing:-.022em;
+  color:var(--ink);
+  text-wrap:balance;
+}
+.public-guest-subtitle{
+  margin:0;
+  font-size:13px;
+  font-weight:500;
+  letter-spacing:.02em;
+  color:var(--muted);
+}
+.public-guest-card .public-delivery-subcopy{
+  margin-top:14px;
+  font-size:12.5px;
+}
+.public-guest-card .public-delivery-row.is-active{
+  background:#18181b;
+  border-color:#18181b;
+  color:#ffffff;
+}
+.public-guest-card .public-delivery-row.is-active:hover{
+  background:#27272a;
+  border-color:#27272a;
+}
+.public-guest-card .public-delivery-row.is-active .public-delivery-icon{
+  background:rgba(255,255,255,.12);
+  color:#ffffff;
+}
+.public-guest-card .public-delivery-row.is-active .public-delivery-name{
+  color:#ffffff;
+}
+.public-guest-card .public-delivery-row.is-active .public-delivery-state{
+  color:rgba(255,255,255,.72);
+}
+@media(prefers-color-scheme:dark){
+  .public-guest-card{
+    border-color:rgba(255,255,255,.09);
+    box-shadow:0 26px 64px rgba(0,0,0,.46);
+  }
+  .public-guest-card .public-delivery-row.is-active{
+    background:#f4f4f5;
+    border-color:#f4f4f5;
+    color:#111216;
+  }
+  .public-guest-card .public-delivery-row.is-active:hover{
+    background:#ffffff;
+    border-color:#ffffff;
+  }
+  .public-guest-card .public-delivery-row.is-active .public-delivery-icon{
+    background:rgba(17,18,22,.08);
+    color:#111216;
+  }
+  .public-guest-card .public-delivery-row.is-active .public-delivery-name{
+    color:#111216;
+  }
+  .public-guest-card .public-delivery-row.is-active .public-delivery-state{
+    color:rgba(17,18,22,.64);
+  }
+}

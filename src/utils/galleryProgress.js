@@ -325,3 +325,52 @@ export function saveRecentGallery({ code = '', label = '' } = {}, storage = null
     return [];
   }
 }
+
+/**
+ * Parses internal folder names like "261129 Lyora Aiko Takara (1st Birthday)"
+ * into clean client-facing editorial parts:
+ *   { title: "Lyora Aiko Takara", subtitle: "1st Birthday", dateLabel: "29 Nov 2026" }
+ */
+export function parseEditorialFolderTitle(raw = '') {
+  const original = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!original) return { title: '', subtitle: '', dateLabel: '' };
+
+  let rest = original;
+  let dateLabel = '';
+
+  const yymmdd = /^(\d{2})(\d{2})(\d{2})(?:[\s._-]+|$)/.exec(rest);
+  if (yymmdd) {
+    const yy = Number(yymmdd[1]);
+    const mm = Number(yymmdd[2]);
+    const dd = Number(yymmdd[3]);
+    const iso = `${2000 + yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    const formatted = formatEventDateDisplay(iso);
+    if (formatted) {
+      dateLabel = formatted;
+      rest = rest.slice(yymmdd[0].length).trim();
+    }
+  } else {
+    const yyyymmdd = /^(\d{4})[.\-/](\d{2})[.\-/](\d{2})(?:[\s._-]+|$)/.exec(rest);
+    if (yyyymmdd) {
+      const iso = `${yyyymmdd[1]}-${yyyymmdd[2]}-${yyyymmdd[3]}`;
+      const formatted = formatEventDateDisplay(iso);
+      if (formatted) {
+        dateLabel = formatted;
+        rest = rest.slice(yyyymmdd[0].length).trim();
+      }
+    }
+  }
+
+  let subtitle = '';
+  const parenMatch = /^(.*?)\s*\(\s*([^()]+?)\s*\)\s*$/.exec(rest);
+  if (parenMatch && parenMatch[1].trim()) {
+    rest = parenMatch[1].trim();
+    subtitle = parenMatch[2].trim();
+  }
+
+  return {
+    title: rest || original,
+    subtitle,
+    dateLabel,
+  };
+}
