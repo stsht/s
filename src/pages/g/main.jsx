@@ -1325,9 +1325,21 @@ function GalleryLinks({ payload }) {
           ) : heading}
         </h1>
 
-        <section className="public-progress" aria-label="Delivery progress">
+        <section
+          className={`public-progress${progress.steps.every((s) => s.state === 'done') ? ' is-complete' : ''}`}
+          aria-label="Delivery progress"
+        >
           <div className="public-progress-head">
-            <span className="public-progress-summary">{progress.summary}</span>
+            <span className="public-progress-status">
+              <span
+                className={`public-progress-pulse${progress.steps.every((s) => s.state === 'done') ? ' is-done' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="public-progress-summary">{progress.summary}</span>
+            </span>
+            <span className="public-progress-badge">
+              {progress.steps.every((s) => s.state === 'done') ? 'Ready' : 'Live'}
+            </span>
           </div>
           <ol className="public-progress-steps" style={{ '--step-count': progress.steps.length }}>
             {progress.steps.map((step) => (
@@ -1336,7 +1348,7 @@ function GalleryLinks({ payload }) {
                 className={`public-progress-step is-${step.state}`}
                 aria-current={step.state === 'active' ? 'step' : undefined}
               >
-                <span className="public-progress-dot" aria-hidden="true" />
+                <span className="public-progress-bar" aria-hidden="true" />
                 <span className="public-progress-label">{step.label}</span>
               </li>
             ))}
@@ -1375,6 +1387,7 @@ function GalleryLinks({ payload }) {
                   key={item.id}
                   type="button"
                   className="public-sneak-peek-tile"
+                  style={{ '--tile-idx': idx }}
                   onClick={() => setHighlightLightboxIndex((coverHighlight ? 1 : 0) + idx)}
                   aria-label={`View sneak peek ${idx + 1}`}
                 >
