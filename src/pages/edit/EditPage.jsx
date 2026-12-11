@@ -33,6 +33,7 @@ import { notifyDbRefresh } from '../../utils/dbSync.js';
 import {
   getHighlightCompressionPreset,
   MAX_SNEAK_PEEK_PHOTOS,
+  pickEditShuffleCandidates,
   planHighlightUploadBatch,
   splitHighlights,
 } from '../../utils/highlights.js';
@@ -2241,6 +2242,95 @@ export function EditPage() {
     }
   };
 
+  const handleShuffleGallerySneakPeek = async () => {
+    if (!galleryDeliveryId || galleryUploading) return;
+    const { batch, source } = pickEditShuffleCandidates(photos, MAX_SNEAK_PEEK_PHOTOS);
+    if (!batch.length) {
+      setGalleryMenuOpen(false);
+      showToast('No non-rejected photos available to shuffle');
+      return;
+    }
+
+    setGalleryMenuOpen(false);
+    setError('');
+    setGalleryUploading({ role: 'peek', done: 0, total: batch.length });
+
+    let uploadedCount = 0;
+    let failedCount = 0;
+    const preset = getHighlightCompressionPreset('peek');
+    const existingPeeks = gallerySplit.peeks;
+
+    try {
+      for (const oldPeek of existingPeeks) {
+        if (!oldPeek?.id) continue;
+        await fetch('/api/delivery-highlight-delete', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deliveryId: galleryDeliveryId, id: oldPeek.id }),
+        }).catch(() => {});
+      }
+      setGalleryHighlights((prev) => prev.filter((item) => item.role === 'cover'));
+
+      for (let i = 0; i < batch.length; i += 1) {
+        const photo = batch[i];
+        setGalleryUploading({ role: 'peek', done: i, total: batch.length });
+        try {
+          const sourceBlob = await resolveSourceBlobForExport(photo, 'webp');
+          const renderedBlob = await renderEditedImageBlob(sourceBlob, photo.settings, {
+            format: 'webp',
+            quality: preset.quality,
+            maxEdge: preset.maxDim,
+          });
+
+          let width = photo.width || 0;
+          let height = photo.height || 0;
+          if (typeof createImageBitmap === 'function') {
+            const bmp = await createImageBitmap(renderedBlob);
+            width = bmp.width;
+            height = bmp.height;
+            bmp.close();
+          }
+
+          const outName = `${stripFileExtension(photo.name) || `peek-${i + 1}`}.webp`;
+          const form = new FormData();
+          form.append('deliveryId', galleryDeliveryId);
+          form.append('role', 'peek');
+          form.append('filename', outName);
+          if (width > 0) form.append('width', String(width));
+          if (height > 0) form.append('height', String(height));
+          form.append('file', renderedBlob, outName);
+
+          const res = await fetch('/api/delivery-highlight-upload', {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: form,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.ok || !data.highlight) {
+            throw new Error(data?.error || `Upload failed (${res.status}).`);
+          }
+          uploadedCount += 1;
+          setGalleryHighlights((prev) => [...prev, data.highlight]);
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (uploadedCount > 0) {
+        notifyDbRefresh();
+      }
+      if (failedCount > 0) {
+        showToast(`Shuffled Sneak Peek: ${uploadedCount} added, ${failedCount} failed`);
+      } else {
+        const poolLabel = source === 'picked' ? 'picked' : 'non-rejected';
+        showToast(`Shuffled ${uploadedCount} ${poolLabel} ${uploadedCount === 1 ? 'photo' : 'photos'} to Sneak Peek`);
+      }
+    } finally {
+      setGalleryUploading(null);
+    }
+  };
+
   const handleRunExport = async () => {
     const list = exportTargetPhotos;
     if (!list.length || exportState) return;
@@ -2850,6 +2940,20 @@ export function EditPage() {
                           {galleryRemainingPeeks <= 0
                             ? 'Remove one in /db to add more'
                             : `1600px WebP · ${galleryRemainingPeeks} ${galleryRemainingPeeks === 1 ? 'slot' : 'slots'} left`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="edit-gallery-popover-btn"
+                        disabled={!photos.some((p) => p.flag !== 'rejected')}
+                        onClick={handleShuffleGallerySneakPeek}
+                      >
+                        <strong>Shuffle Sneak Peek (Up to {MAX_SNEAK_PEEK_PHOTOS})</strong>
+                        <span>
+                          {counts.picked > 0
+                            ? `Random from ${counts.picked} picked · skips rejected · keeps Cover`
+                            : 'Random non-rejected photos · keeps Cover'}
                         </span>
                       </button>
                       <p className="edit-gallery-popover-foot">

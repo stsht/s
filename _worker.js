@@ -4257,6 +4257,110 @@ async function handleAdminDeliveryHighlightFromPrint(request, env) {
   }
 }
 
+async function handleAdminDeliveryHighlightsShuffleFromPrint(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const bucket = requireProofingBucket(env);
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body.deliveryId || '').trim();
+    const requestedCount = Number(body.count || MAX_SNEAK_PEEK_HIGHLIGHTS);
+    const cap = Math.max(1, Math.min(MAX_SNEAK_PEEK_HIGHLIGHTS, Math.floor(Number.isFinite(requestedCount) ? requestedCount : MAX_SNEAK_PEEK_HIGHLIGHTS)));
+    if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    const selectedRows = await supabaseFetch(
+      env,
+      `/rest/v1/print_photos?select=id,delivery_id,filename,r2_key&delivery_id=eq.${encodeURIComponent(delivery.id)}&selected=eq.true&limit=1000`
+    );
+    const pool = (Array.isArray(selectedRows) ? selectedRows : []).filter((row) => row?.id && row?.r2_key);
+    if (!pool.length) {
+      return json({ error: 'No selected print photos available to shuffle.' }, 400);
+    }
+
+    // Fisher-Yates shuffle using crypto randomness
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+      const randArr = new Uint32Array(1);
+      crypto.getRandomValues(randArr);
+      const j = randArr[0] % (i + 1);
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    const chosen = shuffled.slice(0, cap);
+
+    const staged = [];
+    for (let i = 0; i < chosen.length; i += 1) {
+      const item = chosen[i];
+      const sourceObj = await bucket.get(item.r2_key);
+      if (!sourceObj) continue;
+      const rawBuffer = await sourceObj.arrayBuffer();
+      if (!rawBuffer.byteLength || rawBuffer.byteLength > MAX_HIGHLIGHT_UPLOAD_BYTES) continue;
+      const uint8 = new Uint8Array(rawBuffer);
+      const detected = detectHighlightImageFormat(uint8, String(sourceObj.httpMetadata?.contentType || ''));
+      if (!detected) continue;
+
+      const r2Key = `highlights/${delivery.id}/${crypto.randomUUID()}-peek.${detected.ext}`;
+      await bucket.put(r2Key, uint8, {
+        httpMetadata: {
+          contentType: detected.contentType,
+          cacheControl: 'private, max-age=2592000, immutable'
+        }
+      });
+      staged.push({
+        delivery_id: delivery.id,
+        role: 'peek',
+        r2_key: r2Key,
+        filename: cleanPrintPhotoFilename(item.filename || `peek-${i + 1}.${detected.ext}`),
+        sort_order: i + 1,
+        width: null,
+        height: null,
+        bytes: uint8.byteLength
+      });
+    }
+
+    if (!staged.length) {
+      return json({ error: 'Could not read any selected print photos from storage.' }, 404);
+    }
+
+    const existing = await loadHighlightsForDelivery(env, delivery.id);
+    const oldPeeks = existing.filter((row) => row.role === 'peek');
+    const existingCover = existing.find((row) => row.role === 'cover') || null;
+
+    try {
+      await supabaseFetch(
+        env,
+        `/rest/v1/delivery_highlights?delivery_id=eq.${encodeURIComponent(delivery.id)}&role=eq.peek`,
+        { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+      );
+      const inserted = await supabaseFetch(env, '/rest/v1/delivery_highlights', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(staged)
+      });
+      const newRows = Array.isArray(inserted) ? inserted : (inserted ? [inserted] : []);
+      for (const old of oldPeeks) {
+        if (old?.r2_key && String(old.r2_key).startsWith(`highlights/${delivery.id}/`)) {
+          await bucket.delete(old.r2_key).catch(() => {});
+        }
+      }
+      const allRows = existingCover ? [existingCover, ...newRows] : newRows;
+      return json({
+        ok: true,
+        addedCount: newRows.length,
+        highlights: allRows.map((row) => serializeDeliveryHighlight(row, '', true))
+      });
+    } catch (dbErr) {
+      for (const item of staged) {
+        await bucket.delete(item.r2_key).catch(() => {});
+      }
+      throw dbErr;
+    }
+  } catch (error) {
+    return json({ error: publicServerError('delivery-highlights-shuffle-from-print', error, 'Could not shuffle sneak peek from print selection.') }, 500);
+  }
+}
+
 async function handleAdminDeliveryHighlightDelete(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   try {
@@ -7891,6 +7995,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/delivery-highlights') return await handleAdminDeliveryHighlightsGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-upload') return await handleAdminDeliveryHighlightUpload(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-from-print') return await handleAdminDeliveryHighlightFromPrint(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/delivery-highlights-shuffle-from-print') return await handleAdminDeliveryHighlightsShuffleFromPrint(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-delete') return await handleAdminDeliveryHighlightDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-highlight-image') return await handleDeliveryHighlightImageGet(request, env, false);
       if (request.method === 'GET' && url.pathname === '/api/public-highlight-image') return await handleDeliveryHighlightImageGet(request, env, true);

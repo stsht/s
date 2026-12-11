@@ -160,3 +160,48 @@ export function planHighlightUploadBatch(items = [], role = 'peek', existingPeek
     remainingPeeks: Math.max(0, remaining - batch.length),
   };
 }
+
+/**
+ * Returns a new Fisher-Yates shuffled copy of `items` without mutating input.
+ */
+export function shuffleArray(items = [], rng = Math.random) {
+  const copy = Array.isArray(items) ? [...items] : [];
+  const rand = typeof rng === 'function' ? rng : Math.random;
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Picks up to `maxCount` shuffled candidates from `/edit` photos for Sneak Peek.
+ * Always excludes `rejected` photos; prefers `picked` photos when present and
+ * falls back to non-rejected (`unflagged`) photos otherwise.
+ */
+export function pickEditShuffleCandidates(
+  photos = [],
+  maxCount = MAX_SNEAK_PEEK_PHOTOS,
+  rng = Math.random,
+) {
+  const list = Array.isArray(photos) ? photos.filter(Boolean) : [];
+  const cap = Math.max(0, Math.min(MAX_SNEAK_PEEK_PHOTOS, Math.floor(Number(maxCount) || 0)));
+  if (!list.length || cap === 0) return { batch: [], source: 'none' };
+
+  const nonRejected = list.filter((p) => {
+    const flag = String(p?.flag ?? p?.status ?? 'unflagged').trim().toLowerCase();
+    return flag !== 'rejected';
+  });
+  if (!nonRejected.length) return { batch: [], source: 'none' };
+
+  const pickedOnly = nonRejected.filter((p) => {
+    const flag = String(p?.flag ?? p?.status ?? '').trim().toLowerCase();
+    return flag === 'picked';
+  });
+  const pool = pickedOnly.length > 0 ? pickedOnly : nonRejected;
+  const source = pickedOnly.length > 0 ? 'picked' : 'all';
+  return {
+    batch: shuffleArray(pool, rng).slice(0, cap),
+    source,
+  };
+}
