@@ -236,12 +236,35 @@ test('shouldPrioritizeGalleryFirst prioritizes photos only when links exist and 
   assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: false, invoice: { status: 'paid' } }), false);
 });
 
-test('getDeliverySectionCopy adapts copy to single vs multiple active links and final vs preview state', () => {
+test('getDeliverySectionCopy omits redundant copy for 0-1 links and prompts choice for 2+ links', () => {
   assert.equal(getDeliverySectionCopy({ activeLinkCount: 0, deliveryDone: true }), '');
-  assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: true }), 'Your final gallery is ready');
-  assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: false }), 'Your preview gallery is ready');
+  assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: true }), '');
+  assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: false }), '');
   assert.equal(
     getDeliverySectionCopy({ activeLinkCount: 2, deliveryDone: true }),
     'Choose your preferred delivery option below',
+  );
+});
+
+test('buildGalleryProgress emits Title Case boutique summaries across all stages', () => {
+  assert.equal(
+    buildGalleryProgress({ eventDate: '2026-12-08', todayIso: '2026-12-09', hasAnyDeliveryLink: true, deliveryDone: true, hasPrintPhotos: true, printSubmittedAt: '2026-12-09T10:00:00Z' }).summary,
+    'Gallery & Prints Complete',
+  );
+  assert.equal(
+    buildGalleryProgress({ eventDate: '2026-12-08', todayIso: '2026-12-09', hasAnyDeliveryLink: true, deliveryDone: true, hasPrintPhotos: true }).summary,
+    'Final Gallery Ready · Select Your Prints',
+  );
+  assert.equal(
+    buildGalleryProgress({ eventDate: '2026-12-08', todayIso: '2026-12-09', hasAnyDeliveryLink: true, deliveryDone: true }).summary,
+    'Final Gallery Ready',
+  );
+  assert.equal(
+    buildGalleryProgress({ eventDate: '2026-12-08', todayIso: '2026-12-09', hasAnyDeliveryLink: true, deliveryDone: false }).summary,
+    'Preview Gallery Ready',
+  );
+  assert.equal(
+    buildGalleryProgress({ eventDate: '2026-12-08', todayIso: '2026-12-09' }).summary,
+    'Editing Your Photos',
   );
 });

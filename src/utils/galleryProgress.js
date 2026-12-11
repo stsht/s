@@ -108,7 +108,7 @@ export function buildGalleryProgress({
   let preview = 'upcoming';
   let finalStep = 'upcoming';
   let printStep = 'upcoming';
-  let summary = countdown ? `Session booked · ${countdown.label}` : 'Session booked';
+  let summary = countdown ? `Session Booked · ${countdown.label}` : 'Session Booked';
 
   if (hasAnyDeliveryLink && deliveryDone) {
     booked = 'done';
@@ -118,13 +118,13 @@ export function buildGalleryProgress({
     if (hasPrintPhotos) {
       if (printSubmittedAt) {
         printStep = 'done';
-        summary = 'Final gallery & print selection complete';
+        summary = 'Gallery & Prints Complete';
       } else {
         printStep = 'active';
-        summary = 'Final gallery ready · Choose your prints';
+        summary = 'Final Gallery Ready · Select Your Prints';
       }
     } else {
-      summary = 'Your final gallery is ready';
+      summary = 'Final Gallery Ready';
     }
   } else if (hasAnyDeliveryLink) {
     booked = 'done';
@@ -132,14 +132,14 @@ export function buildGalleryProgress({
     preview = 'active';
     finalStep = 'upcoming';
     printStep = printSubmittedAt ? 'done' : 'upcoming';
-    summary = 'Preview gallery is ready to view';
+    summary = 'Preview Gallery Ready';
   } else if (hasEditingSession || eventPassed) {
     booked = 'done';
     editing = 'active';
     preview = 'upcoming';
     finalStep = 'upcoming';
     printStep = 'upcoming';
-    summary = 'Editing & curating your photos';
+    summary = 'Editing Your Photos';
   }
 
   const steps = [
@@ -390,19 +390,14 @@ export function shouldPrioritizeGalleryFirst({
 }
 
 /**
- * Returns context-aware copy above the active delivery link(s) so a single
- * available provider never asks the client to "choose" between options.
+ * Returns context-aware copy above the active delivery link(s).
+ * Returns empty string for a single provider (status is already shown in the
+ * progress header above) and prompts choice only when 2+ providers exist.
  */
 export function getDeliverySectionCopy({
   activeLinkCount = 0,
-  deliveryDone = false,
 } = {}) {
   const count = Number(activeLinkCount) || 0;
-  if (count <= 0) return '';
-  if (count === 1) {
-    return deliveryDone
-      ? 'Your final gallery is ready'
-      : 'Your preview gallery is ready';
-  }
+  if (count <= 1) return '';
   return 'Choose your preferred delivery option below';
 }

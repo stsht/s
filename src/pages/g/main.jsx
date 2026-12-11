@@ -237,6 +237,48 @@ function IconCalendar() {
     </svg>
   );
 }
+function IconInvoice() {
+  return (
+    <svg className="public-row-line-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M6.5 3.5h11a1.5 1.5 0 0 1 1.5 1.5v15.5l-2.5-1.6-2.25 1.6-2.25-1.6-2.25 1.6-2.25-1.6L5 20.5V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M8.75 9h6.5M8.75 12.75h4.25" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconPrint() {
+  return (
+    <svg className="public-row-line-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" strokeWidth="1.75" />
+      <circle cx="9" cy="9.5" r="1.4" stroke="currentColor" strokeWidth="1.6" />
+      <path d="m20 15.5-4.3-4.3a1.2 1.2 0 0 0-1.7 0L6.5 18.7" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function IconDeliveryService({ service }) {
+  if (service === 'db') {
+    return (
+      <svg className="public-row-line-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="m12 3.75 7 4-7 4-7-4 7-4Z" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+        <path d="m5 12 7 4 7-4" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="m5 16.25 7 4 7-4" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (service === 'wt') {
+    return (
+      <svg className="public-row-line-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 4.5v10.5m0 0-3.75-3.75M12 15l3.75-3.75" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="public-row-line-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M7.5 18.5h9.25a3.75 3.75 0 0 0 .55-7.46 5.25 5.25 0 0 0-10.1-1.3A3.5 3.5 0 0 0 7.5 18.5Z" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 10.5v5.25m0 0-2.1-2.1m2.1 2.1 2.1-2.1" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 function rupiah(value) {
   return new Intl.NumberFormat('id-ID', {
@@ -1468,7 +1510,7 @@ function GalleryLinks({ payload }) {
               href="#invoice"
               onClick={openInvoice}
             >
-              <span className="public-delivery-invoice-icon" aria-hidden="true">INV</span>
+              <span className="public-delivery-invoice-icon" aria-hidden="true"><IconInvoice /></span>
               <span className="public-delivery-invoice-label">Invoice</span>
               <span className="public-delivery-invoice-cta">{String(payload?.invoice?.status || '').toLowerCase() === 'paid' ? 'Paid' : 'View'}</span>
             </a>
@@ -1481,7 +1523,7 @@ function GalleryLinks({ payload }) {
                 className={`public-delivery-invoice${printSubmittedAt ? ' is-paid' : ''}`}
                 onClick={() => setPrintOpen(true)}
               >
-                <span className="public-delivery-invoice-icon" aria-hidden="true">PRT</span>
+                <span className="public-delivery-invoice-icon" aria-hidden="true"><IconPrint /></span>
                 <span className="public-delivery-invoice-label">Print Selection</span>
                 <span className="public-delivery-invoice-cta">
                   {printSubmittedAt
@@ -1527,7 +1569,7 @@ function GalleryLinks({ payload }) {
                 <p className="public-delivery-subcopy">{deliverySectionCopy}</p>
               ) : null}
               <div className="public-delivery-list">
-                {activeServices.map(({ fallback, icon, link }) => {
+                {activeServices.map(({ key, fallback, link }) => {
                   const url = link?.url || '';
                   const openUrl = link?.openUrl || url;
                   const name = link?.label || fallback;
@@ -1539,7 +1581,7 @@ function GalleryLinks({ payload }) {
                       rel="noopener"
                       target="_blank"
                     >
-                      <span className="public-delivery-icon">{icon}</span>
+                      <span className="public-delivery-icon" aria-hidden="true"><IconDeliveryService service={key} /></span>
                       <span className="public-delivery-name">{name}</span>
                       <span className="public-delivery-state">{isDeliveryDone ? 'Open' : 'PREVIEW'}</span>
                     </a>
@@ -2862,7 +2904,7 @@ function GuestGalleryView({ guestCode }) {
                   rel="noopener"
                   target="_blank"
                 >
-                  <span className="public-delivery-icon">{item.icon}</span>
+                  <span className="public-delivery-icon" aria-hidden="true"><IconDeliveryService service={item.key} /></span>
                   <span className="public-delivery-name">{item.label}</span>
                   <span className="public-delivery-state">{isDone ? 'Open' : 'PREVIEW'}</span>
                 </a>
