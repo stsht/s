@@ -8,7 +8,9 @@ import {
   getHighlightCompressionPreset,
   MAX_SNEAK_PEEK_PHOTOS,
   PEEK_MAX_DIM,
+  pickEditShuffleCandidates,
   planHighlightUploadBatch,
+  shuffleArray,
   splitHighlights,
 } from './highlights.js';
 
@@ -82,4 +84,43 @@ test('planHighlightUploadBatch caps sneak peeks to remaining slots and keeps sin
   const fullPlan = planHighlightUploadBatch(photos, 'peek', 6);
   assert.equal(fullPlan.batch.length, 0);
   assert.equal(fullPlan.clipped, true);
+});
+
+test('shuffleArray returns a non-mutating shuffled copy', () => {
+  const input = ['a', 'b', 'c', 'd'];
+  const out = shuffleArray(input, () => 0);
+  assert.deepEqual(input, ['a', 'b', 'c', 'd']);
+  assert.equal(out.length, 4);
+  assert.deepEqual([...out].sort(), ['a', 'b', 'c', 'd']);
+});
+
+test('pickEditShuffleCandidates always skips rejected photos, prefers picked, and falls back to unflagged', () => {
+  const mixed = [
+    { id: 'r1', flag: 'rejected' },
+    { id: 'u1', flag: 'unflagged' },
+    { id: 'p1', flag: 'picked' },
+    { id: 'p2', flag: 'picked' },
+    { id: 'r2', flag: 'rejected' },
+  ];
+  const fromPicked = pickEditShuffleCandidates(mixed, 6, () => 0.5);
+  assert.equal(fromPicked.source, 'picked');
+  assert.deepEqual(fromPicked.batch.map((p) => p.id).sort(), ['p1', 'p2']);
+
+  const noPicked = [
+    { id: 'r1', flag: 'rejected' },
+    { id: 'u1', flag: 'unflagged' },
+    { id: 'u2', flag: 'unflagged' },
+    { id: 'r2', flag: 'rejected' },
+  ];
+  const fromUnflagged = pickEditShuffleCandidates(noPicked, 6, () => 0.5);
+  assert.equal(fromUnflagged.source, 'all');
+  assert.deepEqual(fromUnflagged.batch.map((p) => p.id).sort(), ['u1', 'u2']);
+
+  const allRejected = [
+    { id: 'r1', flag: 'rejected' },
+    { id: 'r2', status: 'rejected' },
+  ];
+  const empty = pickEditShuffleCandidates(allRejected, 6);
+  assert.equal(empty.source, 'none');
+  assert.equal(empty.batch.length, 0);
 });

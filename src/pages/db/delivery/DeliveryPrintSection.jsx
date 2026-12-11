@@ -35,6 +35,7 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const [lightboxIndex, setLightboxIndex] = useState(-1);
   const [highlights, setHighlights] = useState([]);
   const [promotingRole, setPromotingRole] = useState('');
+  const [shufflingSneakPeek, setShufflingSneakPeek] = useState(false);
   const [lightboxFeedback, setLightboxFeedback] = useState('');
   const fileInputRef = useRef(null);
 
@@ -158,6 +159,37 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
       setLightboxFeedback(err?.message || 'Could not update gallery highlight.');
     } finally {
       setPromotingRole('');
+    }
+  }
+
+  async function handleShuffleFromPrint() {
+    if (!deliveryId || !selectedPhotos.length || shufflingSneakPeek) return;
+    setShufflingSneakPeek(true);
+    setStatusNote('');
+    try {
+      const res = await fetch('/api/delivery-highlights-shuffle-from-print', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deliveryId,
+          count: MAX_SNEAK_PEEK_PHOTOS,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Could not shuffle Sneak Peek.');
+      }
+      if (Array.isArray(data.highlights)) {
+        setHighlights(data.highlights);
+      }
+      const added = Number(data.addedCount || 0);
+      setStatusNote(`Shuffled ${added} selected ${added === 1 ? 'photo' : 'photos'} to Sneak Peek ✓`);
+      window.dispatchEvent(new CustomEvent('ss:highlights-updated', { detail: { deliveryId } }));
+    } catch (err) {
+      setStatusNote(err?.message || 'Could not shuffle Sneak Peek.');
+    } finally {
+      setShufflingSneakPeek(false);
     }
   }
 
@@ -494,6 +526,15 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
           <div className="dd-print-selected-head">
             <span className="dd-eyebrow">Selected Photos ({selectedPhotos.length})</span>
             <div className="dd-print-selected-actions">
+              <button
+                type="button"
+                className="dd-print-btn dd-print-btn--ghost"
+                onClick={handleShuffleFromPrint}
+                disabled={shufflingSneakPeek}
+                title="Randomly fill up to 6 Sneak Peek highlights from selected prints (keeps Cover unchanged)"
+              >
+                {shufflingSneakPeek ? 'Shuffling…' : 'Shuffle Sneak Peek'}
+              </button>
               <button
                 type="button"
                 className={`dd-print-btn dd-print-btn--ghost${copied ? ' is-flash' : ''}`}

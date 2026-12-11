@@ -1338,3 +1338,137 @@ test('POST /api/delivery-highlight-from-print enforces admin auth, copies into i
     assert.equal(seventhPeek.status, 400);
   });
 });
+
+test('POST /api/delivery-highlights-shuffle-from-print enforces admin auth, shuffles up to 6 selected print photos into highlights/, replaces old peeks, and keeps Cover untouched', async () => {
+  const ip = '198.51.100.41';
+  const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+  const r2Store = new Map([
+    ['highlights/del-shuf/existing-cover.webp', { bytes: webpBytes, contentType: 'image/webp' }],
+    ['highlights/del-shuf/old-peek-1.webp', { bytes: webpBytes, contentType: 'image/webp' }],
+  ]);
+  const selectedPrintRows = [];
+  for (let i = 1; i <= 8; i += 1) {
+    const key = `print/del-shuf/LYR-00${i}.webp`;
+    r2Store.set(key, { bytes: webpBytes, contentType: 'image/webp' });
+    selectedPrintRows.push({
+      id: `p-${i}`,
+      delivery_id: 'del-shuf',
+      filename: `LYR-00${i}.webp`,
+      r2_key: key,
+    });
+  }
+  const deletedKeys = [];
+  let highlightRows = [
+    { id: 'hl-cover', delivery_id: 'del-shuf', role: 'cover', r2_key: 'highlights/del-shuf/existing-cover.webp', filename: 'cover.webp', sort_order: 0, bytes: 16 },
+    { id: 'hl-old-peek', delivery_id: 'del-shuf', role: 'peek', r2_key: 'highlights/del-shuf/old-peek-1.webp', filename: 'old.webp', sort_order: 1, bytes: 16 },
+  ];
+
+  const mockBucket = {
+    async get(key) {
+      const entry = r2Store.get(key);
+      if (!entry) return null;
+      return {
+        httpMetadata: { contentType: entry.contentType },
+        async arrayBuffer() {
+          return entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength);
+        },
+      };
+    },
+    async put(key, value, opts = {}) {
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+      r2Store.set(key, { bytes, contentType: opts.httpMetadata?.contentType || 'image/webp' });
+    },
+    async delete(key) {
+      deletedKeys.push(key);
+      r2Store.delete(key);
+    },
+  };
+  const envWithR2 = { ...BASE_ENV, PROOFING_BUCKET: mockBucket };
+
+  await withMockFetch(async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/deliveries?')) {
+      return new Response(JSON.stringify([{ id: 'del-shuf', short_code: 'shuf1236789a' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/print_photos?') && u.includes('selected=eq.true')) {
+      return new Response(JSON.stringify(selectedPrintRows), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_highlights')) {
+      if (method === 'GET') {
+        return new Response(JSON.stringify(highlightRows), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'DELETE' && u.includes('role=eq.peek')) {
+        highlightRows = highlightRows.filter((row) => row.role !== 'peek');
+        return new Response(null, { status: 204 });
+      }
+      if (method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const rows = Array.isArray(body) ? body : [body];
+        const created = rows.map((r, idx) => ({ id: `hl-new-${idx + 1}`, ...r }));
+        highlightRows.push(...created);
+        return new Response(JSON.stringify(created), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  }, async () => {
+    const unauth = await worker.fetch(
+      makeReq('/api/delivery-highlights-shuffle-from-print', {
+        method: 'POST',
+        ip,
+        body: { deliveryId: 'del-shuf' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(unauth.status, 401);
+
+    const login = await worker.fetch(
+      makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+      envWithR2,
+      {},
+    );
+    const adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+    const res = await worker.fetch(
+      makeReq('/api/delivery-highlights-shuffle-from-print', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { deliveryId: 'del-shuf', count: 6 },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.addedCount, 6);
+    assert.equal(data.highlights.length, 7); // 1 untouched cover + 6 new peeks
+    assert.equal(data.highlights.filter((h) => h.role === 'cover').length, 1);
+    assert.equal(data.highlights.filter((h) => h.role === 'peek').length, 6);
+
+    // Old peek R2 object cleaned up; existing cover & all print sources untouched
+    assert.equal(deletedKeys.includes('highlights/del-shuf/old-peek-1.webp'), true);
+    assert.equal(deletedKeys.includes('highlights/del-shuf/existing-cover.webp'), false);
+    assert.equal(r2Store.has('highlights/del-shuf/existing-cover.webp'), true);
+    for (const row of selectedPrintRows) {
+      assert.equal(r2Store.has(row.r2_key), true);
+    }
+    for (const row of highlightRows.filter((h) => h.role === 'peek')) {
+      assert.match(row.r2_key, /^highlights\/del-shuf\/.+-peek\.webp$/);
+    }
+  });
+});

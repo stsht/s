@@ -5,7 +5,7 @@ import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
 import { HighlightLightbox } from '../../components/HighlightLightbox.jsx';
 import { buildExtraPhotosWhatsAppUrl } from '../../utils/printSelection.js';
 import {
-  buildLightboxHighlightList,
+  shuffleArray,
   splitHighlights,
 } from '../../utils/highlights.js';
 import {
@@ -584,13 +584,13 @@ function GalleryLinks({ payload }) {
     }
   }, [delivery?.guestShare?.enabled, delivery?.guestShare?.code, delivery?.guestShare?.path]);
 
-  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(
-    () => splitHighlights(payload?.highlights || []),
-    [payload?.highlights],
-  );
+  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(() => {
+    const split = splitHighlights(payload?.highlights || []);
+    return { cover: split.cover, peeks: shuffleArray(split.peeks) };
+  }, [payload?.highlights]);
   const lightboxHighlights = useMemo(
-    () => buildLightboxHighlightList(payload?.highlights || []),
-    [payload?.highlights],
+    () => (coverHighlight ? [coverHighlight, ...peekHighlights] : peekHighlights),
+    [coverHighlight, peekHighlights],
   );
 
   useEffect(() => {
@@ -2759,13 +2759,13 @@ function GuestGalleryView({ guestCode }) {
   const folderLabel = String(delivery.folderName || '').trim();
   const displayClientName = formatDeliveryGreetingName(delivery.clientName);
   const titleText = folderLabel || (displayClientName ? `${displayClientName}'s Gallery` : 'Photo Gallery');
-  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(
-    () => splitHighlights(payload?.highlights || []),
-    [payload?.highlights],
-  );
+  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(() => {
+    const split = splitHighlights(payload?.highlights || []);
+    return { cover: split.cover, peeks: shuffleArray(split.peeks) };
+  }, [payload?.highlights]);
   const lightboxHighlights = useMemo(
-    () => buildLightboxHighlightList(payload?.highlights || []),
-    [payload?.highlights],
+    () => (coverHighlight ? [coverHighlight, ...peekHighlights] : peekHighlights),
+    [coverHighlight, peekHighlights],
   );
   const availableLinks = useMemo(() => {
     const incoming = Array.isArray(payload?.links) ? payload.links : [];
