@@ -399,5 +399,5 @@ export function getDeliverySectionCopy({
 } = {}) {
   const count = Number(activeLinkCount) || 0;
   if (count <= 1) return '';
-  return 'Choose your preferred delivery option below';
+  return 'Download Your Gallery';
 }

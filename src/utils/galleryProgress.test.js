@@ -242,7 +242,7 @@ test('getDeliverySectionCopy omits redundant copy for 0-1 links and prompts choi
   assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: false }), '');
   assert.equal(
     getDeliverySectionCopy({ activeLinkCount: 2, deliveryDone: true }),
-    'Choose your preferred delivery option below',
+    'Download Your Gallery',
   );
 });
 
