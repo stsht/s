@@ -2234,9 +2234,3 @@ button.public-delivery-invoice{
     animation:none;
   }
 }
-
-.public-invoice-fullscreen-img{
-  will-change:transform;
-  backface-visibility:hidden;
-  -webkit-backface-visibility:hidden;
-}
