@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { buildShortUrl, copyToClipboard, resolveDeliveryShortCode } from './deliveryHelpers.js';
 import { buildPrintMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { readUseLastNamePref } from '../../../utils/salutationPrefs.js';
+import { MAX_SNEAK_PEEK_PHOTOS, splitHighlights } from '../../../utils/highlights.js';
 import {
   analyzePrintPhotoSequence,
   compressImageToWebp,
@@ -12,6 +14,8 @@ import {
   stripFileExtension,
 } from '../../../utils/printSelection.js';
 
+const COMPACT_FILENAME_PREVIEW_COUNT = 6;
+
 export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const [photos, setPhotos] = useState([]);
   const [printLimit, setPrintLimit] = useState('');
@@ -21,18 +25,26 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const [uploadProgress, setUploadProgress] = useState('');
   const [uploadPercent, setUploadPercent] = useState(0);
   const [showFileLog, setShowFileLog] = useState(false);
+  const [showFullNames, setShowFullNames] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copiedRegex, setCopiedRegex] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [statusNote, setStatusNote] = useState('');
+  const [lightboxIndex, setLightboxIndex] = useState(-1);
+  const [highlights, setHighlights] = useState([]);
+  const [promotingRole, setPromotingRole] = useState('');
+  const [lightboxFeedback, setLightboxFeedback] = useState('');
   const fileInputRef = useRef(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setConfirmClear(false);
+    setShowFullNames(false);
+    setLightboxIndex(-1);
+    setLightboxFeedback('');
     setStatusNote('');
     fetch(`/api/print-photos?deliveryId=${encodeURIComponent(deliveryId)}`, { credentials: 'same-origin' })
       .then((res) => res.json())
@@ -47,6 +59,22 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
     return () => { active = false; };
   }, [deliveryId]);
 
+  useEffect(() => {
+    if (!deliveryId) {
+      setHighlights([]);
+      return undefined;
+    }
+    let active = true;
+    fetch(`/api/delivery-highlights?deliveryId=${encodeURIComponent(deliveryId)}`, { credentials: 'same-origin' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setHighlights(Array.isArray(data.highlights) ? data.highlights : []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [deliveryId]);
+
   const sortedPhotos = useMemo(() => sortPrintPhotos(photos), [photos]);
   const selectedPhotos = useMemo(() => sortedPhotos.filter((p) => p.selected), [sortedPhotos]);
   const groupedSelected = useMemo(() => groupSelectedPrintPhotos(sortedPhotos), [sortedPhotos]);
@@ -57,6 +85,81 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
     () => sequenceGroups.reduce((sum, g) => sum + g.missingCount, 0),
     [sequenceGroups]
   );
+  const { cover: currentCover, peeks: currentPeeks } = useMemo(
+    () => splitHighlights(highlights),
+    [highlights]
+  );
+  const compactFilenameSummary = useMemo(() => {
+    if (!selectedPhotos.length) return '';
+    const names = selectedPhotos.map((item) => stripFileExtension(item.filename || '') || item.filename || '');
+    if (names.length <= COMPACT_FILENAME_PREVIEW_COUNT) return names.join(', ');
+    const hidden = names.length - COMPACT_FILENAME_PREVIEW_COUNT;
+    return `${names.slice(0, COMPACT_FILENAME_PREVIEW_COUNT).join(', ')}, … (+${hidden} more)`;
+  }, [selectedPhotos]);
+  const activeLightboxPhoto = lightboxIndex >= 0 && lightboxIndex < selectedPhotos.length
+    ? selectedPhotos[lightboxIndex]
+    : null;
+
+  useEffect(() => {
+    if (!activeLightboxPhoto) return undefined;
+    function handleKey(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setLightboxIndex(-1);
+        setLightboxFeedback('');
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setLightboxFeedback('');
+        setLightboxIndex((idx) => (idx > 0 ? idx - 1 : idx));
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        setLightboxFeedback('');
+        setLightboxIndex((idx) => (idx < selectedPhotos.length - 1 ? idx + 1 : idx));
+      }
+    }
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [activeLightboxPhoto, selectedPhotos.length]);
+
+  async function handlePromoteToHighlight(photo, role) {
+    if (!photo?.id || !deliveryId || promotingRole) return;
+    setPromotingRole(role);
+    setLightboxFeedback('');
+    try {
+      const res = await fetch('/api/delivery-highlight-from-print', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deliveryId,
+          printPhotoId: photo.id,
+          role,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.highlight) {
+        throw new Error(data?.error || 'Could not update gallery highlight.');
+      }
+      setHighlights((prev) => {
+        const next = role === 'cover'
+          ? [data.highlight, ...prev.filter((item) => item.role !== 'cover')]
+          : [...prev, data.highlight];
+        return next;
+      });
+      if (role === 'cover') {
+        setLightboxFeedback('Cover photo updated ✓');
+      } else {
+        const nextCount = Math.min(MAX_SNEAK_PEEK_PHOTOS, currentPeeks.length + 1);
+        setLightboxFeedback(`Added to Sneak Peek (${nextCount}/${MAX_SNEAK_PEEK_PHOTOS}) ✓`);
+      }
+      window.dispatchEvent(new CustomEvent('ss:highlights-updated', { detail: { deliveryId } }));
+    } catch (err) {
+      setLightboxFeedback(err?.message || 'Could not update gallery highlight.');
+    } finally {
+      setPromotingRole('');
+    }
+  }
 
   async function handleSaveQuota() {
     if (savingSettings) return;
@@ -389,7 +492,7 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
       {selectedPhotos.length ? (
         <div className="dd-print-selected">
           <div className="dd-print-selected-head">
-            <span className="dd-eyebrow">Selected Filenames ({selectedPhotos.length})</span>
+            <span className="dd-eyebrow">Selected Photos ({selectedPhotos.length})</span>
             <div className="dd-print-selected-actions">
               <button
                 type="button"
@@ -410,23 +513,161 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
               ) : null}
             </div>
           </div>
-          <div className="dd-print-groups">
-            {groupedSelected.map((group) => (
-              <div key={group.prefix || 'all'} className="dd-print-group">
-                {groupedSelected.length > 1 ? (
-                  <p className="dd-print-group-title">
-                    {group.prefix || 'Other'} <span>({group.items.length})</span>
-                  </p>
-                ) : null}
-                <ul className="dd-print-list">
-                  {group.items.map((item) => (
-                    <li key={item.id}>{item.displayName}</li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+
+          <button
+            type="button"
+            className={`dd-print-compact-names${showFullNames ? ' is-open' : ''}`}
+            onClick={() => setShowFullNames((v) => !v)}
+            aria-expanded={showFullNames}
+            title={showFullNames ? 'Collapse filename list' : 'Expand full filename list'}
+          >
+            <span className="dd-print-compact-names-text">{compactFilenameSummary}</span>
+            <span className="dd-print-compact-names-toggle">
+              {showFullNames ? 'Hide list' : 'List'}
+            </span>
+          </button>
+
+          {showFullNames ? (
+            <div className="dd-print-groups">
+              {groupedSelected.map((group) => (
+                <div key={group.prefix || 'all'} className="dd-print-group">
+                  {groupedSelected.length > 1 ? (
+                    <p className="dd-print-group-title">
+                      {group.prefix || 'Other'} <span>({group.items.length})</span>
+                    </p>
+                  ) : null}
+                  <ul className="dd-print-list">
+                    {group.items.map((item) => (
+                      <li key={item.id}>{item.displayName}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="dd-print-thumb-grid" aria-label="Selected print thumbnails">
+            {selectedPhotos.map((photo, idx) => {
+              const displayName = stripFileExtension(photo.filename || '') || photo.filename || `Photo ${idx + 1}`;
+              const src = photo.imageUrl || `/api/print-photo-image?id=${encodeURIComponent(photo.id)}`;
+              return (
+                <button
+                  key={photo.id}
+                  type="button"
+                  className="dd-print-thumb"
+                  onClick={() => {
+                    setLightboxFeedback('');
+                    setLightboxIndex(idx);
+                  }}
+                  title={`Open ${displayName}`}
+                >
+                  <img
+                    src={src}
+                    alt={displayName}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="dd-print-thumb-label">{displayName}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
+      ) : null}
+
+      {activeLightboxPhoto && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="dd-print-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Selected photo preview"
+          onClick={() => {
+            setLightboxIndex(-1);
+            setLightboxFeedback('');
+          }}
+        >
+          <div className="dd-print-lightbox-top" onClick={(e) => e.stopPropagation()}>
+            <div className="dd-print-lightbox-meta">
+              <strong>{stripFileExtension(activeLightboxPhoto.filename || '') || activeLightboxPhoto.filename}</strong>
+              <span>{lightboxIndex + 1} / {selectedPhotos.length}</span>
+            </div>
+            <button
+              type="button"
+              className="dd-print-lightbox-close"
+              onClick={() => {
+                setLightboxIndex(-1);
+                setLightboxFeedback('');
+              }}
+              aria-label="Close preview"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="dd-print-lightbox-stage" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="dd-print-lightbox-nav is-prev"
+              disabled={lightboxIndex <= 0}
+              onClick={() => {
+                setLightboxFeedback('');
+                setLightboxIndex((idx) => Math.max(0, idx - 1));
+              }}
+              aria-label="Previous photo"
+            >
+              ‹
+            </button>
+            <img
+              className="dd-print-lightbox-img"
+              src={activeLightboxPhoto.imageUrl || `/api/print-photo-image?id=${encodeURIComponent(activeLightboxPhoto.id)}`}
+              alt={stripFileExtension(activeLightboxPhoto.filename || '') || activeLightboxPhoto.filename}
+              decoding="async"
+            />
+            <button
+              type="button"
+              className="dd-print-lightbox-nav is-next"
+              disabled={lightboxIndex >= selectedPhotos.length - 1}
+              onClick={() => {
+                setLightboxFeedback('');
+                setLightboxIndex((idx) => Math.min(selectedPhotos.length - 1, idx + 1));
+              }}
+              aria-label="Next photo"
+            >
+              ›
+            </button>
+          </div>
+
+          <div className="dd-print-lightbox-bar" onClick={(e) => e.stopPropagation()}>
+            <div className="dd-print-lightbox-actions">
+              <button
+                type="button"
+                className="dd-print-lightbox-btn is-primary"
+                disabled={Boolean(promotingRole)}
+                onClick={() => handlePromoteToHighlight(activeLightboxPhoto, 'cover')}
+              >
+                {promotingRole === 'cover'
+                  ? 'Setting Cover…'
+                  : (currentCover ? 'Replace Cover Photo' : 'Set as Cover')}
+              </button>
+              <button
+                type="button"
+                className="dd-print-lightbox-btn"
+                disabled={Boolean(promotingRole) || currentPeeks.length >= MAX_SNEAK_PEEK_PHOTOS}
+                onClick={() => handlePromoteToHighlight(activeLightboxPhoto, 'peek')}
+              >
+                {promotingRole === 'peek'
+                  ? 'Adding…'
+                  : currentPeeks.length >= MAX_SNEAK_PEEK_PHOTOS
+                    ? `Sneak Peek Full (${MAX_SNEAK_PEEK_PHOTOS}/${MAX_SNEAK_PEEK_PHOTOS})`
+                    : `Add to Sneak Peek (${currentPeeks.length}/${MAX_SNEAK_PEEK_PHOTOS})`}
+              </button>
+            </div>
+            {lightboxFeedback ? (
+              <p className="dd-print-lightbox-feedback" role="status">{lightboxFeedback}</p>
+            ) : null}
+          </div>
+        </div>,
+        document.body
       ) : null}
 
       <div className="dd-print-footer">

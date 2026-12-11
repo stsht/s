@@ -1163,3 +1163,178 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
     assert.equal(disabledImg.status, 401);
   });
 });
+
+test('POST /api/delivery-highlight-from-print enforces admin auth, copies into isolated highlights/ R2 prefix, replaces cover, and caps sneak peek at 6', async () => {
+  const ip = '198.51.100.39';
+  const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+  const r2Store = new Map([
+    ['print/del-hl-print/LYR-003.webp', { bytes: webpBytes, contentType: 'image/webp' }],
+  ]);
+  const deletedKeys = [];
+  let highlightRows = [];
+
+  const mockBucket = {
+    async get(key) {
+      const entry = r2Store.get(key);
+      if (!entry) return null;
+      return {
+        httpMetadata: { contentType: entry.contentType },
+        async arrayBuffer() {
+          return entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength);
+        },
+      };
+    },
+    async put(key, value, opts = {}) {
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+      r2Store.set(key, { bytes, contentType: opts.httpMetadata?.contentType || 'image/webp' });
+    },
+    async delete(key) {
+      deletedKeys.push(key);
+      r2Store.delete(key);
+    },
+  };
+  const envWithR2 = { ...BASE_ENV, PROOFING_BUCKET: mockBucket };
+
+  await withMockFetch(async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/deliveries?')) {
+      return new Response(JSON.stringify([{ id: 'del-hl-print', short_code: 'hlprint12367' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/print_photos?')) {
+      if (u.includes('id=eq.print-1') && u.includes('delivery_id=eq.del-hl-print')) {
+        return new Response(JSON.stringify([{
+          id: 'print-1',
+          delivery_id: 'del-hl-print',
+          filename: 'LYR-003.webp',
+          r2_key: 'print/del-hl-print/LYR-003.webp',
+        }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_highlights')) {
+      if (method === 'GET') {
+        return new Response(JSON.stringify(highlightRows), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'DELETE') {
+        if (u.includes('role=eq.cover')) {
+          highlightRows = highlightRows.filter((row) => row.role !== 'cover');
+        }
+        return new Response(null, { status: 204 });
+      }
+      if (method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const created = { id: `hl-${highlightRows.length + 1}`, ...body };
+        highlightRows.push(created);
+        return new Response(JSON.stringify([created]), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  }, async () => {
+    // 1. Unauthenticated rejected with 401
+    const unauth = await worker.fetch(
+      makeReq('/api/delivery-highlight-from-print', {
+        method: 'POST',
+        ip,
+        body: { deliveryId: 'del-hl-print', printPhotoId: 'print-1', role: 'cover' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(unauth.status, 401);
+
+    // Sign in as admin
+    const login = await worker.fetch(
+      makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(login.status, 200);
+    const adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+    // 2. Unknown or cross-delivery printPhotoId returns 404
+    const missing = await worker.fetch(
+      makeReq('/api/delivery-highlight-from-print', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { deliveryId: 'del-hl-print', printPhotoId: 'other-photo', role: 'cover' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(missing.status, 404);
+
+    // 3. Promote print photo to Cover -> copied to isolated highlights/ prefix
+    const firstCover = await worker.fetch(
+      makeReq('/api/delivery-highlight-from-print', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { deliveryId: 'del-hl-print', printPhotoId: 'print-1', role: 'cover' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(firstCover.status, 200);
+    const firstCoverKey = highlightRows.find((r) => r.role === 'cover')?.r2_key || '';
+    assert.match(firstCoverKey, /^highlights\/del-hl-print\/.+-cover\.webp$/);
+    assert.equal(r2Store.has('print/del-hl-print/LYR-003.webp'), true);
+
+    // 4. Replacing Cover deletes previous cover R2 key while keeping source print photo intact
+    const secondCover = await worker.fetch(
+      makeReq('/api/delivery-highlight-from-print', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { deliveryId: 'del-hl-print', printPhotoId: 'print-1', role: 'cover' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(secondCover.status, 200);
+    assert.equal(deletedKeys.includes(firstCoverKey), true);
+    assert.equal(r2Store.has('print/del-hl-print/LYR-003.webp'), true);
+
+    // 5. Sneak Peek accepts up to 6 and rejects the 7th with 400
+    for (let i = 0; i < 6; i += 1) {
+      const peekRes = await worker.fetch(
+        makeReq('/api/delivery-highlight-from-print', {
+          method: 'POST',
+          ip,
+          headers: { cookie: adminCookie },
+          body: { deliveryId: 'del-hl-print', printPhotoId: 'print-1', role: 'peek' },
+        }),
+        envWithR2,
+        {},
+      );
+      assert.equal(peekRes.status, 200);
+    }
+    const seventhPeek = await worker.fetch(
+      makeReq('/api/delivery-highlight-from-print', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { deliveryId: 'del-hl-print', printPhotoId: 'print-1', role: 'peek' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(seventhPeek.status, 400);
+  });
+});
