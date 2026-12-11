@@ -2089,3 +2089,62 @@ button.public-delivery-invoice{
     color:rgba(17,18,22,.64);
   }
 }
+
+/* Minimalist line icons & primary gallery CTA hierarchy */
+.public-row-line-icon{
+  width:18px;
+  height:18px;
+  display:block;
+  flex:none;
+}
+.public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active{
+  border:1px solid rgba(20,20,20,.08);
+}
+.public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active .public-delivery-state{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-height:30px;
+  padding:0 14px;
+  border-radius:999px;
+  background:#141414;
+  color:#ffffff;
+  font-size:10.5px;
+  font-weight:700;
+  letter-spacing:.11em;
+  text-transform:uppercase;
+  transition:background .16s ease,transform .16s ease,opacity .16s ease;
+}
+.public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active:hover .public-delivery-state{
+  opacity:.9;
+}
+.public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active.is-preview .public-delivery-state{
+  background:transparent;
+  color:#141414;
+  border:1px solid rgba(20,20,20,.26);
+}
+@media(prefers-color-scheme:dark){
+  .public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active{
+    border-color:rgba(255,255,255,.10);
+  }
+  .public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active .public-delivery-state{
+    background:#f6f8ff;
+    color:#111216;
+  }
+  .public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active.is-preview .public-delivery-state{
+    background:transparent;
+    color:#f6f8ff;
+    border-color:rgba(255,255,255,.28);
+  }
+}
+@media(max-width:380px){
+  .public-row-line-icon{
+    width:16px;
+    height:16px;
+  }
+  .public-delivery-card:not(.public-guest-card) .public-delivery-row.is-active .public-delivery-state{
+    min-height:28px;
+    padding:0 11px;
+    font-size:10px;
+  }
+}
