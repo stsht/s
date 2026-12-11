@@ -1130,15 +1130,41 @@ button.public-delivery-invoice{
   gap:5px;
   pointer-events:none;
 }
-.public-cover-hero-bar{
-  flex:1;
-  height:2px;
-  border-radius:999px;
-  background:rgba(255,255,255,.30);
-  transition:background .45s ease;
+@keyframes ssHeroBarFill{
+  from{transform:scaleX(0)}
+  to{transform:scaleX(1)}
 }
-.public-cover-hero-bar.is-active{
+.public-cover-hero-bar{
+  position:relative;
+  flex:1;
+  height:2.5px;
+  border-radius:999px;
+  overflow:hidden;
+  background:rgba(255,255,255,.28);
+}
+.public-cover-hero-bar-fill{
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
   background:rgba(255,255,255,.94);
+  transform-origin:left center;
+  transform:scaleX(0);
+  will-change:transform;
+}
+.public-cover-hero-bar.is-done .public-cover-hero-bar-fill{
+  transform:scaleX(1);
+}
+.public-cover-hero-bar.is-active .public-cover-hero-bar-fill{
+  animation:ssHeroBarFill var(--hero-duration, 4800ms) linear forwards;
+}
+.public-cover-hero.is-paused .public-cover-hero-bar.is-active .public-cover-hero-bar-fill{
+  animation-play-state:paused;
+}
+@media(prefers-reduced-motion:reduce){
+  .public-cover-hero-bar.is-active .public-cover-hero-bar-fill{
+    animation:none;
+    transform:scaleX(1);
+  }
 }
 
 .public-sneak-peek{
@@ -2207,4 +2233,10 @@ button.public-delivery-invoice{
   .public-delivery-card > *{
     animation:none;
   }
+}
+
+.public-invoice-fullscreen-img{
+  will-change:transform;
+  backface-visibility:hidden;
+  -webkit-backface-visibility:hidden;
 }

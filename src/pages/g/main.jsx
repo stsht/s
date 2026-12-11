@@ -284,10 +284,12 @@ const HERO_CROSSFADE_INTERVAL_MS = 4800;
 
 function EditorialHeroShowcase({ items = [], titleText = '', paused = false, onOpen }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [cycleKey, setCycleKey] = useState(0);
   const count = items.length;
 
   useEffect(() => {
     setActiveIndex(0);
+    setCycleKey((k) => k + 1);
   }, [count]);
 
   useEffect(() => {
@@ -295,21 +297,45 @@ function EditorialHeroShowcase({ items = [], titleText = '', paused = false, onO
     const reduced = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
     if (reduced) return undefined;
-    const id = window.setInterval(() => {
+    const id = window.setTimeout(() => {
       setActiveIndex((prev) => (prev + 1) % count);
+      setCycleKey((k) => k + 1);
     }, HERO_CROSSFADE_INTERVAL_MS);
-    return () => window.clearInterval(id);
-  }, [count, paused]);
+    return () => window.clearTimeout(id);
+  }, [count, paused, activeIndex, cycleKey]);
 
   if (!count) return null;
   const safeIndex = activeIndex % count;
 
+  function handleHeroClick(event) {
+    if (count > 1) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const relX = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
+      if (relX < 0.28) {
+        setActiveIndex((prev) => (prev - 1 + count) % count);
+        setCycleKey((k) => k + 1);
+        return;
+      }
+      if (relX > 0.72) {
+        setActiveIndex((prev) => (prev + 1) % count);
+        setCycleKey((k) => k + 1);
+        return;
+      }
+    }
+    onOpen?.(safeIndex);
+  }
+
   return (
     <button
       type="button"
-      className="public-cover-hero"
-      onClick={() => onOpen?.(safeIndex)}
-      aria-label={count > 1 ? `Open highlights (${safeIndex + 1} of ${count})` : 'Open cover photo'}
+      className={`public-cover-hero${paused ? ' is-paused' : ''}`}
+      style={{ '--hero-duration': `${HERO_CROSSFADE_INTERVAL_MS}ms` }}
+      onClick={handleHeroClick}
+      aria-label={
+        count > 1
+          ? `Highlights (${safeIndex + 1} of ${count}). Tap left or right to switch, center to expand.`
+          : 'Open cover photo'
+      }
     >
       {items.map((item, idx) => (
         <img
@@ -324,12 +350,17 @@ function EditorialHeroShowcase({ items = [], titleText = '', paused = false, onO
       ))}
       {count > 1 ? (
         <span className="public-cover-hero-indicators" aria-hidden="true">
-          {items.map((item, idx) => (
-            <span
-              key={item.id}
-              className={`public-cover-hero-bar${idx === safeIndex ? ' is-active' : ''}`}
-            />
-          ))}
+          {items.map((item, idx) => {
+            const state = idx < safeIndex ? 'is-done' : idx === safeIndex ? 'is-active' : 'is-upcoming';
+            return (
+              <span key={item.id} className={`public-cover-hero-bar ${state}`}>
+                <span
+                  key={idx === safeIndex ? `fill-${cycleKey}` : 'fill-static'}
+                  className="public-cover-hero-bar-fill"
+                />
+              </span>
+            );
+          })}
         </span>
       ) : null}
     </button>
@@ -2274,6 +2305,7 @@ function GalleryLinks({ payload }) {
                 src={invoiceImage}
                 alt={`${invoiceDocTitle} Preview`}
                 ref={fullscreenImgRef}
+                decoding="sync"
                 onLoad={reclampTransform}
                 className={`public-invoice-fullscreen-img${scale > 1 ? ' is-zoomed' : ''}`}
                 style={{
