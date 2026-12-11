@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { buildShortUrl, copyToClipboard, resolveDeliveryShortCode } from './deliveryHelpers.js';
 import { buildPrintMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { readUseLastNamePref } from '../../../utils/salutationPrefs.js';
-import { MAX_SNEAK_PEEK_PHOTOS, splitHighlights } from '../../../utils/highlights.js';
+import { MAX_HERO_HIGHLIGHTS, normalizeHeroHighlights } from '../../../utils/highlights.js';
 import {
   analyzePrintPhotoSequence,
   compressImageToWebp,
@@ -86,8 +86,8 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
     () => sequenceGroups.reduce((sum, g) => sum + g.missingCount, 0),
     [sequenceGroups]
   );
-  const { cover: currentCover, peeks: currentPeeks } = useMemo(
-    () => splitHighlights(highlights),
+  const heroPhotos = useMemo(
+    () => normalizeHeroHighlights(highlights),
     [highlights]
   );
   const compactFilenameSummary = useMemo(() => {
@@ -123,9 +123,9 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
     return () => window.removeEventListener('keydown', handleKey, true);
   }, [activeLightboxPhoto, selectedPhotos.length]);
 
-  async function handlePromoteToHighlight(photo, role) {
+  async function handlePromoteToHero(photo) {
     if (!photo?.id || !deliveryId || promotingRole) return;
-    setPromotingRole(role);
+    setPromotingRole('hero');
     setLightboxFeedback('');
     try {
       const res = await fetch('/api/delivery-highlight-from-print', {
@@ -135,28 +135,19 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
         body: JSON.stringify({
           deliveryId,
           printPhotoId: photo.id,
-          role,
+          role: 'peek',
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok || !data.highlight) {
-        throw new Error(data?.error || 'Could not update gallery highlight.');
+        throw new Error(data?.error || 'Could not add photo to Hero Highlights.');
       }
-      setHighlights((prev) => {
-        const next = role === 'cover'
-          ? [data.highlight, ...prev.filter((item) => item.role !== 'cover')]
-          : [...prev, data.highlight];
-        return next;
-      });
-      if (role === 'cover') {
-        setLightboxFeedback('Cover photo updated ✓');
-      } else {
-        const nextCount = Math.min(MAX_SNEAK_PEEK_PHOTOS, currentPeeks.length + 1);
-        setLightboxFeedback(`Added to Sneak Peek (${nextCount}/${MAX_SNEAK_PEEK_PHOTOS}) ✓`);
-      }
+      setHighlights((prev) => [...prev, data.highlight]);
+      const nextCount = Math.min(MAX_HERO_HIGHLIGHTS, heroPhotos.length + 1);
+      setLightboxFeedback(`Added to Hero (${nextCount}/${MAX_HERO_HIGHLIGHTS}) ✓`);
       window.dispatchEvent(new CustomEvent('ss:highlights-updated', { detail: { deliveryId } }));
     } catch (err) {
-      setLightboxFeedback(err?.message || 'Could not update gallery highlight.');
+      setLightboxFeedback(err?.message || 'Could not add photo to Hero Highlights.');
     } finally {
       setPromotingRole('');
     }
@@ -173,21 +164,21 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           deliveryId,
-          count: MAX_SNEAK_PEEK_PHOTOS,
+          count: MAX_HERO_HIGHLIGHTS,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || 'Could not shuffle Sneak Peek.');
+        throw new Error(data?.error || 'Could not shuffle Hero Highlights.');
       }
       if (Array.isArray(data.highlights)) {
         setHighlights(data.highlights);
       }
       const added = Number(data.addedCount || 0);
-      setStatusNote(`Shuffled ${added} selected ${added === 1 ? 'photo' : 'photos'} to Sneak Peek ✓`);
+      setStatusNote(`Shuffled ${added} selected ${added === 1 ? 'photo' : 'photos'} to Hero Highlights ✓`);
       window.dispatchEvent(new CustomEvent('ss:highlights-updated', { detail: { deliveryId } }));
     } catch (err) {
-      setStatusNote(err?.message || 'Could not shuffle Sneak Peek.');
+      setStatusNote(err?.message || 'Could not shuffle Hero Highlights.');
     } finally {
       setShufflingSneakPeek(false);
     }
@@ -531,9 +522,9 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
                 className="dd-print-btn dd-print-btn--ghost"
                 onClick={handleShuffleFromPrint}
                 disabled={shufflingSneakPeek}
-                title="Randomly fill up to 6 Sneak Peek highlights from selected prints (keeps Cover unchanged)"
+                title="Randomly fill up to 6 Hero Highlights from selected prints"
               >
-                {shufflingSneakPeek ? 'Shuffling…' : 'Shuffle Sneak Peek'}
+                {shufflingSneakPeek ? 'Shuffling…' : 'Shuffle 6 Hero'}
               </button>
               <button
                 type="button"
@@ -685,24 +676,14 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
               <button
                 type="button"
                 className="dd-print-lightbox-btn is-primary"
-                disabled={Boolean(promotingRole)}
-                onClick={() => handlePromoteToHighlight(activeLightboxPhoto, 'cover')}
+                disabled={Boolean(promotingRole) || heroPhotos.length >= MAX_HERO_HIGHLIGHTS}
+                onClick={() => handlePromoteToHero(activeLightboxPhoto)}
               >
-                {promotingRole === 'cover'
-                  ? 'Setting Cover…'
-                  : (currentCover ? 'Replace Cover Photo' : 'Set as Cover')}
-              </button>
-              <button
-                type="button"
-                className="dd-print-lightbox-btn"
-                disabled={Boolean(promotingRole) || currentPeeks.length >= MAX_SNEAK_PEEK_PHOTOS}
-                onClick={() => handlePromoteToHighlight(activeLightboxPhoto, 'peek')}
-              >
-                {promotingRole === 'peek'
-                  ? 'Adding…'
-                  : currentPeeks.length >= MAX_SNEAK_PEEK_PHOTOS
-                    ? `Sneak Peek Full (${MAX_SNEAK_PEEK_PHOTOS}/${MAX_SNEAK_PEEK_PHOTOS})`
-                    : `Add to Sneak Peek (${currentPeeks.length}/${MAX_SNEAK_PEEK_PHOTOS})`}
+                {promotingRole
+                  ? 'Adding to Hero…'
+                  : heroPhotos.length >= MAX_HERO_HIGHLIGHTS
+                    ? `Hero Full (${MAX_HERO_HIGHLIGHTS}/${MAX_HERO_HIGHLIGHTS})`
+                    : `Add to Hero (${heroPhotos.length}/${MAX_HERO_HIGHLIGHTS})`}
               </button>
             </div>
             {lightboxFeedback ? (

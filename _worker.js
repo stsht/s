@@ -4110,15 +4110,14 @@ async function handleAdminDeliveryHighlightUpload(request, env) {
     }
 
     const existing = await loadHighlightsForDelivery(env, delivery.id);
-    const existingPeeks = existing.filter((row) => row.role === 'peek');
     const existingCover = existing.find((row) => row.role === 'cover') || null;
-    if (role === 'peek' && existingPeeks.length >= MAX_SNEAK_PEEK_HIGHLIGHTS) {
-      return json({ error: `Maximum ${MAX_SNEAK_PEEK_HIGHLIGHTS} sneak peek photos per delivery.` }, 400);
+    if (role === 'peek' && existing.length >= MAX_SNEAK_PEEK_HIGHLIGHTS) {
+      return json({ error: `Maximum ${MAX_SNEAK_PEEK_HIGHLIGHTS} hero highlight photos per delivery.` }, 400);
     }
 
     const nextSortOrder = role === 'cover'
       ? 0
-      : (existingPeeks.reduce((max, item) => Math.max(max, Number(item.sort_order || 0)), 0) + 1);
+      : (existing.reduce((max, item) => Math.max(max, Number(item.sort_order || 0)), 0) + 1);
     const r2Key = `highlights/${delivery.id}/${crypto.randomUUID()}-${role}.${detected.ext}`;
 
     await bucket.put(r2Key, uint8, {
@@ -4190,10 +4189,9 @@ async function handleAdminDeliveryHighlightFromPrint(request, env) {
     }
 
     const existing = await loadHighlightsForDelivery(env, delivery.id);
-    const existingPeeks = existing.filter((row) => row.role === 'peek');
     const existingCover = existing.find((row) => row.role === 'cover') || null;
-    if (role === 'peek' && existingPeeks.length >= MAX_SNEAK_PEEK_HIGHLIGHTS) {
-      return json({ error: `Maximum ${MAX_SNEAK_PEEK_HIGHLIGHTS} sneak peek photos per delivery.` }, 400);
+    if (role === 'peek' && existing.length >= MAX_SNEAK_PEEK_HIGHLIGHTS) {
+      return json({ error: `Maximum ${MAX_SNEAK_PEEK_HIGHLIGHTS} hero highlight photos per delivery.` }, 400);
     }
 
     const sourceObj = await bucket.get(printPhoto.r2_key);
@@ -4211,7 +4209,7 @@ async function handleAdminDeliveryHighlightFromPrint(request, env) {
     const filename = cleanPrintPhotoFilename(printPhoto.filename || `${role}.${detected.ext}`);
     const nextSortOrder = role === 'cover'
       ? 0
-      : (existingPeeks.reduce((max, item) => Math.max(max, Number(item.sort_order || 0)), 0) + 1);
+      : (existing.reduce((max, item) => Math.max(max, Number(item.sort_order || 0)), 0) + 1);
     const r2Key = `highlights/${delivery.id}/${crypto.randomUUID()}-${role}.${detected.ext}`;
 
     await bucket.put(r2Key, uint8, {
@@ -4311,7 +4309,7 @@ async function handleAdminDeliveryHighlightsShuffleFromPrint(request, env) {
         delivery_id: delivery.id,
         role: 'peek',
         r2_key: r2Key,
-        filename: cleanPrintPhotoFilename(item.filename || `peek-${i + 1}.${detected.ext}`),
+        filename: cleanPrintPhotoFilename(item.filename || `hero-${i + 1}.${detected.ext}`),
         sort_order: i + 1,
         width: null,
         height: null,
@@ -4324,13 +4322,11 @@ async function handleAdminDeliveryHighlightsShuffleFromPrint(request, env) {
     }
 
     const existing = await loadHighlightsForDelivery(env, delivery.id);
-    const oldPeeks = existing.filter((row) => row.role === 'peek');
-    const existingCover = existing.find((row) => row.role === 'cover') || null;
 
     try {
       await supabaseFetch(
         env,
-        `/rest/v1/delivery_highlights?delivery_id=eq.${encodeURIComponent(delivery.id)}&role=eq.peek`,
+        `/rest/v1/delivery_highlights?delivery_id=eq.${encodeURIComponent(delivery.id)}`,
         { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
       );
       const inserted = await supabaseFetch(env, '/rest/v1/delivery_highlights', {
@@ -4339,16 +4335,15 @@ async function handleAdminDeliveryHighlightsShuffleFromPrint(request, env) {
         body: JSON.stringify(staged)
       });
       const newRows = Array.isArray(inserted) ? inserted : (inserted ? [inserted] : []);
-      for (const old of oldPeeks) {
+      for (const old of existing) {
         if (old?.r2_key && String(old.r2_key).startsWith(`highlights/${delivery.id}/`)) {
           await bucket.delete(old.r2_key).catch(() => {});
         }
       }
-      const allRows = existingCover ? [existingCover, ...newRows] : newRows;
       return json({
         ok: true,
         addedCount: newRows.length,
-        highlights: allRows.map((row) => serializeDeliveryHighlight(row, '', true))
+        highlights: newRows.map((row) => serializeDeliveryHighlight(row, '', true))
       });
     } catch (dbErr) {
       for (const item of staged) {
@@ -4357,7 +4352,7 @@ async function handleAdminDeliveryHighlightsShuffleFromPrint(request, env) {
       throw dbErr;
     }
   } catch (error) {
-    return json({ error: publicServerError('delivery-highlights-shuffle-from-print', error, 'Could not shuffle sneak peek from print selection.') }, 500);
+    return json({ error: publicServerError('delivery-highlights-shuffle-from-print', error, 'Could not shuffle hero highlights from print selection.') }, 500);
   }
 }
 
@@ -4672,13 +4667,17 @@ async function buildVaultSessionsPayload(env, client) {
   const coverByDelivery = new Map();
   if (deliveryIds.length) {
     const inList = deliveryIds.map((id) => encodeURIComponent(id)).join(',');
-    const coverRows = await supabaseFetch(
+    const highlightRows = await supabaseFetch(
       env,
-      `/rest/v1/delivery_highlights?select=id,delivery_id,role&delivery_id=in.(${inList})&role=eq.cover`
+      `/rest/v1/delivery_highlights?select=id,delivery_id,role,sort_order,created_at&delivery_id=in.(${inList})&order=sort_order.asc,created_at.asc`
     ).catch(() => []);
-    for (const row of (Array.isArray(coverRows) ? coverRows : [])) {
+    for (const row of (Array.isArray(highlightRows) ? highlightRows : [])) {
       const did = String(row?.delivery_id || '').trim();
-      if (did && !coverByDelivery.has(did)) coverByDelivery.set(did, row);
+      if (!did) continue;
+      const existing = coverByDelivery.get(did);
+      if (!existing || (row.role === 'cover' && existing.role !== 'cover')) {
+        coverByDelivery.set(did, row);
+      }
     }
   }
 
@@ -4787,7 +4786,7 @@ async function handleVaultHighlightImageGet(request, env) {
 
     const rows = await supabaseFetch(
       env,
-      `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key&id=eq.${encodeURIComponent(id)}&delivery_id=eq.${encodeURIComponent(delivery.id)}&role=eq.cover&limit=1`
+      `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key&id=eq.${encodeURIComponent(id)}&delivery_id=eq.${encodeURIComponent(delivery.id)}&limit=1`
     );
     const photo = Array.isArray(rows) ? rows[0] : rows;
     if (!photo?.r2_key || !String(photo.r2_key).startsWith('highlights/')) {

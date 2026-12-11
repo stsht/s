@@ -32,10 +32,10 @@ import {
 import { notifyDbRefresh } from '../../utils/dbSync.js';
 import {
   getHighlightCompressionPreset,
-  MAX_SNEAK_PEEK_PHOTOS,
+  MAX_HERO_HIGHLIGHTS,
+  normalizeHeroHighlights,
   pickEditShuffleCandidates,
   planHighlightUploadBatch,
-  splitHighlights,
 } from '../../utils/highlights.js';
 import {
   applyPendingOpsToPhotos,
@@ -2106,8 +2106,8 @@ export function EditPage() {
   };
 
   const galleryDeliveryId = String(activeSession?.delivery_id || '').trim();
-  const gallerySplit = useMemo(() => splitHighlights(galleryHighlights), [galleryHighlights]);
-  const galleryRemainingPeeks = Math.max(0, MAX_SNEAK_PEEK_PHOTOS - gallerySplit.peeks.length);
+  const galleryHeroPhotos = useMemo(() => normalizeHeroHighlights(galleryHighlights), [galleryHighlights]);
+  const galleryRemainingHero = Math.max(0, MAX_HERO_HIGHLIGHTS - galleryHeroPhotos.length);
 
   useEffect(() => {
     setGalleryMenuOpen(false);
@@ -2146,34 +2146,32 @@ export function EditPage() {
     };
   }, [galleryMenuOpen]);
 
-  const handleSendToGallery = async (role) => {
+  const handleSendToGallery = async () => {
     if (!galleryDeliveryId || galleryUploading) return;
-    const targets = role === 'cover'
-      ? (activePhoto ? [activePhoto] : [])
-      : (selectedIds.size > 0
-        ? photos.filter((p) => selectedIds.has(p.id))
-        : (activePhoto ? [activePhoto] : []));
+    const targets = selectedIds.size > 0
+      ? photos.filter((p) => selectedIds.has(p.id))
+      : (activePhoto ? [activePhoto] : []);
     if (!targets.length) return;
 
-    const plan = planHighlightUploadBatch(targets, role, gallerySplit.peeks.length);
-    if (plan.role === 'peek' && plan.batch.length === 0) {
+    const plan = planHighlightUploadBatch(targets, 'peek', galleryHeroPhotos.length);
+    if (plan.batch.length === 0) {
       setGalleryMenuOpen(false);
-      showToast(`Sneak Peek is full (${MAX_SNEAK_PEEK_PHOTOS}/${MAX_SNEAK_PEEK_PHOTOS}). Manage in /db.`);
+      showToast(`Hero Highlights is full (${MAX_HERO_HIGHLIGHTS}/${MAX_HERO_HIGHLIGHTS}). Manage in /db.`);
       return;
     }
 
     setGalleryMenuOpen(false);
     setError('');
-    setGalleryUploading({ role: plan.role, done: 0, total: plan.batch.length });
+    setGalleryUploading({ role: 'peek', done: 0, total: plan.batch.length });
 
     let uploadedCount = 0;
     let failedCount = 0;
-    const preset = getHighlightCompressionPreset(plan.role);
+    const preset = getHighlightCompressionPreset('peek');
 
     try {
       for (let i = 0; i < plan.batch.length; i += 1) {
         const photo = plan.batch[i];
-        setGalleryUploading({ role: plan.role, done: i, total: plan.batch.length });
+        setGalleryUploading({ role: 'peek', done: i, total: plan.batch.length });
         try {
           const sourceBlob = await resolveSourceBlobForExport(photo, 'webp');
           const renderedBlob = await renderEditedImageBlob(sourceBlob, photo.settings, {
@@ -2191,10 +2189,10 @@ export function EditPage() {
             bmp.close();
           }
 
-          const outName = `${stripFileExtension(photo.name) || plan.role}.webp`;
+          const outName = `${stripFileExtension(photo.name) || 'hero'}.webp`;
           const form = new FormData();
           form.append('deliveryId', galleryDeliveryId);
-          form.append('role', plan.role);
+          form.append('role', 'peek');
           form.append('filename', outName);
           if (width > 0) form.append('width', String(width));
           if (height > 0) form.append('height', String(height));
@@ -2210,11 +2208,7 @@ export function EditPage() {
             throw new Error(data?.error || `Upload failed (${res.status}).`);
           }
           uploadedCount += 1;
-          setGalleryHighlights((prev) => (
-            plan.role === 'cover'
-              ? [data.highlight, ...prev.filter((item) => item.role !== 'cover')]
-              : [...prev, data.highlight]
-          ));
+          setGalleryHighlights((prev) => [...prev, data.highlight]);
         } catch {
           failedCount += 1;
         }
@@ -2224,27 +2218,21 @@ export function EditPage() {
         notifyDbRefresh();
       }
 
-      if (plan.role === 'cover') {
-        if (uploadedCount > 0) {
-          showToast('Cover photo updated on client gallery');
-        } else {
-          setError('Could not upload cover photo to gallery.');
-        }
-      } else if (failedCount > 0) {
-        showToast(`Sneak Peek: added ${uploadedCount}, failed ${failedCount}`);
+      if (failedCount > 0) {
+        showToast(`Hero Highlights: added ${uploadedCount}, failed ${failedCount}`);
       } else if (plan.clipped) {
-        showToast(`Added ${uploadedCount} to Sneak Peek (capped at ${MAX_SNEAK_PEEK_PHOTOS})`);
+        showToast(`Added ${uploadedCount} to Hero Highlights (capped at ${MAX_HERO_HIGHLIGHTS})`);
       } else {
-        showToast(`Added ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'} to Sneak Peek`);
+        showToast(`Added ${uploadedCount} ${uploadedCount === 1 ? 'photo' : 'photos'} to Hero Highlights`);
       }
     } finally {
       setGalleryUploading(null);
     }
   };
 
-  const handleShuffleGallerySneakPeek = async () => {
+  const handleShuffleGalleryHero = async () => {
     if (!galleryDeliveryId || galleryUploading) return;
-    const { batch, source } = pickEditShuffleCandidates(photos, MAX_SNEAK_PEEK_PHOTOS);
+    const { batch, source } = pickEditShuffleCandidates(photos, MAX_HERO_HIGHLIGHTS);
     if (!batch.length) {
       setGalleryMenuOpen(false);
       showToast('No non-rejected photos available to shuffle');
@@ -2258,19 +2246,15 @@ export function EditPage() {
     let uploadedCount = 0;
     let failedCount = 0;
     const preset = getHighlightCompressionPreset('peek');
-    const existingPeeks = gallerySplit.peeks;
 
     try {
-      for (const oldPeek of existingPeeks) {
-        if (!oldPeek?.id) continue;
-        await fetch('/api/delivery-highlight-delete', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ deliveryId: galleryDeliveryId, id: oldPeek.id }),
-        }).catch(() => {});
-      }
-      setGalleryHighlights((prev) => prev.filter((item) => item.role === 'cover'));
+      await fetch('/api/delivery-highlight-delete', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deliveryId: galleryDeliveryId, clearAll: true }),
+      }).catch(() => {});
+      setGalleryHighlights([]);
 
       for (let i = 0; i < batch.length; i += 1) {
         const photo = batch[i];
@@ -2292,7 +2276,7 @@ export function EditPage() {
             bmp.close();
           }
 
-          const outName = `${stripFileExtension(photo.name) || `peek-${i + 1}`}.webp`;
+          const outName = `${stripFileExtension(photo.name) || `hero-${i + 1}`}.webp`;
           const form = new FormData();
           form.append('deliveryId', galleryDeliveryId);
           form.append('role', 'peek');
@@ -2321,10 +2305,10 @@ export function EditPage() {
         notifyDbRefresh();
       }
       if (failedCount > 0) {
-        showToast(`Shuffled Sneak Peek: ${uploadedCount} added, ${failedCount} failed`);
+        showToast(`Shuffled Hero: ${uploadedCount} added, ${failedCount} failed`);
       } else {
         const poolLabel = source === 'picked' ? 'picked' : 'non-rejected';
-        showToast(`Shuffled ${uploadedCount} ${poolLabel} ${uploadedCount === 1 ? 'photo' : 'photos'} to Sneak Peek`);
+        showToast(`Shuffled ${uploadedCount} ${poolLabel} ${uploadedCount === 1 ? 'photo' : 'photos'} to Hero Highlights`);
       }
     } finally {
       setGalleryUploading(null);
@@ -2907,39 +2891,29 @@ export function EditPage() {
                   {galleryMenuOpen ? (
                     <div className="edit-gallery-popover" role="menu">
                       <div className="edit-gallery-popover-head">
-                        <span>Client Gallery Highlights</span>
+                        <span>Client Gallery Hero</span>
                         <span className="edit-gallery-popover-badge">
-                          {gallerySplit.cover ? 'Cover ✓' : 'No Cover'} · {gallerySplit.peeks.length}/{MAX_SNEAK_PEEK_PHOTOS}
+                          {galleryHeroPhotos.length}/{MAX_HERO_HIGHLIGHTS} Hero
                         </span>
                       </div>
                       <button
                         type="button"
                         role="menuitem"
                         className="edit-gallery-popover-btn"
-                        disabled={!activePhoto}
-                        onClick={() => handleSendToGallery('cover')}
-                      >
-                        <strong>{gallerySplit.cover ? 'Replace Cover Photo' : 'Set Active as Cover'}</strong>
-                        <span>1920px WebP · Hero banner on /g &amp; /s</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="edit-gallery-popover-btn"
-                        disabled={(!activePhoto && selectedIds.size === 0) || galleryRemainingPeeks <= 0}
-                        onClick={() => handleSendToGallery('peek')}
+                        disabled={(!activePhoto && selectedIds.size === 0) || galleryRemainingHero <= 0}
+                        onClick={handleSendToGallery}
                       >
                         <strong>
-                          {galleryRemainingPeeks <= 0
-                            ? `Sneak Peek Full (${MAX_SNEAK_PEEK_PHOTOS}/${MAX_SNEAK_PEEK_PHOTOS})`
+                          {galleryRemainingHero <= 0
+                            ? `Hero Full (${MAX_HERO_HIGHLIGHTS}/${MAX_HERO_HIGHLIGHTS})`
                             : selectedIds.size > 0
-                              ? `Add ${selectedIds.size} Selected to Sneak Peek`
-                              : 'Add Active to Sneak Peek'}
+                              ? `Add ${selectedIds.size} Selected to Hero`
+                              : 'Add Active to Hero'}
                         </strong>
                         <span>
-                          {galleryRemainingPeeks <= 0
-                            ? 'Remove one in /db to add more'
-                            : `1600px WebP · ${galleryRemainingPeeks} ${galleryRemainingPeeks === 1 ? 'slot' : 'slots'} left`}
+                          {galleryRemainingHero <= 0
+                            ? 'Remove one in /db or use Shuffle below'
+                            : `1600px WebP · ${galleryRemainingHero} ${galleryRemainingHero === 1 ? 'slot' : 'slots'} left`}
                         </span>
                       </button>
                       <button
@@ -2947,13 +2921,13 @@ export function EditPage() {
                         role="menuitem"
                         className="edit-gallery-popover-btn"
                         disabled={!photos.some((p) => p.flag !== 'rejected')}
-                        onClick={handleShuffleGallerySneakPeek}
+                        onClick={handleShuffleGalleryHero}
                       >
-                        <strong>Shuffle Sneak Peek (Up to {MAX_SNEAK_PEEK_PHOTOS})</strong>
+                        <strong>Shuffle {MAX_HERO_HIGHLIGHTS} Hero Photos</strong>
                         <span>
                           {counts.picked > 0
-                            ? `Random from ${counts.picked} picked · skips rejected · keeps Cover`
-                            : 'Random non-rejected photos · keeps Cover'}
+                            ? `Random from ${counts.picked} picked · skips rejected`
+                            : 'Random non-rejected photos · replaces Hero'}
                         </span>
                       </button>
                       <p className="edit-gallery-popover-foot">
