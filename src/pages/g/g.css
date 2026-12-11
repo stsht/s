@@ -2153,7 +2153,7 @@ button.public-delivery-invoice{
 @keyframes public-card-stagger-in{
   from{
     opacity:0;
-    transform:translateY(8px);
+    transform:translateY(14px);
   }
   to{
     opacity:1;
@@ -2161,18 +2161,18 @@ button.public-delivery-invoice{
   }
 }
 .public-delivery-card > *{
-  animation:public-card-stagger-in 420ms cubic-bezier(.16,1,.3,1) both;
+  animation:public-card-stagger-in 700ms cubic-bezier(.22,1,.36,1) both;
 }
-.public-delivery-card > *:nth-child(1){animation-delay:0ms}
-.public-delivery-card > *:nth-child(2){animation-delay:40ms}
-.public-delivery-card > *:nth-child(3){animation-delay:80ms}
-.public-delivery-card > *:nth-child(4){animation-delay:120ms}
-.public-delivery-card > *:nth-child(5){animation-delay:160ms}
-.public-delivery-card > *:nth-child(6){animation-delay:200ms}
-.public-delivery-card > *:nth-child(7){animation-delay:240ms}
-.public-delivery-card > *:nth-child(8){animation-delay:280ms}
-.public-delivery-card > *:nth-child(9){animation-delay:320ms}
-.public-delivery-card > *:nth-child(n+10){animation-delay:360ms}
+.public-delivery-card > *:nth-child(1){animation-delay:60ms}
+.public-delivery-card > *:nth-child(2){animation-delay:145ms}
+.public-delivery-card > *:nth-child(3){animation-delay:230ms}
+.public-delivery-card > *:nth-child(4){animation-delay:315ms}
+.public-delivery-card > *:nth-child(5){animation-delay:400ms}
+.public-delivery-card > *:nth-child(6){animation-delay:485ms}
+.public-delivery-card > *:nth-child(7){animation-delay:570ms}
+.public-delivery-card > *:nth-child(8){animation-delay:655ms}
+.public-delivery-card > *:nth-child(9){animation-delay:740ms}
+.public-delivery-card > *:nth-child(n+10){animation-delay:825ms}
 @media(prefers-reduced-motion:reduce){
   .public-delivery-card > *{
     animation:none;
