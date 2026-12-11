@@ -22,21 +22,35 @@ export function DeliveryHighlightsSection({ deliveryId }) {
       return undefined;
     }
     let active = true;
-    setLoading(true);
-    setStatusMsg('');
-    fetch(`/api/delivery-highlights?deliveryId=${encodeURIComponent(deliveryId)}`, {
-      credentials: 'same-origin',
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active || !data?.ok) return;
-        setHighlights(Array.isArray(data.highlights) ? data.highlights : []);
+    function loadHighlights(silent = false) {
+      if (!silent) {
+        setLoading(true);
+        setStatusMsg('');
+      }
+      fetch(`/api/delivery-highlights?deliveryId=${encodeURIComponent(deliveryId)}`, {
+        credentials: 'same-origin',
       })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
+        .then((res) => res.json())
+        .then((data) => {
+          if (!active || !data?.ok) return;
+          setHighlights(Array.isArray(data.highlights) ? data.highlights : []);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active && !silent) setLoading(false);
+        });
+    }
+    loadHighlights(false);
+    function handleExternalUpdate(event) {
+      if (String(event?.detail?.deliveryId || '') === String(deliveryId)) {
+        loadHighlights(true);
+      }
+    }
+    window.addEventListener('ss:highlights-updated', handleExternalUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('ss:highlights-updated', handleExternalUpdate);
+    };
   }, [deliveryId]);
 
   const { cover, peeks } = useMemo(() => splitHighlights(highlights), [highlights]);

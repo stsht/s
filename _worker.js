@@ -4164,6 +4164,99 @@ async function handleAdminDeliveryHighlightUpload(request, env) {
   }
 }
 
+async function handleAdminDeliveryHighlightFromPrint(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const bucket = requireProofingBucket(env);
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body.deliveryId || '').trim();
+    const printPhotoId = String(body.printPhotoId || '').trim();
+    const roleRaw = String(body.role || 'peek').trim().toLowerCase();
+    const role = roleRaw === 'cover' ? 'cover' : 'peek';
+    if (!deliveryId || !printPhotoId) {
+      return json({ error: 'Missing deliveryId or printPhotoId.' }, 400);
+    }
+
+    const delivery = await getDeliveryById(env, deliveryId);
+    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
+
+    const printRows = await supabaseFetch(
+      env,
+      `/rest/v1/print_photos?select=id,delivery_id,filename,r2_key&id=eq.${encodeURIComponent(printPhotoId)}&delivery_id=eq.${encodeURIComponent(delivery.id)}&limit=1`
+    );
+    const printPhoto = Array.isArray(printRows) ? printRows[0] : printRows;
+    if (!printPhoto?.id || !printPhoto?.r2_key) {
+      return json({ error: 'Print photo not found.' }, 404);
+    }
+
+    const existing = await loadHighlightsForDelivery(env, delivery.id);
+    const existingPeeks = existing.filter((row) => row.role === 'peek');
+    const existingCover = existing.find((row) => row.role === 'cover') || null;
+    if (role === 'peek' && existingPeeks.length >= MAX_SNEAK_PEEK_HIGHLIGHTS) {
+      return json({ error: `Maximum ${MAX_SNEAK_PEEK_HIGHLIGHTS} sneak peek photos per delivery.` }, 400);
+    }
+
+    const sourceObj = await bucket.get(printPhoto.r2_key);
+    if (!sourceObj) return json({ error: 'Source print photo not found in storage.' }, 404);
+    const rawBuffer = await sourceObj.arrayBuffer();
+    if (!rawBuffer.byteLength || rawBuffer.byteLength > MAX_HIGHLIGHT_UPLOAD_BYTES) {
+      return json({ error: 'Source image is empty or exceeds 6 MB.' }, 400);
+    }
+    const uint8 = new Uint8Array(rawBuffer);
+    const detected = detectHighlightImageFormat(uint8, String(sourceObj.httpMetadata?.contentType || ''));
+    if (!detected) {
+      return json({ error: 'Unsupported source image format.' }, 400);
+    }
+
+    const filename = cleanPrintPhotoFilename(printPhoto.filename || `${role}.${detected.ext}`);
+    const nextSortOrder = role === 'cover'
+      ? 0
+      : (existingPeeks.reduce((max, item) => Math.max(max, Number(item.sort_order || 0)), 0) + 1);
+    const r2Key = `highlights/${delivery.id}/${crypto.randomUUID()}-${role}.${detected.ext}`;
+
+    await bucket.put(r2Key, uint8, {
+      httpMetadata: {
+        contentType: detected.contentType,
+        cacheControl: 'private, max-age=2592000, immutable'
+      }
+    });
+
+    try {
+      if (role === 'cover' && existingCover?.id) {
+        await supabaseFetch(
+          env,
+          `/rest/v1/delivery_highlights?delivery_id=eq.${encodeURIComponent(delivery.id)}&role=eq.cover`,
+          { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+        );
+      }
+      const inserted = await supabaseFetch(env, '/rest/v1/delivery_highlights', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          delivery_id: delivery.id,
+          role,
+          r2_key: r2Key,
+          filename,
+          sort_order: nextSortOrder,
+          width: null,
+          height: null,
+          bytes: uint8.byteLength
+        })
+      });
+      const row = Array.isArray(inserted) ? inserted[0] : inserted;
+      if (role === 'cover' && existingCover?.r2_key && existingCover.r2_key !== r2Key) {
+        await bucket.delete(existingCover.r2_key).catch(() => {});
+      }
+      return json({ ok: true, highlight: serializeDeliveryHighlight(row, '', true) });
+    } catch (dbErr) {
+      await bucket.delete(r2Key).catch(() => {});
+      throw dbErr;
+    }
+  } catch (error) {
+    return json({ error: publicServerError('delivery-highlight-from-print', error, 'Could not promote print photo to highlight.') }, 500);
+  }
+}
+
 async function handleAdminDeliveryHighlightDelete(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   try {
@@ -7797,6 +7890,7 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/public-print-image') return await handlePrintPhotoImageGet(request, env, true);
       if (request.method === 'GET' && url.pathname === '/api/delivery-highlights') return await handleAdminDeliveryHighlightsGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-upload') return await handleAdminDeliveryHighlightUpload(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-from-print') return await handleAdminDeliveryHighlightFromPrint(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-delete') return await handleAdminDeliveryHighlightDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-highlight-image') return await handleDeliveryHighlightImageGet(request, env, false);
       if (request.method === 'GET' && url.pathname === '/api/public-highlight-image') return await handleDeliveryHighlightImageGet(request, env, true);
