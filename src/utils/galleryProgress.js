@@ -374,3 +374,35 @@ export function parseEditorialFolderTitle(raw = '') {
     dateLabel,
   };
 }
+
+/**
+ * Returns true when the gallery delivery links should be shown above
+ * billing rows (Invoice / Payment Proof): only when at least one gallery
+ * link exists and there is no unpaid/deposit balance due.
+ */
+export function shouldPrioritizeGalleryFirst({
+  hasAnyDeliveryLink = false,
+  invoice = null,
+} = {}) {
+  if (!hasAnyDeliveryLink) return false;
+  if (!invoice) return true;
+  return String(invoice.status || '').trim().toLowerCase() === 'paid';
+}
+
+/**
+ * Returns context-aware copy above the active delivery link(s) so a single
+ * available provider never asks the client to "choose" between options.
+ */
+export function getDeliverySectionCopy({
+  activeLinkCount = 0,
+  deliveryDone = false,
+} = {}) {
+  const count = Number(activeLinkCount) || 0;
+  if (count <= 0) return '';
+  if (count === 1) {
+    return deliveryDone
+      ? 'Your final gallery is ready'
+      : 'Your preview gallery is ready';
+  }
+  return 'Choose your preferred delivery option below';
+}

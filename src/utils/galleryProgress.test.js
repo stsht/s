@@ -15,6 +15,8 @@ import {
   upsertRecentGallery,
   removeRecentGallery,
   saveRecentGallery,
+  shouldPrioritizeGalleryFirst,
+  getDeliverySectionCopy,
 } from './galleryProgress.js';
 
 test('getTodayInTimeZone computes exact Asia/Jakarta (WIB) date across UTC midnight boundary', () => {
@@ -222,5 +224,24 @@ test('parseEditorialFolderTitle splits YYMMDD prefix and parenthetical occasion 
   assert.deepEqual(
     parseEditorialFolderTitle('Family Portrait Session'),
     { title: 'Family Portrait Session', subtitle: '', dateLabel: '' },
+  );
+});
+
+test('shouldPrioritizeGalleryFirst prioritizes photos only when links exist and invoice is paid or absent', () => {
+  assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: true, invoice: { status: 'paid' } }), true);
+  assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: true, invoice: { status: 'PAID' } }), true);
+  assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: true, invoice: null }), true);
+  assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: true, invoice: { status: 'invoice' } }), false);
+  assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: true, invoice: { status: 'deposit' } }), false);
+  assert.equal(shouldPrioritizeGalleryFirst({ hasAnyDeliveryLink: false, invoice: { status: 'paid' } }), false);
+});
+
+test('getDeliverySectionCopy adapts copy to single vs multiple active links and final vs preview state', () => {
+  assert.equal(getDeliverySectionCopy({ activeLinkCount: 0, deliveryDone: true }), '');
+  assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: true }), 'Your final gallery is ready');
+  assert.equal(getDeliverySectionCopy({ activeLinkCount: 1, deliveryDone: false }), 'Your preview gallery is ready');
+  assert.equal(
+    getDeliverySectionCopy({ activeLinkCount: 2, deliveryDone: true }),
+    'Choose your preferred delivery option below',
   );
 });
