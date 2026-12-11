@@ -280,7 +280,7 @@ function IconDeliveryService({ service }) {
   );
 }
 
-const HERO_CROSSFADE_INTERVAL_MS = 4800;
+const HERO_CROSSFADE_INTERVAL_MS = 3000;
 
 function EditorialHeroShowcase({ items = [], titleText = '', paused = false, onOpen }) {
   const [activeIndex, setActiveIndex] = useState(0);
