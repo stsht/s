@@ -280,6 +280,62 @@ function IconDeliveryService({ service }) {
   );
 }
 
+const HERO_CROSSFADE_INTERVAL_MS = 4800;
+
+function EditorialHeroShowcase({ items = [], titleText = '', paused = false, onOpen }) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const count = items.length;
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [count]);
+
+  useEffect(() => {
+    if (count <= 1 || paused) return undefined;
+    const reduced = typeof window !== 'undefined'
+      && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (reduced) return undefined;
+    const id = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % count);
+    }, HERO_CROSSFADE_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [count, paused]);
+
+  if (!count) return null;
+  const safeIndex = activeIndex % count;
+
+  return (
+    <button
+      type="button"
+      className="public-cover-hero"
+      onClick={() => onOpen?.(safeIndex)}
+      aria-label={count > 1 ? `Open highlights (${safeIndex + 1} of ${count})` : 'Open cover photo'}
+    >
+      {items.map((item, idx) => (
+        <img
+          key={item.id}
+          src={item.imageUrl}
+          alt={titleText ? `${titleText} highlight ${idx + 1}` : `Highlight ${idx + 1}`}
+          className={`public-cover-hero-img${idx === safeIndex ? ' is-active' : ''}`}
+          loading={idx === 0 ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={idx === 0 ? 'high' : undefined}
+        />
+      ))}
+      {count > 1 ? (
+        <span className="public-cover-hero-indicators" aria-hidden="true">
+          {items.map((item, idx) => (
+            <span
+              key={item.id}
+              className={`public-cover-hero-bar${idx === safeIndex ? ' is-active' : ''}`}
+            />
+          ))}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 function rupiah(value) {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -1405,22 +1461,12 @@ function GalleryLinks({ payload }) {
           })() : null}
         </header>
         <div className="public-delivery-divider" role="presentation" />
-        {coverHighlight ? (
-          <button
-            type="button"
-            className="public-cover-hero"
-            onClick={() => setHighlightLightboxIndex(0)}
-            aria-label="Open cover photo"
-          >
-            <img
-              src={coverHighlight.imageUrl}
-              alt={folderLabel ? `${folderLabel} cover` : 'Editorial cover photo'}
-              className="public-cover-hero-img"
-              decoding="async"
-              fetchPriority="high"
-            />
-          </button>
-        ) : null}
+        <EditorialHeroShowcase
+          items={lightboxHighlights}
+          titleText={folderLabel}
+          paused={highlightLightboxIndex >= 0}
+          onOpen={(idx) => setHighlightLightboxIndex(idx)}
+        />
         <h1 ref={greetingHeadingRef} className="public-delivery-greeting">
           {displayClientName ? (
             <>
@@ -1471,36 +1517,6 @@ function GalleryLinks({ payload }) {
             </div>
           ) : null}
         </section>
-
-        {peekHighlights.length ? (
-          <section className="public-sneak-peek" aria-label="Sneak peek highlights">
-            <div className="public-sneak-peek-head">
-              <span className="public-sneak-peek-kicker">Sneak Peek</span>
-              <span className="public-sneak-peek-count">
-                {peekHighlights.length} {peekHighlights.length === 1 ? 'Highlight' : 'Highlights'}
-              </span>
-            </div>
-            <div className="public-sneak-peek-grid" data-count={peekHighlights.length}>
-              {peekHighlights.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="public-sneak-peek-tile"
-                  style={{ '--tile-idx': idx }}
-                  onClick={() => setHighlightLightboxIndex((coverHighlight ? 1 : 0) + idx)}
-                  aria-label={`View sneak peek ${idx + 1}`}
-                >
-                  <img
-                    src={item.imageUrl}
-                    alt={`Sneak peek ${idx + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </button>
-              ))}
-            </div>
-          </section>
-        ) : null}
 
         {(() => {
           const invoiceSection = payload?.invoice ? (
@@ -2839,22 +2855,12 @@ function GuestGalleryView({ guestCode }) {
         </header>
         <div className="public-delivery-divider" role="presentation" />
 
-        {coverHighlight ? (
-          <button
-            type="button"
-            className="public-cover-hero"
-            onClick={() => setLightboxIndex(0)}
-            aria-label="Open cover photo"
-          >
-            <img
-              src={coverHighlight.imageUrl}
-              alt={`${editorial.title || titleText} cover`}
-              className="public-cover-hero-img"
-              decoding="async"
-              fetchPriority="high"
-            />
-          </button>
-        ) : null}
+        <EditorialHeroShowcase
+          items={lightboxHighlights}
+          titleText={editorial.title || titleText}
+          paused={lightboxIndex >= 0}
+          onOpen={(idx) => setLightboxIndex(idx)}
+        />
 
         <div className="public-guest-title-block">
           <h1 className="public-guest-title">{editorial.title || titleText}</h1>
@@ -2862,35 +2868,6 @@ function GuestGalleryView({ guestCode }) {
             <p className="public-guest-subtitle">{editorial.subtitle}</p>
           ) : null}
         </div>
-
-        {peekHighlights.length ? (
-          <section className="public-sneak-peek" aria-label="Sneak peek highlights">
-            <div className="public-sneak-peek-head">
-              <span className="public-sneak-peek-kicker">Sneak Peek</span>
-              <span className="public-sneak-peek-count">
-                {peekHighlights.length} {peekHighlights.length === 1 ? 'Highlight' : 'Highlights'}
-              </span>
-            </div>
-            <div className="public-sneak-peek-grid" data-count={peekHighlights.length}>
-              {peekHighlights.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="public-sneak-peek-tile"
-                  onClick={() => setLightboxIndex((coverHighlight ? 1 : 0) + idx)}
-                  aria-label={`View sneak peek ${idx + 1}`}
-                >
-                  <img
-                    src={item.imageUrl}
-                    alt={`Sneak peek ${idx + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </button>
-              ))}
-            </div>
-          </section>
-        ) : null}
 
         {availableLinks.length ? (
           <>
