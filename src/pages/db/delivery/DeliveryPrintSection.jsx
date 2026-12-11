@@ -546,31 +546,33 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
             </div>
           ) : null}
 
-          <div className="dd-print-thumb-grid" aria-label="Selected print thumbnails">
-            {selectedPhotos.map((photo, idx) => {
-              const displayName = stripFileExtension(photo.filename || '') || photo.filename || `Photo ${idx + 1}`;
-              const src = photo.imageUrl || `/api/print-photo-image?id=${encodeURIComponent(photo.id)}`;
-              return (
-                <button
-                  key={photo.id}
-                  type="button"
-                  className="dd-print-thumb"
-                  onClick={() => {
-                    setLightboxFeedback('');
-                    setLightboxIndex(idx);
-                  }}
-                  title={`Open ${displayName}`}
-                >
-                  <img
-                    src={src}
-                    alt={displayName}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <span className="dd-print-thumb-label">{displayName}</span>
-                </button>
-              );
-            })}
+          <div className="dd-print-thumb-scroll">
+            <div className="dd-print-thumb-grid" aria-label="Selected print thumbnails">
+              {selectedPhotos.map((photo, idx) => {
+                const displayName = stripFileExtension(photo.filename || '') || photo.filename || `Photo ${idx + 1}`;
+                const src = photo.imageUrl || `/api/print-photo-image?id=${encodeURIComponent(photo.id)}`;
+                return (
+                  <button
+                    key={photo.id}
+                    type="button"
+                    className="dd-print-thumb"
+                    onClick={() => {
+                      setLightboxFeedback('');
+                      setLightboxIndex(idx);
+                    }}
+                    title={`Open ${displayName}`}
+                  >
+                    <img
+                      src={src}
+                      alt={displayName}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <span className="dd-print-thumb-label">{displayName}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       ) : null}
