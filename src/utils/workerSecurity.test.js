@@ -1311,8 +1311,8 @@ test('POST /api/delivery-highlight-from-print enforces admin auth, copies into i
     assert.equal(deletedKeys.includes(firstCoverKey), true);
     assert.equal(r2Store.has('print/del-hl-print/LYR-003.webp'), true);
 
-    // 5. Sneak Peek accepts up to 6 and rejects the 7th with 400
-    for (let i = 0; i < 6; i += 1) {
+    // 5. Total Hero Highlights cap is 6 (1 existing cover + 5 peeks = 6; 7th rejected with 400)
+    for (let i = 0; i < 5; i += 1) {
       const peekRes = await worker.fetch(
         makeReq('/api/delivery-highlight-from-print', {
           method: 'POST',
@@ -1325,7 +1325,7 @@ test('POST /api/delivery-highlight-from-print enforces admin auth, copies into i
       );
       assert.equal(peekRes.status, 200);
     }
-    const seventhPeek = await worker.fetch(
+    const seventhHero = await worker.fetch(
       makeReq('/api/delivery-highlight-from-print', {
         method: 'POST',
         ip,
@@ -1335,11 +1335,11 @@ test('POST /api/delivery-highlight-from-print enforces admin auth, copies into i
       envWithR2,
       {},
     );
-    assert.equal(seventhPeek.status, 400);
+    assert.equal(seventhHero.status, 400);
   });
 });
 
-test('POST /api/delivery-highlights-shuffle-from-print enforces admin auth, shuffles up to 6 selected print photos into highlights/, replaces old peeks, and keeps Cover untouched', async () => {
+test('POST /api/delivery-highlights-shuffle-from-print enforces admin auth, shuffles up to 6 selected print photos into highlights/, and replaces old highlights cleanly', async () => {
   const ip = '198.51.100.41';
   const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
   const r2Store = new Map([
@@ -1407,8 +1407,8 @@ test('POST /api/delivery-highlights-shuffle-from-print enforces admin auth, shuf
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (method === 'DELETE' && u.includes('role=eq.peek')) {
-        highlightRows = highlightRows.filter((row) => row.role !== 'peek');
+      if (method === 'DELETE') {
+        highlightRows = [];
         return new Response(null, { status: 204 });
       }
       if (method === 'POST') {
@@ -1456,18 +1456,15 @@ test('POST /api/delivery-highlights-shuffle-from-print enforces admin auth, shuf
     const data = await res.json();
     assert.equal(data.ok, true);
     assert.equal(data.addedCount, 6);
-    assert.equal(data.highlights.length, 7); // 1 untouched cover + 6 new peeks
-    assert.equal(data.highlights.filter((h) => h.role === 'cover').length, 1);
-    assert.equal(data.highlights.filter((h) => h.role === 'peek').length, 6);
+    assert.equal(data.highlights.length, 6);
 
-    // Old peek R2 object cleaned up; existing cover & all print sources untouched
+    // Old highlight R2 objects cleaned up; all print source objects remain untouched
     assert.equal(deletedKeys.includes('highlights/del-shuf/old-peek-1.webp'), true);
-    assert.equal(deletedKeys.includes('highlights/del-shuf/existing-cover.webp'), false);
-    assert.equal(r2Store.has('highlights/del-shuf/existing-cover.webp'), true);
+    assert.equal(deletedKeys.includes('highlights/del-shuf/existing-cover.webp'), true);
     for (const row of selectedPrintRows) {
       assert.equal(r2Store.has(row.r2_key), true);
     }
-    for (const row of highlightRows.filter((h) => h.role === 'peek')) {
+    for (const row of highlightRows) {
       assert.match(row.r2_key, /^highlights\/del-shuf\/.+-peek\.webp$/);
     }
   });

@@ -6,7 +6,9 @@ import {
   COVER_MAX_DIM,
   formatHighlightBytes,
   getHighlightCompressionPreset,
+  MAX_HERO_HIGHLIGHTS,
   MAX_SNEAK_PEEK_PHOTOS,
+  normalizeHeroHighlights,
   PEEK_MAX_DIM,
   pickEditShuffleCandidates,
   planHighlightUploadBatch,
@@ -123,4 +125,19 @@ test('pickEditShuffleCandidates always skips rejected photos, prefers picked, an
   const empty = pickEditShuffleCandidates(allRejected, 6);
   assert.equal(empty.source, 'none');
   assert.equal(empty.batch.length, 0);
+});
+
+test('normalizeHeroHighlights unifies legacy cover + peeks into one list capped at 6', () => {
+  const items = [
+    { id: 'c1', role: 'cover', sort_order: 0, imageUrl: '/c1' },
+    { id: 'p1', role: 'peek', sort_order: 1, imageUrl: '/p1' },
+    { id: 'p2', role: 'peek', sort_order: 2, imageUrl: '/p2' },
+    { id: 'p3', role: 'peek', sort_order: 3, imageUrl: '/p3' },
+    { id: 'p4', role: 'peek', sort_order: 4, imageUrl: '/p4' },
+    { id: 'p5', role: 'peek', sort_order: 5, imageUrl: '/p5' },
+    { id: 'p6', role: 'peek', sort_order: 6, imageUrl: '/p6' },
+  ];
+  const hero = normalizeHeroHighlights(items);
+  assert.equal(hero.length, MAX_HERO_HIGHLIGHTS);
+  assert.deepEqual(hero.map((h) => h.id), ['c1', 'p1', 'p2', 'p3', 'p4', 'p5']);
 });

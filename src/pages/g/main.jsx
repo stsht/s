@@ -5,8 +5,8 @@ import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
 import { HighlightLightbox } from '../../components/HighlightLightbox.jsx';
 import { buildExtraPhotosWhatsAppUrl } from '../../utils/printSelection.js';
 import {
+  normalizeHeroHighlights,
   shuffleArray,
-  splitHighlights,
 } from '../../utils/highlights.js';
 import {
   buildGalleryProgress,
@@ -671,14 +671,13 @@ function GalleryLinks({ payload }) {
     }
   }, [delivery?.guestShare?.enabled, delivery?.guestShare?.code, delivery?.guestShare?.path]);
 
-  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(() => {
-    const split = splitHighlights(payload?.highlights || []);
-    return { cover: split.cover, peeks: shuffleArray(split.peeks) };
-  }, [payload?.highlights]);
-  const lightboxHighlights = useMemo(
-    () => (coverHighlight ? [coverHighlight, ...peekHighlights] : peekHighlights),
-    [coverHighlight, peekHighlights],
+  const heroHighlights = useMemo(
+    () => shuffleArray(normalizeHeroHighlights(payload?.highlights || [])),
+    [payload?.highlights],
   );
+  const coverHighlight = null;
+  const peekHighlights = heroHighlights;
+  const lightboxHighlights = heroHighlights;
 
   useEffect(() => {
     if (!slug) return undefined;
@@ -2807,14 +2806,13 @@ function GuestGalleryView({ guestCode }) {
   const folderLabel = String(delivery.folderName || '').trim();
   const displayClientName = formatDeliveryGreetingName(delivery.clientName);
   const titleText = folderLabel || (displayClientName ? `${displayClientName}'s Gallery` : 'Photo Gallery');
-  const { cover: coverHighlight, peeks: peekHighlights } = useMemo(() => {
-    const split = splitHighlights(payload?.highlights || []);
-    return { cover: split.cover, peeks: shuffleArray(split.peeks) };
-  }, [payload?.highlights]);
-  const lightboxHighlights = useMemo(
-    () => (coverHighlight ? [coverHighlight, ...peekHighlights] : peekHighlights),
-    [coverHighlight, peekHighlights],
+  const heroHighlights = useMemo(
+    () => shuffleArray(normalizeHeroHighlights(payload?.highlights || [])),
+    [payload?.highlights],
   );
+  const coverHighlight = null;
+  const peekHighlights = heroHighlights;
+  const lightboxHighlights = heroHighlights;
   const availableLinks = useMemo(() => {
     const incoming = Array.isArray(payload?.links) ? payload.links : [];
     return GUEST_SERVICE_META

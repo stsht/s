@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   compressHighlightImage,
-  formatHighlightBytes,
-  MAX_SNEAK_PEEK_PHOTOS,
-  splitHighlights,
+  MAX_HERO_HIGHLIGHTS,
+  normalizeHeroHighlights,
 } from '../../../utils/highlights.js';
 
 export function DeliveryHighlightsSection({ deliveryId }) {
   const [highlights, setHighlights] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [busyRole, setBusyRole] = useState('');
+  const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [deletingId, setDeletingId] = useState('');
-  const coverInputRef = useRef(null);
-  const peekInputRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     if (!deliveryId) {
@@ -53,14 +51,14 @@ export function DeliveryHighlightsSection({ deliveryId }) {
     };
   }, [deliveryId]);
 
-  const { cover, peeks } = useMemo(() => splitHighlights(highlights), [highlights]);
-  const remainingPeeks = Math.max(0, MAX_SNEAK_PEEK_PHOTOS - peeks.length);
+  const heroPhotos = useMemo(() => normalizeHeroHighlights(highlights), [highlights]);
+  const remainingSlots = Math.max(0, MAX_HERO_HIGHLIGHTS - heroPhotos.length);
 
-  async function uploadSingleHighlight(file, role) {
-    const compressed = await compressHighlightImage(file, role);
+  async function uploadSingleHighlight(file) {
+    const compressed = await compressHighlightImage(file, 'peek');
     const form = new FormData();
     form.append('deliveryId', String(deliveryId));
-    form.append('role', role);
+    form.append('role', 'peek');
     form.append('filename', compressed.filename);
     form.append('width', String(compressed.width));
     form.append('height', String(compressed.height));
@@ -78,31 +76,14 @@ export function DeliveryHighlightsSection({ deliveryId }) {
     return data.highlight;
   }
 
-  async function handleCoverChange(event) {
-    const file = Array.from(event.target.files || []).find((f) => f.type.startsWith('image/'));
-    event.target.value = '';
-    if (!file || busyRole) return;
-    setBusyRole('cover');
-    setStatusMsg('Compressing cover to 1920px WebP…');
-    try {
-      const uploaded = await uploadSingleHighlight(file, 'cover');
-      setHighlights((prev) => [uploaded, ...prev.filter((item) => item.role !== 'cover')]);
-      setStatusMsg('Cover photo updated.');
-    } catch (err) {
-      setStatusMsg(err?.message || 'Could not upload cover photo.');
-    } finally {
-      setBusyRole('');
-    }
-  }
-
-  async function handlePeeksChange(event) {
+  async function handleFilesChange(event) {
     const picked = Array.from(event.target.files || []).filter((f) => f.type.startsWith('image/'));
     event.target.value = '';
-    if (!picked.length || busyRole || remainingPeeks <= 0) return;
+    if (!picked.length || uploading || remainingSlots <= 0) return;
 
-    const batch = picked.slice(0, remainingPeeks);
-    const clipped = picked.length > remainingPeeks;
-    setBusyRole('peek');
+    const batch = picked.slice(0, remainingSlots);
+    const clipped = picked.length > remainingSlots;
+    setUploading(true);
     let uploadedCount = 0;
     let failedCount = 0;
 
@@ -110,7 +91,7 @@ export function DeliveryHighlightsSection({ deliveryId }) {
       for (let i = 0; i < batch.length; i += 1) {
         setStatusMsg(`Compressing & uploading ${i + 1} / ${batch.length} (1600px WebP)…`);
         try {
-          const uploaded = await uploadSingleHighlight(batch[i], 'peek');
+          const uploaded = await uploadSingleHighlight(batch[i]);
           uploadedCount += 1;
           setHighlights((prev) => [...prev, uploaded]);
         } catch {
@@ -120,17 +101,17 @@ export function DeliveryHighlightsSection({ deliveryId }) {
       if (failedCount > 0) {
         setStatusMsg(`Uploaded ${uploadedCount}, failed ${failedCount}.`);
       } else if (clipped) {
-        setStatusMsg(`Uploaded ${uploadedCount} (capped at ${MAX_SNEAK_PEEK_PHOTOS} sneak peeks).`);
+        setStatusMsg(`Uploaded ${uploadedCount} (capped at ${MAX_HERO_HIGHLIGHTS} hero photos).`);
       } else {
-        setStatusMsg(`Uploaded ${uploadedCount} sneak peek ${uploadedCount === 1 ? 'photo' : 'photos'}.`);
+        setStatusMsg(`Uploaded ${uploadedCount} hero ${uploadedCount === 1 ? 'photo' : 'photos'}.`);
       }
     } finally {
-      setBusyRole('');
+      setUploading(false);
     }
   }
 
   async function handleDelete(item) {
-    if (!item?.id || deletingId || busyRole) return;
+    if (!item?.id || deletingId || uploading) return;
     setDeletingId(item.id);
     setStatusMsg('');
     try {
@@ -143,9 +124,9 @@ export function DeliveryHighlightsSection({ deliveryId }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || 'Delete failed.');
       setHighlights((prev) => prev.filter((row) => row.id !== item.id));
-      setStatusMsg(item.role === 'cover' ? 'Cover photo removed.' : 'Sneak peek removed.');
+      setStatusMsg('Hero photo removed.');
     } catch (err) {
-      setStatusMsg(err?.message || 'Could not remove highlight.');
+      setStatusMsg(err?.message || 'Could not remove photo.');
     } finally {
       setDeletingId('');
     }
@@ -153,127 +134,68 @@ export function DeliveryHighlightsSection({ deliveryId }) {
 
   const summaryText = loading
     ? 'Loading…'
-    : (cover || peeks.length)
-      ? [cover ? 'Cover' : '', peeks.length ? `${peeks.length}/${MAX_SNEAK_PEEK_PHOTOS} Peeks` : ''].filter(Boolean).join(' · ')
+    : heroPhotos.length
+      ? `${heroPhotos.length}/${MAX_HERO_HIGHLIGHTS} Photos`
       : 'Optional';
 
   return (
-    <section className="dd-highlights" aria-label="Editorial cover and sneak peek">
+    <section className="dd-highlights" aria-label="Hero highlights">
       <div className="dd-highlights-head">
-        <p className="eyebrow">Cover &amp; Sneak Peek</p>
-        <span className={`dd-highlights-pill${cover || peeks.length ? ' is-set' : ''}`}>
+        <p className="eyebrow">Hero Highlights</p>
+        <span className={`dd-highlights-pill${heroPhotos.length ? ' is-set' : ''}`}>
           {summaryText}
         </span>
       </div>
 
       <input
-        ref={coverInputRef}
-        type="file"
-        accept="image/*"
-        className="dd-highlights-file"
-        onChange={handleCoverChange}
-      />
-      <input
-        ref={peekInputRef}
+        ref={fileInputRef}
         type="file"
         accept="image/*"
         multiple
         className="dd-highlights-file"
-        onChange={handlePeeksChange}
+        onChange={handleFilesChange}
       />
 
       <div className="dd-highlights-block">
         <div className="dd-highlights-subhead">
-          <span>Editorial Cover</span>
-          <span className="dd-highlights-hint">1920px WebP</span>
-        </div>
-        {cover ? (
-          <div className="dd-highlights-cover-card">
-            <img
-              src={cover.imageUrl}
-              alt={cover.filename || 'Editorial cover'}
-              className="dd-highlights-cover-img"
-              loading="lazy"
-            />
-            <div className="dd-highlights-cover-bar">
-              <span className="dd-highlights-meta">
-                {[
-                  cover.width && cover.height ? `${cover.width}×${cover.height}` : '',
-                  formatHighlightBytes(cover.bytes),
-                ].filter(Boolean).join(' · ') || 'Cover photo'}
-              </span>
-              <div className="dd-highlights-actions">
-                <button
-                  type="button"
-                  className="dd-highlights-btn"
-                  disabled={!!busyRole || !!deletingId}
-                  onClick={() => coverInputRef.current?.click()}
-                >
-                  {busyRole === 'cover' ? 'Uploading…' : 'Replace'}
-                </button>
-                <button
-                  type="button"
-                  className="dd-highlights-btn is-danger"
-                  disabled={!!busyRole || deletingId === cover.id}
-                  onClick={() => handleDelete(cover)}
-                >
-                  {deletingId === cover.id ? 'Removing…' : 'Remove'}
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="dd-highlights-drop"
-            disabled={!!busyRole || loading}
-            onClick={() => coverInputRef.current?.click()}
-          >
-            {busyRole === 'cover' ? 'Compressing & uploading cover…' : '+ Upload Editorial Cover'}
-          </button>
-        )}
-      </div>
-
-      <div className="dd-highlights-block">
-        <div className="dd-highlights-subhead">
-          <span>Sneak Peek ({peeks.length}/{MAX_SNEAK_PEEK_PHOTOS})</span>
-          <span className="dd-highlights-hint">1600px WebP · 3–6 recommended</span>
+          <span>Hero Slideshow ({heroPhotos.length}/{MAX_HERO_HIGHLIGHTS})</span>
+          <span className="dd-highlights-hint">1600px WebP · Auto-shuffled on /g &amp; /s</span>
         </div>
         <div className="dd-highlights-grid">
-          {peeks.map((item, idx) => (
+          {heroPhotos.map((item, idx) => (
             <div key={item.id} className="dd-highlights-thumb">
               <img
                 src={item.imageUrl}
-                alt={item.filename || `Sneak peek ${idx + 1}`}
+                alt={item.filename || `Hero photo ${idx + 1}`}
                 loading="lazy"
               />
               <button
                 type="button"
                 className="dd-highlights-thumb-remove"
-                disabled={!!busyRole || deletingId === item.id}
+                disabled={uploading || deletingId === item.id}
                 onClick={() => handleDelete(item)}
-                aria-label={`Remove sneak peek ${idx + 1}`}
+                aria-label={`Remove hero photo ${idx + 1}`}
                 title="Remove"
               >
                 ×
               </button>
             </div>
           ))}
-          {remainingPeeks > 0 ? (
+          {remainingSlots > 0 ? (
             <button
               type="button"
               className="dd-highlights-add-tile"
-              disabled={!!busyRole || loading}
-              onClick={() => peekInputRef.current?.click()}
+              disabled={uploading || loading}
+              onClick={() => fileInputRef.current?.click()}
             >
-              <span>{busyRole === 'peek' ? 'Uploading…' : '+ Add'}</span>
-              <small>{remainingPeeks} left</small>
+              <span>{uploading ? 'Uploading…' : '+ Add'}</span>
+              <small>{remainingSlots} left</small>
             </button>
           ) : null}
         </div>
       </div>
 
-      {statusMsg ? <p className="dd-highlights-status" role="status">{statusMsg}</p> : null}
+      {statusMsg ? <p className="dd-highlights-status">{statusMsg}</p> : null}
     </section>
   );
 }

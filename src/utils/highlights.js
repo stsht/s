@@ -1,4 +1,5 @@
 export const MAX_SNEAK_PEEK_PHOTOS = 6;
+export const MAX_HERO_HIGHLIGHTS = MAX_SNEAK_PEEK_PHOTOS;
 export const COVER_MAX_DIM = 1920;
 export const COVER_QUALITY = 0.85;
 export const PEEK_MAX_DIM = 1600;
@@ -49,6 +50,16 @@ export function splitHighlights(items = []) {
     cover,
     peeks: peeks.slice(0, MAX_SNEAK_PEEK_PHOTOS),
   };
+}
+
+/**
+ * Unifies any legacy `cover` + `peek` rows into a single ordered Hero
+ * Highlights list capped at MAX_HERO_HIGHLIGHTS (6).
+ */
+export function normalizeHeroHighlights(items = []) {
+  const { cover, peeks } = splitHighlights(items);
+  const combined = cover ? [cover, ...peeks] : peeks;
+  return combined.slice(0, MAX_HERO_HIGHLIGHTS);
 }
 
 export function buildLightboxHighlightList(items = []) {
