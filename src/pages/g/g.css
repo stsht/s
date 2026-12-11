@@ -615,6 +615,22 @@ button.public-delivery-invoice{
   margin-top:14px;
 }
 
+.public-delivery-section{
+  margin-top:22px;
+}
+.public-delivery-section .public-delivery-subcopy{
+  margin:0 0 12px;
+}
+.public-delivery-invoice + .public-delivery-section,
+.public-payment-proof-wrap + .public-delivery-section,
+.public-print-entry-wrap + .public-delivery-section{
+  margin-top:20px;
+}
+.public-delivery-section + .public-print-entry-wrap,
+.public-delivery-section + .public-delivery-invoice,
+.public-print-entry-wrap + .public-delivery-invoice{
+  margin-top:14px;
+}
 .public-print-entry-wrap{
   display:grid;
   gap:8px;

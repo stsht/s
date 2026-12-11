@@ -14,6 +14,8 @@ import {
   parseEditorialFolderTitle,
   normalizeRecentGalleryCode,
   saveRecentGallery,
+  shouldPrioritizeGalleryFirst,
+  getDeliverySectionCopy,
 } from '../../utils/galleryProgress.js';
 import { toTitleCase } from '../../utils/titleCase.js';
 import { normalizeInvoiceData } from '../invcs/invoiceLedger.js';
@@ -1215,17 +1217,23 @@ function GalleryLinks({ payload }) {
     }
   }, [slug, printLimit, extraRequestBusy, extraRequestSent]);
 
-  // Resolve EVERY service to its stored link. All three services are
-  // rendered so the card layout stays consistent (Invoice + GD/DB/WT)
-  // regardless of how many links a delivery actually has: an
-  // active service renders as a clickable anchor, an unavailable one
-  // as a disabled greyed-out row. This avoids the page looking
-  // half-empty when only an invoice or only some links exist.
+  // Only render services that actually have an active link so clients
+  // never have to scroll past dead UNAVAILABLE placeholders.
   const resolvedServices = services.map((service) => ({
     ...service,
     link: service.aliases.map((alias) => linkMap.get(alias)).find(Boolean),
   }));
-  const hasAnyDeliveryLink = resolvedServices.some((service) => !!service.link?.url);
+  const activeServices = resolvedServices.filter((service) => !!service.link?.url);
+  const hasAnyDeliveryLink = activeServices.length > 0;
+  const isDeliveryDone = Boolean(delivery.delivery_done || delivery.deliveryDone);
+  const prioritizeGalleryFirst = shouldPrioritizeGalleryFirst({
+    hasAnyDeliveryLink,
+    invoice: payload?.invoice || null,
+  });
+  const deliverySectionCopy = getDeliverySectionCopy({
+    activeLinkCount: activeServices.length,
+    deliveryDone: isDeliveryDone,
+  });
   const resolvedEventDate = String(delivery.eventDate || payload?.invoice?.event_date || '').trim();
   const recentCode = useMemo(
     () => normalizeRecentGalleryCode(delivery.shortCode || slug),
@@ -1452,137 +1460,121 @@ function GalleryLinks({ payload }) {
           </section>
         ) : null}
 
-        {payload?.invoice ? (
-          <a
-            className={`public-delivery-invoice${String(payload?.invoice?.status || '').toLowerCase() === 'paid' ? ' is-paid' : ''}`}
-            data-delivery-invoice="1"
-            href="#invoice"
-            onClick={openInvoice}
-          >
-            <span className="public-delivery-invoice-icon" aria-hidden="true">INV</span>
-            <span className="public-delivery-invoice-label">Invoice</span>
-            <span className="public-delivery-invoice-cta">{String(payload?.invoice?.status || '').toLowerCase() === 'paid' ? 'Paid' : 'View'}</span>
-          </a>
-        ) : null}
-
-        {printPhotos.length ? (
-          <div className="public-print-entry-wrap">
-            <button
-              type="button"
-              className={`public-delivery-invoice${printSubmittedAt ? ' is-paid' : ''}`}
-              onClick={() => setPrintOpen(true)}
+        {(() => {
+          const invoiceSection = payload?.invoice ? (
+            <a
+              className={`public-delivery-invoice${String(payload?.invoice?.status || '').toLowerCase() === 'paid' ? ' is-paid' : ''}`}
+              data-delivery-invoice="1"
+              href="#invoice"
+              onClick={openInvoice}
             >
-              <span className="public-delivery-invoice-icon" aria-hidden="true">PRT</span>
-              <span className="public-delivery-invoice-label">Print Selection</span>
-              <span className="public-delivery-invoice-cta">
-                {printSubmittedAt
-                  ? 'Submitted'
-                  : `${selectedPrintCount}${printLimit ? `/${printLimit}` : ''} Picked`}
-              </span>
-            </button>
-            {extraPhotosWhatsAppUrl ? (
+              <span className="public-delivery-invoice-icon" aria-hidden="true">INV</span>
+              <span className="public-delivery-invoice-label">Invoice</span>
+              <span className="public-delivery-invoice-cta">{String(payload?.invoice?.status || '').toLowerCase() === 'paid' ? 'Paid' : 'View'}</span>
+            </a>
+          ) : null;
+
+          const printSection = printPhotos.length ? (
+            <div className="public-print-entry-wrap">
               <button
                 type="button"
-                className={`public-delivery-extra-link${extraRequestSent ? ' is-sent' : ''}${extraQuotaUpdated ? ' is-updated' : ''}`}
-                disabled={extraRequestBusy || extraRequestSent}
-                onClick={notifyExtraPhotosRequest}
+                className={`public-delivery-invoice${printSubmittedAt ? ' is-paid' : ''}`}
+                onClick={() => setPrintOpen(true)}
               >
-                <span className="public-delivery-extra-copy">
-                  {extraRequestSent ? (
-                    <>
-                      <span className="public-delivery-extra-dot" aria-hidden="true" />
-                      <span>Extra photos requested</span>
-                    </>
-                  ) : extraQuotaUpdated ? (
-                    <>
-                      <span className="public-delivery-extra-dot is-updated" aria-hidden="true" />
-                      <span>Updated · {extraQuotaUpdated} photos ready</span>
-                    </>
-                  ) : (
-                    'Need more prints?'
-                  )}
-                </span>
-                <span className="public-delivery-extra-cta">
-                  {extraRequestBusy
-                    ? 'Sending…'
-                    : (extraRequestSent ? 'Request Sent' : 'Request Extra')}
+                <span className="public-delivery-invoice-icon" aria-hidden="true">PRT</span>
+                <span className="public-delivery-invoice-label">Print Selection</span>
+                <span className="public-delivery-invoice-cta">
+                  {printSubmittedAt
+                    ? 'Submitted'
+                    : `${selectedPrintCount}${printLimit ? `/${printLimit}` : ''} Picked`}
                 </span>
               </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {hasAnyDeliveryLink ? (
-          <>
-            <p className="public-delivery-subcopy">Choose your preferred delivery option below</p>
-            <div className="public-delivery-list">
-              {resolvedServices.map(({ key, fallback, icon, link }) => {
-                const url = link?.url || '';
-                const openUrl = link?.openUrl || url;
-                const name = link?.label || fallback;
-                const isDone = !!(delivery.delivery_done || delivery.deliveryDone);
-
-                if (url && isDone) {
-                  return (
-                    <a
-                      key={fallback}
-                      className="public-delivery-row is-active"
-                      href={openUrl}
-                      rel="noopener"
-                      target="_blank"
-                    >
-                      <span className="public-delivery-icon">{icon}</span>
-                      <span className="public-delivery-name">{name}</span>
-                      <span className="public-delivery-state">Open</span>
-                    </a>
-                  );
-                } else if (url && !isDone) {
-                  // URL exists but the delivery is not marked complete yet.
-                  // The link is still openable (it logs a service_click via
-                  // the /api/open-link redirect just like the final state),
-                  // but we badge it PREVIEW so the client knows the files
-                  // may still change. No "IN PROGRESS" — that reads as
-                  // not-clickable, which contradicts an openable row.
-                  return (
-                    <a
-                      key={fallback}
-                      className="public-delivery-row is-active is-preview"
-                      href={openUrl}
-                      rel="noopener"
-                      target="_blank"
-                    >
-                      <span className="public-delivery-icon">{icon}</span>
-                      <span className="public-delivery-name">{name}</span>
-                      <span className="public-delivery-state">PREVIEW</span>
-                    </a>
-                  );
-                } else {
-                  return (
-                    <button
-                      key={fallback}
-                      type="button"
-                      className="public-delivery-row is-disabled"
-                      disabled
-                      aria-disabled="true"
-                    >
-                      <span className="public-delivery-icon">{icon}</span>
-                      <span className="public-delivery-name">{name}</span>
-                      <span className="public-delivery-state">UNAVAILABLE</span>
-                    </button>
-                  );
-                }
-              })}
+              {extraPhotosWhatsAppUrl ? (
+                <button
+                  type="button"
+                  className={`public-delivery-extra-link${extraRequestSent ? ' is-sent' : ''}${extraQuotaUpdated ? ' is-updated' : ''}`}
+                  disabled={extraRequestBusy || extraRequestSent}
+                  onClick={notifyExtraPhotosRequest}
+                >
+                  <span className="public-delivery-extra-copy">
+                    {extraRequestSent ? (
+                      <>
+                        <span className="public-delivery-extra-dot" aria-hidden="true" />
+                        <span>Extra photos requested</span>
+                      </>
+                    ) : extraQuotaUpdated ? (
+                      <>
+                        <span className="public-delivery-extra-dot is-updated" aria-hidden="true" />
+                        <span>Updated · {extraQuotaUpdated} photos ready</span>
+                      </>
+                    ) : (
+                      'Need more prints?'
+                    )}
+                  </span>
+                  <span className="public-delivery-extra-cta">
+                    {extraRequestBusy
+                      ? 'Sending…'
+                      : (extraRequestSent ? 'Request Sent' : 'Request Extra')}
+                  </span>
+                </button>
+              ) : null}
             </div>
-          </>
-        ) : (
-          <div className="public-delivery-preparing" role="status" aria-live="polite">
-            <span className="public-delivery-preparing-dot" aria-hidden="true" />
-            <strong className="public-delivery-preparing-title">Your gallery is being prepared...</strong>
-            <p className="public-delivery-preparing-copy">
-              We&apos;ll update this page as soon as your photos are ready to view and download.
-            </p>
-          </div>
-        )}
+          ) : null;
+
+          const deliverySection = hasAnyDeliveryLink ? (
+            <div className="public-delivery-section">
+              {deliverySectionCopy ? (
+                <p className="public-delivery-subcopy">{deliverySectionCopy}</p>
+              ) : null}
+              <div className="public-delivery-list">
+                {activeServices.map(({ fallback, icon, link }) => {
+                  const url = link?.url || '';
+                  const openUrl = link?.openUrl || url;
+                  const name = link?.label || fallback;
+                  return (
+                    <a
+                      key={fallback}
+                      className={`public-delivery-row is-active${isDeliveryDone ? '' : ' is-preview'}`}
+                      href={openUrl}
+                      rel="noopener"
+                      target="_blank"
+                    >
+                      <span className="public-delivery-icon">{icon}</span>
+                      <span className="public-delivery-name">{name}</span>
+                      <span className="public-delivery-state">{isDeliveryDone ? 'Open' : 'PREVIEW'}</span>
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="public-delivery-preparing" role="status" aria-live="polite">
+              <span className="public-delivery-preparing-dot" aria-hidden="true" />
+              <strong className="public-delivery-preparing-title">Your gallery is being prepared...</strong>
+              <p className="public-delivery-preparing-copy">
+                We&apos;ll update this page as soon as your photos are ready to view and download.
+              </p>
+            </div>
+          );
+
+          if (prioritizeGalleryFirst) {
+            return (
+              <>
+                {deliverySection}
+                {printSection}
+                {invoiceSection}
+              </>
+            );
+          }
+
+          return (
+            <>
+              {invoiceSection}
+              {printSection}
+              {deliverySection}
+            </>
+          );
+        })()}
         {hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0 ? (
           <div className="public-family-share">
             <button
