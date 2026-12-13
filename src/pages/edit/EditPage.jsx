@@ -2879,10 +2879,10 @@ export function EditPage() {
                 <div className="edit-gallery-menu-wrap" ref={galleryMenuRef}>
                   <button
                     type="button"
-                    className={`edit-btn edit-btn-ghost${gallerySplit.cover || gallerySplit.peeks.length ? ' is-gallery-set' : ''}`}
+                    className={`edit-btn edit-btn-ghost${galleryHeroPhotos.length > 0 ? ' is-gallery-set' : ''}`}
                     onClick={() => setGalleryMenuOpen((v) => !v)}
                     disabled={Boolean(galleryUploading || exportState)}
-                    title="Send current edited photo(s) directly to client gallery Cover or Sneak Peek"
+                    title="Send current edited photo(s) directly to Client Gallery Hero"
                   >
                     {galleryUploading
                       ? `Sending ${galleryUploading.done + 1}/${galleryUploading.total}…`
