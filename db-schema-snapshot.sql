@@ -1,5 +1,5 @@
 -- StarShots (`stsht/s`) — Consolidated Live Schema Snapshot
--- Captured from live Supabase project `starshots-links` after `db-migration-part-25.sql`.
+-- Captured from live Supabase project `starshots-links` after `db-migration-part-26.sql`.
 --
 -- Scope: 11 active StarShots operational tables, constraints, indexes, trigger
 -- functions, triggers, and Row Level Security (RLS enabled with 0 public policies;
@@ -10,8 +10,9 @@
 --   - Standalone `/mlbb` (`mlbb_accounts`) and unused legacy `short_links` are
 --     intentionally excluded from this core operational snapshot.
 
+CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
 
 -- ============================================================================
 -- 1. Tables
@@ -465,3 +466,13 @@ ALTER TABLE public.payment_proofs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.print_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cull_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cull_photos ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+
+-- Private payment-proofs bucket caps (5 MB, image-only allowlist)
+UPDATE storage.buckets
+SET
+  file_size_limit = 5242880,
+  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp']
+WHERE id = 'payment-proofs';

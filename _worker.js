@@ -7,16 +7,53 @@ const ALLOWED_ORIGINS = new Set([
   'https://www.starshots.pages.dev',
 ]);
 
+function isTrustedOriginValue(originValue, request) {
+  const origin = String(originValue || '').trim();
+  if (!origin || origin === 'null') return false;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    if (origin === reqOrigin) return true;
+  } catch {}
+  return false;
+}
+
 function resolveAllowedOrigin(request) {
   if (!request) return 'https://sshots.pages.dev';
   const origin = String(request.headers?.get?.('origin') || '').trim();
   if (!origin) return 'https://sshots.pages.dev';
-  if (ALLOWED_ORIGINS.has(origin)) return origin;
-  try {
-    const reqOrigin = new URL(request.url).origin;
-    if (origin === reqOrigin) return origin;
-  } catch {}
+  if (isTrustedOriginValue(origin, request)) return origin;
   return 'https://sshots.pages.dev';
+}
+
+function validateMutationOrigin(request) {
+  const method = String(request?.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return { ok: true };
+  }
+  const originHeader = request?.headers?.get?.('origin');
+  if (originHeader !== null && originHeader !== undefined && String(originHeader).trim() !== '') {
+    if (!isTrustedOriginValue(originHeader, request)) {
+      return { ok: false, error: 'Forbidden origin' };
+    }
+    return { ok: true };
+  }
+  const fetchSite = String(request?.headers?.get?.('sec-fetch-site') || '').trim().toLowerCase();
+  if (fetchSite === 'cross-site') {
+    return { ok: false, error: 'Cross-site request blocked' };
+  }
+  const refererHeader = String(request?.headers?.get?.('referer') || '').trim();
+  if (refererHeader) {
+    try {
+      const refOrigin = new URL(refererHeader).origin;
+      if (!isTrustedOriginValue(refOrigin, request)) {
+        return { ok: false, error: 'Forbidden referer' };
+      }
+    } catch {
+      return { ok: false, error: 'Forbidden referer' };
+    }
+  }
+  return { ok: true };
 }
 
 const corsHeaders = {
@@ -343,6 +380,33 @@ async function hmacSha256(secret, value) {
   return base64UrlEncode(new Uint8Array(signature));
 }
 
+function getSessionSigningSecret(env) {
+  const dedicated = String(env?.ADMIN_SESSION_SECRET || '').trim();
+  if (dedicated) return { secret: dedicated, dedicated: true };
+  return { secret: getAdminPassword(env), dedicated: false };
+}
+
+async function signSessionPayload(env, domain, payload) {
+  const { secret } = getSessionSigningSecret(env);
+  return hmacSha256(`${secret}|ss-session:${domain}`, payload);
+}
+
+async function verifySessionSignature(env, domain, payload, signature) {
+  const sig = String(signature || '');
+  if (!sig) return false;
+  const { secret, dedicated } = getSessionSigningSecret(env);
+  const expected = await hmacSha256(`${secret}|ss-session:${domain}`, payload);
+  if (safeEqual(sig, expected)) return true;
+  // Backward-compatible fallback ONLY when ADMIN_SESSION_SECRET is not set,
+  // so existing cookies minted before domain separation stay valid until expiry.
+  // Once ADMIN_SESSION_SECRET is configured, ADMIN_PASSWORD-signed cookies are rejected.
+  if (!dedicated) {
+    const legacyExpected = await hmacSha256(secret, payload);
+    if (safeEqual(sig, legacyExpected)) return true;
+  }
+  return false;
+}
+
 function getCookie(request, name) {
   const cookies = String(request.headers.get('cookie') || '').split(';');
   const prefix = `${name}=`;
@@ -354,7 +418,7 @@ async function createAdminSessionData(env) {
   const expiresAt = Date.now() + ADMIN_SESSION_MS;
   const nonce = randomToken(12);
   const payload = `${expiresAt}.${nonce}`;
-  const signature = await hmacSha256(getAdminPassword(env), payload);
+  const signature = await signSessionPayload(env, 'admin', payload);
   const cookie = `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; HttpOnly; Secure; SameSite=Lax`;
   return { cookie, expiresAt };
 }
@@ -382,7 +446,7 @@ async function createGallerySession(env, deliveryId, passwordVersion = 1) {
   // v3 binds the session to deliveries.password_version so changing or
   // resetting the gallery password immediately invalidates all prior sessions.
   const payload = `v3.${cleanId}.${version}.${expiresAt}.${nonce}`;
-  const signature = await hmacSha256(getAdminPassword(env), payload);
+  const signature = await signSessionPayload(env, 'gallery', payload);
   const cookie = `${GALLERY_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; Max-Age=${Math.floor(GALLERY_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
   return { cookie, expiresAt, passwordVersion: version };
 }
@@ -407,8 +471,7 @@ async function verifyAdminSessionCookiePayload(request, env) {
     return { valid: false, expiresAt: 0 };
   }
   const payload = `${expiresAtRaw}.${nonce}`;
-  const expected = await hmacSha256(getAdminPassword(env), payload);
-  if (!safeEqual(signature, expected)) return { valid: false, expiresAt: 0 };
+  if (!await verifySessionSignature(env, 'admin', payload, signature)) return { valid: false, expiresAt: 0 };
   return { valid: true, expiresAt };
 }
 
@@ -469,8 +532,7 @@ async function readGallerySessionCookie(request, env, deliveryOrId) {
   ) {
     return { valid: false, expiresAt: 0, passwordVersion: 0 };
   }
-  const expected = await hmacSha256(getAdminPassword(env), payload);
-  if (!safeEqual(signature, expected)) return { valid: false, expiresAt: 0, passwordVersion: 0 };
+  if (!await verifySessionSignature(env, 'gallery', payload, signature)) return { valid: false, expiresAt: 0, passwordVersion: 0 };
 
   // When callers pass only a deliveryId string (e.g. /api/open-link or /api/click),
   // verify password_version against the live delivery row so password changes
@@ -512,7 +574,7 @@ async function createGuestSession(env, deliveryId, guestCode) {
   const expiresAt = Date.now() + GUEST_SESSION_MS;
   const nonce = randomToken(12);
   const payload = `g1.${cleanId}.${cleanCode}.${expiresAt}.${nonce}`;
-  const signature = await hmacSha256(getAdminPassword(env), payload);
+  const signature = await signSessionPayload(env, 'guest', payload);
   const cookie = `${GUEST_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; Max-Age=${Math.floor(GUEST_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
   return { cookie, expiresAt };
 }
@@ -540,8 +602,7 @@ async function readGuestSessionCookie(request, env, expectedDeliveryId = '', exp
     return { valid: false, deliveryId: '', guestCode: '', expiresAt: 0 };
   }
   const payload = `${parts[0]}.${sessionDeliveryId}.${sessionGuestCode}.${expiresAtRaw}.${nonce}`;
-  const expected = await hmacSha256(getAdminPassword(env), payload);
-  if (!safeEqual(signature, expected)) return { valid: false, deliveryId: '', guestCode: '', expiresAt: 0 };
+  if (!await verifySessionSignature(env, 'guest', payload, signature)) return { valid: false, deliveryId: '', guestCode: '', expiresAt: 0 };
   return { valid: true, deliveryId: sessionDeliveryId, guestCode: sessionGuestCode, expiresAt };
 }
 
@@ -631,7 +692,7 @@ async function createVaultSession(env, clientId, vaultVersion = 1) {
   const version = Math.max(1, Math.floor(Number(vaultVersion) || 1));
   const expiresAt = Date.now() + VAULT_SESSION_MS;
   const payload = `v1:${cleanId}:${version}:${expiresAt}`;
-  const signature = await hmacSha256(getAdminPassword(env), payload);
+  const signature = await signSessionPayload(env, 'vault', payload);
   const cookie = `${VAULT_SESSION_COOKIE}=${encodeURIComponent(`${payload}:${signature}`)}; Path=/; Max-Age=${Math.floor(VAULT_SESSION_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`;
   return { cookie, expiresAt, vaultVersion: version };
 }
@@ -664,8 +725,7 @@ async function readVaultSessionCookie(request, env, expectedClientOrId = null) {
     return { valid: false, clientId: '', vaultVersion: 0, expiresAt: 0 };
   }
   const payload = `v1:${sessionClientId}:${verRaw}:${expRaw}`;
-  const expected = await hmacSha256(getAdminPassword(env), payload);
-  if (!safeEqual(signature, expected)) {
+  if (!await verifySessionSignature(env, 'vault', payload, signature)) {
     return { valid: false, clientId: '', vaultVersion: 0, expiresAt: 0 };
   }
   return { valid: true, clientId: sessionClientId, vaultVersion: sessionVersion, expiresAt };
@@ -7884,6 +7944,7 @@ function withFreshHtmlHeaders(response, options = {}) {
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('X-Frame-Options', 'SAMEORIGIN');
     headers.set('Referrer-Policy', 'no-referrer');
+    headers.set('Strict-Transport-Security', 'max-age=31536000');
   }
 
   if (options.varyCookie !== false) {
@@ -7917,6 +7978,13 @@ export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { headers: responseCorsHeaders(request) });
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith('/api/')) {
+      const originCheck = validateMutationOrigin(request);
+      if (!originCheck.ok) {
+        return json({ ok: false, error: originCheck.error }, 403, {}, request);
+      }
+    }
 
     try {
       if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {

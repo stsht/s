@@ -1469,3 +1469,191 @@ test('POST /api/delivery-highlights-shuffle-from-print enforces admin auth, shuf
     }
   });
 });
+
+test('POST /api/* enforces CSRF origin, fetch-site, and referer validation for JSON and multipart routes', async () => {
+  const ip = '198.51.100.81';
+  const login = await worker.fetch(
+    makeReq('/api/admin-check', {
+      method: 'POST',
+      ip,
+      headers: { origin: 'https://sshots.pages.dev' },
+      body: { password: BASE_ENV.ADMIN_PASSWORD },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(login.status, 200);
+  const adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+  // Cross-origin JSON POST blocked with 403
+  const evilJson = await worker.fetch(
+    makeReq('/api/db-delete', {
+      method: 'POST',
+      ip,
+      headers: { cookie: adminCookie, origin: 'https://evil.example' },
+      body: { id: 'del-1' },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(evilJson.status, 403);
+
+  // Cross-origin multipart/form-data POST blocked with 403 before reaching handler
+  const form = new FormData();
+  form.set('deliveryId', 'del-1');
+  const evilMultipart = await worker.fetch(
+    new Request('https://sshots.pages.dev/api/delivery-highlight-upload', {
+      method: 'POST',
+      headers: {
+        'cf-connecting-ip': ip,
+        cookie: adminCookie,
+        origin: 'https://evil.example',
+      },
+      body: form,
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(evilMultipart.status, 403);
+
+  // Origin: null (sandboxed iframe / data: URL) blocked with 403
+  const nullOrigin = await worker.fetch(
+    makeReq('/api/public-print-toggle', {
+      method: 'POST',
+      ip,
+      headers: { origin: 'null' },
+      body: { deliveryId: 'del-1', photoId: 'p-1' },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(nullOrigin.status, 403);
+
+  // Sec-Fetch-Site: cross-site (without Origin) blocked with 403
+  const crossSite = await worker.fetch(
+    makeReq('/api/db-delete', {
+      method: 'POST',
+      ip,
+      headers: { cookie: adminCookie, 'sec-fetch-site': 'cross-site' },
+      body: { id: 'del-1' },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(crossSite.status, 403);
+
+  // Untrusted Referer (without Origin) blocked with 403
+  const evilReferer = await worker.fetch(
+    makeReq('/api/db-delete', {
+      method: 'POST',
+      ip,
+      headers: { cookie: adminCookie, referer: 'https://evil.example/csrf.html' },
+      body: { id: 'del-1' },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(evilReferer.status, 403);
+
+  // Preview deploy same-origin POST is allowed
+  const previewLogin = await worker.fetch(
+    new Request('https://preview-abc123.sshots.pages.dev/api/admin-check', {
+      method: 'POST',
+      headers: {
+        'cf-connecting-ip': ip,
+        'content-type': 'application/json',
+        origin: 'https://preview-abc123.sshots.pages.dev',
+      },
+      body: JSON.stringify({ password: BASE_ENV.ADMIN_PASSWORD }),
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(previewLogin.status, 200);
+});
+
+test('ADMIN_SESSION_SECRET decouples session cookie HMAC signing from ADMIN_PASSWORD rotation', async () => {
+  const ip = '198.51.100.82';
+  const envWithSecret = {
+    ...BASE_ENV,
+    ADMIN_SESSION_SECRET: 'dedicated-random-session-secret-xyz987',
+  };
+
+  // Mint cookie with ADMIN_SESSION_SECRET configured
+  const login = await worker.fetch(
+    makeReq('/api/admin-check', {
+      method: 'POST',
+      ip,
+      body: { password: envWithSecret.ADMIN_PASSWORD },
+    }),
+    envWithSecret,
+    {},
+  );
+  assert.equal(login.status, 200);
+  const dedicatedCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+  // Rotating ADMIN_PASSWORD does NOT invalidate cookies signed by ADMIN_SESSION_SECRET
+  const rotatedPasswordEnv = {
+    ...envWithSecret,
+    ADMIN_PASSWORD: 'brand-new-admin-password-456',
+  };
+  const stillValid = await worker.fetch(
+    makeReq('/api/admin-check', {
+      method: 'POST',
+      ip,
+      headers: { cookie: dedicatedCookie },
+      body: {},
+    }),
+    rotatedPasswordEnv,
+    {},
+  );
+  assert.equal(stillValid.status, 200);
+
+  // Cookie minted WITHOUT ADMIN_SESSION_SECRET (using ADMIN_PASSWORD fallback) is rejected once ADMIN_SESSION_SECRET is set
+  const legacyLogin = await worker.fetch(
+    makeReq('/api/admin-check', {
+      method: 'POST',
+      ip,
+      body: { password: BASE_ENV.ADMIN_PASSWORD },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(legacyLogin.status, 200);
+  const legacyCookie = String(legacyLogin.headers.get('set-cookie') || '').split(';')[0];
+
+  const rejectedLegacy = await worker.fetch(
+    makeReq('/api/admin-check', {
+      method: 'POST',
+      ip,
+      headers: { cookie: legacyCookie },
+      body: {},
+    }),
+    envWithSecret,
+    {},
+  );
+  assert.equal(rejectedLegacy.status, 401);
+});
+
+test('HTML responses include Strict-Transport-Security and PasswordGate has no stale 15m SESSION_MS constant', async () => {
+  const envWithAssets = {
+    ...BASE_ENV,
+    ASSETS: {
+      async fetch() {
+        return new Response('<!doctype html><html><body>ok</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  };
+  const res = await worker.fetch(makeReq('/', { method: 'GET' }), envWithAssets, {});
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+
+  const gateSrc = readFileSync(resolve('src/components/PasswordGate.jsx'), 'utf8');
+  assert.equal(gateSrc.includes('const SESSION_MS'), false, 'PasswordGate.jsx should not keep an unused 15m SESSION_MS constant');
+});
