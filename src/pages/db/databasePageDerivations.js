@@ -23,6 +23,10 @@ import {
   partitionAccessVisitors,
   summarizeAccessLogs,
 } from './delivery/deliveryHelpers.js';
+import {
+  buildDbSearchHaystack,
+  matchesDbSearch,
+} from '../../utils/dbSearch.js';
 
 // Sort raw client list alphabetically by display name.
 export function sortClientsByName(rawClients) {
@@ -321,17 +325,20 @@ export function buildActivityRows({ deliveriesAll, query }) {
       lastActivityLabel,
       delivery,
     };
-    const haystack = [
-      row.client_name,
-      row.folder_name,
-      row.event_date,
-      row.deliveryType,
-      row.short_code,
-      row.lastActivityLabel,
-      String(row.opens),
-      String(row.clicks),
-    ].join(' ').toLowerCase();
-    if (q && !haystack.includes(q)) return null;
+    const haystack = buildDbSearchHaystack(
+      [
+        row.client_name,
+        row.folder_name,
+        row.event_date,
+        row.deliveryType,
+        row.short_code,
+        row.lastActivityLabel,
+        String(row.opens),
+        String(row.clicks),
+      ],
+      [delivery?.client_contact],
+    );
+    if (q && !matchesDbSearch(haystack, q)) return null;
     return row;
   }).filter(Boolean);
   rows.sort((a, b) => accessLogTimeValue(b.lastActivityAt) - accessLogTimeValue(a.lastActivityAt));

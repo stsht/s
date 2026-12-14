@@ -1820,3 +1820,104 @@ test('Personal Vault excludes vendor deliveries and GET /g/<shortCode> redirects
   assert.match(msg, /https:\/\/sshots\.pages\.dev\/v\/rikavault123/);
   assert.match(msg, /abc789/);
 });
+
+test('GET /api/db?q= matches folder names, Hanzi names via Pinyin, @usernames, and phone numbers without dashes/spaces', async () => {
+  const ip = '198.51.100.85';
+  const login = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  const adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+  const clients = [
+    { id: 'c-cai', title: 'Ms.', name: '蔡慧思', normalized_name: '蔡慧思', contact: '@ggolombina', updated_at: '2026-07-23T00:00:00Z' },
+    { id: 'c-angeline', title: 'Ms.', name: 'Angeline Tan', normalized_name: 'angeline tan', contact: '+62 822-6755-5557', updated_at: '2026-07-03T00:00:00Z' },
+  ];
+  const deliveries = [
+    {
+      id: 'd-cai',
+      client_id: 'c-cai',
+      title: 'Ms.',
+      client_name: '蔡慧思',
+      folder_name: '260723 Louwel Marbin ( 3rd Birthday )',
+      base_slug: '260723-louwel-marbin-3rd-birthday',
+      short_code: 'iew9jqreuosw',
+      event_date: '2026-07-23',
+      delivery_done: true,
+      created_at: '2026-07-23T00:00:00Z',
+    },
+    {
+      id: 'd-angeline',
+      client_id: 'c-angeline',
+      title: 'Ms.',
+      client_name: 'Angeline Tan',
+      folder_name: '260703 Baby Shower',
+      base_slug: '260703-baby-shower',
+      short_code: 'angeline1236',
+      event_date: '2026-07-03',
+      delivery_done: true,
+      created_at: '2026-07-03T00:00:00Z',
+    },
+  ];
+  const invoices = [
+    {
+      id: 'inv-cai',
+      client_id: 'c-cai',
+      client_name: '蔡慧思',
+      client_contact: '@ggolombina',
+      status: 'paid',
+      event_date: '2026-07-23',
+      invoice_date: '2026-07-01',
+      venue: 'JW Marriott',
+      invoice_data: { delivery_id: 'd-cai' },
+      updated_at: '2026-07-23T00:00:00Z',
+    },
+  ];
+
+  await withMockFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/deliveries?')) return new Response(JSON.stringify(deliveries), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/invoices?')) return new Response(JSON.stringify(invoices), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/clients?')) return new Response(JSON.stringify(clients), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/payment_proofs?')) return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/print_photos?')) return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/delivery_links?')) return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/delivery_access_logs?')) return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('/rest/v1/cull_sessions?')) return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    throw new Error(`Unexpected fetch: ${u}`);
+  }, async () => {
+    const queryIds = async (q) => {
+      const res = await worker.fetch(
+        makeReq(`/api/db?q=${encodeURIComponent(q)}`, { ip, headers: { cookie: adminCookie } }),
+        BASE_ENV,
+        {},
+      );
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+
+    // 1. Folder name search finds 蔡慧思 and keeps her linked invoice attached
+    const byFolder = await queryIds('louwel');
+    assert.deepEqual(byFolder.clients.map((c) => c.client_id), ['c-cai']);
+    assert.deepEqual(byFolder.invoices.map((i) => i.id), ['inv-cai']);
+
+    // 2. Pinyin search (spaced, compact, initials) finds Hanzi client 蔡慧思
+    for (const py of ['cai', 'cai hui si', 'caihuisi', 'chs']) {
+      const res = await queryIds(py);
+      assert.deepEqual(res.clients.map((c) => c.client_id), ['c-cai'], `Expected pinyin query "${py}" to match 蔡慧思`);
+    }
+
+    // 3. Username with or without '@'
+    for (const handle of ['ggolombina', '@ggolombina']) {
+      const res = await queryIds(handle);
+      assert.deepEqual(res.clients.map((c) => c.client_id), ['c-cai'], `Expected handle query "${handle}" to match 蔡慧思`);
+    }
+
+    // 4. Phone number without spaces/dashes and with 08 / 62 / bare local prefix
+    for (const phone of ['082267555557', '82267555557', '6282267555557', '0822-6755', '+62 822 6755']) {
+      const res = await queryIds(phone);
+      assert.deepEqual(res.clients.map((c) => c.client_id), ['c-angeline'], `Expected phone query "${phone}" to match Angeline Tan`);
+    }
+  });
+});

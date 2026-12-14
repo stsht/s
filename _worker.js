@@ -1,4 +1,5 @@
 import { buildDeliveryMessage, extractDeliveryPassword } from './src/features/deliveries/deliveryMessages.js';
+import { buildDbSearchHaystack, matchesDbSearch } from './src/utils/dbSearch.js';
 
 const ALLOWED_ORIGINS = new Set([
   'https://sshots.pages.dev',
@@ -1811,12 +1812,28 @@ function buildClientSummaries(clientRows = [], invoices = [], deliveries = [], q
   // event_dates that drive the visible date pill on a client row, so
   // searching the pill text ("Jun", "2026", "02/06/26", …) matches.
   const eventDatesBySummary = new Map();
+  const extraTextsBySummary = new Map();
+  const extraContactsBySummary = new Map();
   const noteEventDate = (summary, value) => {
     const iso = String(value || '').trim().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
     let set = eventDatesBySummary.get(summary);
     if (!set) { set = new Set(); eventDatesBySummary.set(summary, set); }
     set.add(iso);
+  };
+  const noteExtraText = (summary, value) => {
+    const str = String(value || '').trim();
+    if (!str) return;
+    let set = extraTextsBySummary.get(summary);
+    if (!set) { set = new Set(); extraTextsBySummary.set(summary, set); }
+    set.add(str);
+  };
+  const noteExtraContact = (summary, value) => {
+    const str = String(value || '').trim();
+    if (!str) return;
+    let set = extraContactsBySummary.get(summary);
+    if (!set) { set = new Set(); extraContactsBySummary.set(summary, set); }
+    set.add(str);
   };
 
   (Array.isArray(invoices) ? invoices : []).forEach((invoice) => {
@@ -1826,6 +1843,14 @@ function buildClientSummaries(clientRows = [], invoices = [], deliveries = [], q
     summary.invoice_ids.push(String(invoice.id));
     if (!summary.contact && invoice.client_contact) summary.contact = cleanText(invoice.client_contact, 240);
     noteEventDate(summary, invoice.event_date);
+    noteEventDate(summary, invoice.invoice_date);
+    noteExtraContact(summary, invoice.client_contact);
+    noteExtraText(summary, invoice.client_name);
+    noteExtraText(summary, invoice.venue);
+    noteExtraText(summary, invoice.status);
+    const invData = invoice.invoice_data && typeof invoice.invoice_data === 'object' ? invoice.invoice_data : {};
+    noteExtraText(summary, invData.folderName || invData.folder_name);
+    noteExtraText(summary, invData.eventName || invData.event_name || invData.title);
   });
 
   (Array.isArray(deliveries) ? deliveries : []).forEach((delivery) => {
@@ -1834,9 +1859,13 @@ function buildClientSummaries(clientRows = [], invoices = [], deliveries = [], q
     summary.delivery_count += 1;
     summary.delivery_ids.push(String(delivery.id));
     noteEventDate(summary, delivery.event_date);
+    noteExtraText(summary, delivery.folder_name);
+    noteExtraText(summary, delivery.base_slug);
+    noteExtraText(summary, delivery.short_code);
+    noteExtraText(summary, delivery.client_name);
   });
 
-  const query = String(q || '').toLowerCase();
+  const query = String(q || '').trim().toLowerCase();
   return [...byId.values(), ...legacy.values()]
     .filter((client) => {
       const invoiceCount = Number(client.invoice_count || 0);
@@ -1851,15 +1880,25 @@ function buildClientSummaries(clientRows = [], invoices = [], deliveries = [], q
 
       return true;
     })
-    .filter((client) => !query || [
-      client.title,
-      client.name,
-      client.contact,
-      client.normalized_name,
-      client.invoice_count,
-      client.delivery_count,
-      [...(eventDatesBySummary.get(client) || [])].map(dateSearchTokens).join(' ')
-    ].join(' ').toLowerCase().includes(query))
+    .filter((client) => {
+      if (!query) return true;
+      const haystack = buildDbSearchHaystack(
+        [
+          client.title,
+          client.name,
+          client.normalized_name,
+          client.invoice_count,
+          client.delivery_count,
+          ...[...(extraTextsBySummary.get(client) || [])],
+          [...(eventDatesBySummary.get(client) || [])].map(dateSearchTokens).join(' '),
+        ],
+        [
+          client.contact,
+          ...[...(extraContactsBySummary.get(client) || [])],
+        ],
+      );
+      return matchesDbSearch(haystack, query);
+    })
     .sort((a, b) => (Date.parse(b.updated_at || '') || 0) - (Date.parse(a.updated_at || '') || 0))
     .slice(0, 300);
 }
@@ -2807,8 +2846,34 @@ async function handleDbSearch(request, env, ctx) {
     });
   }
 
+  // Clients is derived from client records, invoices, and deliveries.
+  const clients = buildClientSummaries(clientRows, allInvoices, allDeliveries, q);
+  const matchedClientIds = new Set(clients.map((c) => String(c.client_id || '').trim()).filter(Boolean));
+  const matchedInvoiceIds = new Set(clients.flatMap((c) => (Array.isArray(c.invoice_ids) ? c.invoice_ids : [])));
+
   const invoiceRows = q
-    ? allInvoices.filter((inv) => [inv.client_name, inv.client_contact, inv.status, inv.invoice_date, inv.event_date, inv.venue, inv.created_at, inv.updated_at, dateSearchTokens(inv.event_date), dateSearchTokens(inv.invoice_date)].join(' ').toLowerCase().includes(q))
+    ? allInvoices.filter((inv) => {
+      if (matchedInvoiceIds.has(String(inv?.id || ''))) return true;
+      if (inv?.client_id && matchedClientIds.has(String(inv.client_id))) return true;
+      const invData = inv?.invoice_data && typeof inv.invoice_data === 'object' ? inv.invoice_data : {};
+      const haystack = buildDbSearchHaystack(
+        [
+          inv.client_name,
+          inv.status,
+          inv.invoice_date,
+          inv.event_date,
+          inv.venue,
+          inv.created_at,
+          inv.updated_at,
+          invData.folderName || invData.folder_name,
+          invData.eventName || invData.event_name || invData.title,
+          dateSearchTokens(inv.event_date),
+          dateSearchTokens(inv.invoice_date),
+        ],
+        [inv.client_contact],
+      );
+      return matchesDbSearch(haystack, q);
+    })
     : allInvoices;
 
   const latestInvoiceByClient = latestByClientKey(allInvoices);
@@ -2988,9 +3053,6 @@ async function handleDbSearch(request, env, ctx) {
       related_delivery: deliverySummary(relatedByClientKey(inv, latestDeliveryByClient))
     };
   });
-
-  // Clients is derived from client records, invoices, and deliveries.
-  const clients = buildClientSummaries(clientRows, allInvoices, allDeliveries, q);
 
   // Best-effort /cull session summaries so /db event rows can show live Cull status pills.
   const cullSessions = await loadDbCullSessionSummaries(env).catch(() => []);

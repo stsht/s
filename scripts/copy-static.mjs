@@ -33,6 +33,7 @@ const files = [
   'pwa-register.js',
   'payment-qr.png',
   'src/features/deliveries/deliveryMessages.js',
+  'src/utils/dbSearch.js',
 ];
 
 for (const file of files) {

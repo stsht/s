@@ -103,9 +103,9 @@ export function DatabaseList({
               onKeyDown={(event) => {
                 if (event.key === 'Escape') handleCloseSearch();
               }}
-              placeholder={isActivityTab ? 'Search activity…' : 'Search clients…'}
+              placeholder={isActivityTab ? 'Search activity…' : 'Search name, folder, contact…'}
               type="search"
-              aria-label={isActivityTab ? 'Search activity' : 'Search clients'}
+              aria-label={isActivityTab ? 'Search activity' : 'Search clients, folders, or contacts'}
             />
             <button
               type="button"
