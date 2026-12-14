@@ -253,6 +253,7 @@ export function EditPage() {
   const [exportState, setExportState] = useState(null); // { done, total, part }
   const [galleryHighlights, setGalleryHighlights] = useState([]);
   const [galleryMenuOpen, setGalleryMenuOpen] = useState(false);
+  const [confirmShuffleHero, setConfirmShuffleHero] = useState(false);
   const [galleryUploading, setGalleryUploading] = useState(null); // { role, done, total }
   const galleryMenuRef = useRef(null);
   const [relinkVersion, setRelinkVersion] = useState(0);
@@ -2146,6 +2147,16 @@ export function EditPage() {
     };
   }, [galleryMenuOpen]);
 
+  useEffect(() => {
+    if (!galleryMenuOpen) {
+      setConfirmShuffleHero(false);
+      return undefined;
+    }
+    if (!confirmShuffleHero) return undefined;
+    const t = setTimeout(() => setConfirmShuffleHero(false), 4000);
+    return () => clearTimeout(t);
+  }, [galleryMenuOpen, confirmShuffleHero]);
+
   const handleSendToGallery = async () => {
     if (!galleryDeliveryId || galleryUploading) return;
     const targets = selectedIds.size > 0
@@ -2239,6 +2250,12 @@ export function EditPage() {
       return;
     }
 
+    if (galleryHeroPhotos.length > 0 && !confirmShuffleHero) {
+      setConfirmShuffleHero(true);
+      return;
+    }
+
+    setConfirmShuffleHero(false);
     setGalleryMenuOpen(false);
     setError('');
     setGalleryUploading({ role: 'peek', done: 0, total: batch.length });
@@ -2248,17 +2265,11 @@ export function EditPage() {
     const preset = getHighlightCompressionPreset('peek');
 
     try {
-      await fetch('/api/delivery-highlight-delete', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deliveryId: galleryDeliveryId, clearAll: true }),
-      }).catch(() => {});
-      setGalleryHighlights([]);
-
+      // Stage all rendered WebP blobs in memory BEFORE clearing existing Hero Highlights.
+      // If source files in R2/local storage are unavailable or expired, existing Hero stays intact.
+      const staged = [];
       for (let i = 0; i < batch.length; i += 1) {
         const photo = batch[i];
-        setGalleryUploading({ role: 'peek', done: i, total: batch.length });
         try {
           const sourceBlob = await resolveSourceBlobForExport(photo, 'webp');
           const renderedBlob = await renderEditedImageBlob(sourceBlob, photo.settings, {
@@ -2276,14 +2287,41 @@ export function EditPage() {
             bmp.close();
           }
 
-          const outName = `${stripFileExtension(photo.name) || `hero-${i + 1}`}.webp`;
+          staged.push({
+            blob: renderedBlob,
+            outName: `${stripFileExtension(photo.name) || `hero-${i + 1}`}.webp`,
+            width,
+            height,
+          });
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (!staged.length) {
+        showToast('Source photos unavailable — existing Hero kept');
+        return;
+      }
+
+      await fetch('/api/delivery-highlight-delete', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deliveryId: galleryDeliveryId, clearAll: true }),
+      }).catch(() => {});
+      setGalleryHighlights([]);
+
+      for (let i = 0; i < staged.length; i += 1) {
+        const item = staged[i];
+        setGalleryUploading({ role: 'peek', done: i, total: staged.length });
+        try {
           const form = new FormData();
           form.append('deliveryId', galleryDeliveryId);
           form.append('role', 'peek');
-          form.append('filename', outName);
-          if (width > 0) form.append('width', String(width));
-          if (height > 0) form.append('height', String(height));
-          form.append('file', renderedBlob, outName);
+          form.append('filename', item.outName);
+          if (item.width > 0) form.append('width', String(item.width));
+          if (item.height > 0) form.append('height', String(item.height));
+          form.append('file', item.blob, item.outName);
 
           const res = await fetch('/api/delivery-highlight-upload', {
             method: 'POST',
@@ -2919,15 +2957,23 @@ export function EditPage() {
                       <button
                         type="button"
                         role="menuitem"
-                        className="edit-gallery-popover-btn"
+                        className={`edit-gallery-popover-btn${confirmShuffleHero ? ' is-confirm' : ''}`}
                         disabled={!photos.some((p) => p.flag !== 'rejected')}
                         onClick={handleShuffleGalleryHero}
                       >
-                        <strong>Shuffle {MAX_HERO_HIGHLIGHTS} Hero Photos</strong>
+                        <strong>
+                          {confirmShuffleHero
+                            ? `Replace ${galleryHeroPhotos.length} Existing Hero?`
+                            : `Shuffle ${MAX_HERO_HIGHLIGHTS} Hero Photos`}
+                        </strong>
                         <span>
-                          {counts.picked > 0
-                            ? `Random from ${counts.picked} picked · skips rejected`
-                            : 'Random non-rejected photos · replaces Hero'}
+                          {!photos.some((p) => p.flag !== 'rejected')
+                            ? 'No available source photos'
+                            : confirmShuffleHero
+                              ? 'Tap again to replace with new random Hero photos'
+                              : counts.picked > 0
+                                ? `Random from ${counts.picked} picked · skips rejected`
+                                : 'Random non-rejected photos · replaces Hero'}
                         </span>
                       </button>
                       <p className="edit-gallery-popover-foot">
