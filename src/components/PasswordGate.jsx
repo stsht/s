@@ -3,7 +3,8 @@ import { GlobalBackground } from './GlobalBackground.jsx';
 import '../../animate.css';
 import './PasswordGate.css';
 
-const SESSION_MS = 15 * 60 * 1000;
+// Authoritative admin session timeout (60 minutes) is enforced server-side
+// in _worker.js (`ADMIN_SESSION_MS`) and synced via server-returned `expiresAt`.
 
 // One shared session key across every private workspace page. Stored
 // in localStorage (not sessionStorage) so signing in once unlocks
