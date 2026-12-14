@@ -1181,7 +1181,7 @@ function normalizeClientName(value = '') {
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -1655,6 +1655,19 @@ function deliveryInvoiceAudience(delivery = {}, exactRows = []) {
     return 'vendor';
   }
   return 'client';
+}
+
+function isVendorScopedDelivery(delivery = {}, client = null, linkedInvoice = null) {
+  if (!delivery || typeof delivery !== 'object') return false;
+  const explicit = String(delivery.type || '').trim().toLowerCase();
+  if (explicit === 'vendor') return true;
+  if (linkedInvoice && invoiceRecordType(linkedInvoice) === 'vendor') return true;
+  // Vendor deliveries share the parent client's client_id for event grouping,
+  // but intentionally omit the honorific title ('') while the client has one.
+  const hasExplicitEmptyTitle = typeof delivery.title === 'string' && delivery.title.trim() === '';
+  const clientHasTitle = Boolean(String(client?.title || '').trim());
+  if (hasExplicitEmptyTitle && clientHasTitle) return true;
+  return false;
 }
 
 async function findInvoiceForDelivery(env, delivery = {}) {
@@ -2820,7 +2833,12 @@ async function handleDbSearch(request, env, ctx) {
   const deliveryCountByClientId = new Map();
   for (const del of allDeliveries) {
     const cid = String(del?.client_id || '').trim();
-    if (cid) deliveryCountByClientId.set(cid, (deliveryCountByClientId.get(cid) || 0) + 1);
+    if (!cid) continue;
+    const delKey = String(del.id || '').trim();
+    const typedEventKey = String(del.event_key || '').trim();
+    const linkedInv = invoiceByDeliveryId.get(delKey) || invoiceById.get(typedEventKey) || null;
+    if (isVendorScopedDelivery(del, clientById.get(cid) || null, linkedInv)) continue;
+    deliveryCountByClientId.set(cid, (deliveryCountByClientId.get(cid) || 0) + 1);
   }
 
   const items = await Promise.all(allDeliveries.map(async (d) => {
@@ -4717,11 +4735,33 @@ async function handleAdminClientVaultUpdate(request, env) {
 }
 
 async function buildVaultSessionsPayload(env, client) {
-  const deliveries = await supabaseFetch(
-    env,
-    `/rest/v1/deliveries?select=id,client_id,folder_name,base_slug,short_code,event_date,delivery_done,created_at&client_id=eq.${encodeURIComponent(client.id)}&order=event_date.desc.nullslast,created_at.desc&limit=100`
-  ).catch(() => []);
-  const list = Array.isArray(deliveries) ? deliveries : [];
+  const [deliveries, clientInvoices] = await Promise.all([
+    supabaseFetch(
+      env,
+      `/rest/v1/deliveries?select=id,client_id,title,client_name,folder_name,base_slug,short_code,event_date,event_key,delivery_done,created_at&client_id=eq.${encodeURIComponent(client.id)}&order=event_date.desc.nullslast,created_at.desc&limit=100`
+    ).catch(() => []),
+    supabaseFetch(
+      env,
+      `/rest/v1/invoices?select=id,invoice_data&client_id=eq.${encodeURIComponent(client.id)}&limit=200`
+    ).catch(() => [])
+  ]);
+
+  const invById = new Map();
+  const invByDeliveryId = new Map();
+  for (const inv of (Array.isArray(clientInvoices) ? clientInvoices : [])) {
+    const invId = String(inv?.id || '').trim();
+    if (invId) invById.set(invId, inv);
+    const data = inv?.invoice_data && typeof inv.invoice_data === 'object' ? inv.invoice_data : {};
+    const did = String(data.delivery_id || '').trim();
+    if (did && !invByDeliveryId.has(did)) invByDeliveryId.set(did, inv);
+  }
+
+  const list = (Array.isArray(deliveries) ? deliveries : []).filter((d) => {
+    const did = String(d?.id || '').trim();
+    const eventKey = String(d?.event_key || '').trim();
+    const linkedInv = invByDeliveryId.get(did) || invById.get(eventKey) || null;
+    return !isVendorScopedDelivery(d, client, linkedInv);
+  });
   const deliveryIds = list.map((d) => String(d?.id || '').trim()).filter(Boolean);
 
   const coverByDelivery = new Map();
@@ -4742,7 +4782,7 @@ async function buildVaultSessionsPayload(env, client) {
   }
 
   // Strictly read-only session cards: zero prices, zero invoices,
-  // zero payment proofs, zero raw R2 keys.
+  // zero payment proofs, zero raw R2 keys, zero vendor deliveries.
   return list.map((d) => {
     const shortCode = explicitShortCode(d) || cleanShortCode(d.short_code) || '';
     const cover = coverByDelivery.get(String(d.id)) || null;
@@ -4750,7 +4790,7 @@ async function buildVaultSessionsPayload(env, client) {
       id: String(d.id),
       folder: String(d.folder_name || d.base_slug || 'Photo Session').trim(),
       eventDate: String(d.event_date || '').trim(),
-      galleryPath: shortCode ? `/g/${encodeURIComponent(shortCode)}` : '',
+      galleryPath: shortCode ? `/${encodeURIComponent(shortCode)}` : '',
       status: d.delivery_done ? 'Delivered' : 'In Progress',
       coverImageUrl: cover?.id
         ? `/api/vault-highlight-image?deliveryId=${encodeURIComponent(d.id)}&id=${encodeURIComponent(cover.id)}`
@@ -4840,6 +4880,9 @@ async function handleVaultHighlightImageGet(request, env) {
       }
       const client = await getClientById(env, session.clientId);
       if (!client?.id || !client.vault_enabled || clientVaultVersion(client) !== session.vaultVersion) {
+        return new Response('Unauthorized.', { status: 401 });
+      }
+      if (isVendorScopedDelivery(delivery, client, null)) {
         return new Response('Unauthorized.', { status: 401 });
       }
     }
@@ -8187,8 +8230,9 @@ export default {
             ? await getDeliveryByShortCode(env, shortCode)
             : await getLatestDeliveryBySlug(env, normalizeGalleryCode(raw) || cleanSlug(raw)))
           : null;
-        if (shouldBlockFolderSlug(delivery)) {
-          // Keep the existing privacy rule for admin-only folder slugs.
+        if (!shortCode && shouldBlockFolderSlug(delivery)) {
+          // Keep the existing privacy rule for admin-only folder slugs,
+          // while allowing canonical /g/<shortCode> links to redirect to /<shortCode>.
           return withFreshHtmlHeaders(
             new Response(notFoundPage(url.pathname), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
           );
