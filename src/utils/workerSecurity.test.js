@@ -1026,7 +1026,7 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
     assert.equal(sessionItem.id, ownedDelivery.id);
     assert.equal(sessionItem.folder, ownedDelivery.folder_name);
     assert.equal(sessionItem.eventDate, ownedDelivery.event_date);
-    assert.equal(sessionItem.galleryPath, `/g/${ownedDelivery.short_code}`);
+    assert.equal(sessionItem.galleryPath, `/${ownedDelivery.short_code}`);
     assert.equal(sessionItem.status, 'Delivered');
     assert.match(sessionItem.coverImageUrl, /^\/api\/vault-highlight-image\?/);
     // Zero sensitive fields exposed
@@ -1656,4 +1656,167 @@ test('HTML responses include Strict-Transport-Security and PasswordGate has no s
 
   const gateSrc = readFileSync(resolve('src/components/PasswordGate.jsx'), 'utf8');
   assert.equal(gateSrc.includes('const SESSION_MS'), false, 'PasswordGate.jsx should not keep an unused 15m SESSION_MS constant');
+});
+
+test('POST /api/clients-save accepts Mandarin/Unicode client names like 蔡慧思', async () => {
+  const ip = '198.51.100.83';
+  const login = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  const adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+  let savedPayload = null;
+  await withMockFetch(async (url, opts = {}) => {
+    const u = String(url);
+    const method = String(opts.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/clients?select=*&normalized_name=eq.')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/clients') && method === 'POST') {
+      savedPayload = JSON.parse(opts.body);
+      return new Response(JSON.stringify([{ id: 'client-cjk-1', ...savedPayload }]), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if ((u.includes('/rest/v1/invoices?') || u.includes('/rest/v1/deliveries?')) && method === 'GET') {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  }, async () => {
+    const res = await worker.fetch(
+      makeReq('/api/clients-save', {
+        method: 'POST',
+        ip,
+        headers: { cookie: adminCookie },
+        body: { title: 'Ms.', name: '蔡慧思', contact: '@ggolombina' },
+      }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(savedPayload?.name, '蔡慧思');
+    assert.equal(savedPayload?.normalized_name, '蔡慧思');
+  });
+});
+
+test('Personal Vault excludes vendor deliveries and GET /g/<shortCode> redirects 301 while folder slug still blocks 404', async () => {
+  const ip = '198.51.100.84';
+  const login = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  const adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+
+  const clientRow = {
+    id: 'client-rika-1',
+    title: 'Ms.',
+    name: 'Rika Lorenzo',
+    vault_code: 'rikavault123',
+    vault_enabled: true,
+    vault_passcode_hash: 'pbkdf2_sha256$100000$salt$hash',
+    vault_version: 1,
+  };
+  const clientDelivery = {
+    id: 'del-client-1',
+    client_id: 'client-rika-1',
+    title: 'Ms.',
+    client_name: 'Rika Lorenzo',
+    folder_name: '260812 Jason ( 4th Birthday )',
+    base_slug: '260812-jason-4th-birthday',
+    short_code: 'tzbim3m3izpf',
+    event_date: '2026-08-12',
+    event_key: 'evt-1',
+    delivery_done: true,
+    created_at: '2026-08-13T00:00:00Z',
+  };
+  const vendorDelivery = {
+    id: 'del-vendor-2',
+    client_id: 'client-rika-1',
+    title: '',
+    client_name: 'Decor Vendor',
+    folder_name: '260812 Jason ( 4th Birthday )',
+    base_slug: '260812-jason-4th-birthday',
+    short_code: 'vendcode9876',
+    event_date: '2026-08-12',
+    event_key: 'evt-1',
+    delivery_done: true,
+    created_at: '2026-08-13T00:01:00Z',
+  };
+
+  await withMockFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/clients?select=*&vault_code=eq.rikavault123')) {
+      return new Response(JSON.stringify([clientRow]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/deliveries?select=id,client_id,title,')) {
+      return new Response(JSON.stringify([clientDelivery, vendorDelivery]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/invoices?select=id,invoice_data&client_id=eq.client-rika-1')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/delivery_highlights?')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/deliveries?') && u.includes('short_code=eq.abc123def678')) {
+      return new Response(JSON.stringify([PASSWORDED_DELIVERY]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/deliveries?')) {
+      return new Response(JSON.stringify([PASSWORDED_DELIVERY]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }, async () => {
+    const vaultRes = await worker.fetch(
+      makeReq('/api/vault?code=rikavault123', { ip, headers: { cookie: adminCookie } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(vaultRes.status, 200);
+    const vaultData = await vaultRes.json();
+    assert.equal(vaultData.sessions.length, 1);
+    assert.equal(vaultData.sessions[0].id, 'del-client-1');
+    assert.equal(vaultData.sessions[0].galleryPath, '/tzbim3m3izpf');
+
+    // /g/<shortCode> redirects 301 to /<shortCode> even when delivery has a password
+    const shortRedirect = await worker.fetch(
+      makeReq(`/g/${PASSWORDED_DELIVERY.short_code}`, { ip }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(shortRedirect.status, 301);
+    assert.equal(shortRedirect.headers.get('location'), `https://sshots.pages.dev/${PASSWORDED_DELIVERY.short_code}`);
+
+    // /g/<folder-slug> on passworded delivery remains blocked with 404
+    const folderBlocked = await worker.fetch(
+      makeReq('/g/2026-12-08-jane-doe', { ip }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(folderBlocked.status, 404);
+  });
+
+  const { buildVaultMessage } = await import('../features/deliveries/deliveryMessages.js');
+  const msg = buildVaultMessage({
+    title: 'Ms.',
+    clientName: '蔡慧思',
+    link: 'https://sshots.pages.dev/v/rikavault123',
+    passcode: 'abc789',
+  });
+  assert.match(msg, /蔡慧思/);
+  assert.match(msg, /https:\/\/sshots\.pages\.dev\/v\/rikavault123/);
+  assert.match(msg, /abc789/);
 });

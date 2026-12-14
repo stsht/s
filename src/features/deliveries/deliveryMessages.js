@@ -177,6 +177,33 @@ export function buildPrintMessage(input = {}) {
   return sections.join('\n\n');
 }
 
+export function buildVaultMessage(input = {}) {
+  const title = String(input.title ?? 'Ms.').trim();
+  const clientName = String(input.clientName || 'Client').trim() || 'Client';
+  const firstClientToken = clientName.split(/\s+/)[0] || '';
+  const rawSalutation = HONORIFIC_RE.test(firstClientToken)
+    ? clientName
+    : [title, clientName].filter(Boolean).join(' ');
+  const salutation = formatClientSalutation(rawSalutation, input.useLastName === true);
+  const link = String(input.link || '').trim();
+  const passcode = String(input.passcode || '').trim();
+
+  const detailLines = [
+    link ? `${toUnicodeBold('Vault Link:')} ${link}` : '',
+    passcode ? `${toUnicodeBold('Passcode:')} ${passcode}` : '',
+  ].filter(Boolean).join('\n');
+
+  const sections = [
+    `Dear ${toUnicodeBold(salutation)},`,
+    `Here is your private StarShots ${toUnicodeBold('Personal Vault')}, where all of your photo sessions are collected in one place:`,
+    detailLines,
+    'Kindly keep this link and passcode for easy access to your galleries anytime.',
+    'Warm Regards,\nStarShots ID',
+  ].filter(Boolean);
+
+  return sections.join('\n\n');
+}
+
 // Keep the previous exports so the /l preview and any legacy callers
 // continue to resolve without a route or API change. Both now share
 // the same text format; previewOnly remains plain link/password text.

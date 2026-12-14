@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { buildVaultMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { copyToClipboard } from './deliveryHelpers.js';
 
 const PUBLIC_ORIGIN = 'https://sshots.pages.dev';
@@ -9,6 +10,7 @@ export function DeliveryVaultSection({ delivery, onUpdated }) {
   const [busy, setBusy] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedPasscode, setCopiedPasscode] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState(false);
   const [revealedPasscode, setRevealedPasscode] = useState('');
   const [editingPasscode, setEditingPasscode] = useState(false);
   const [customPasscode, setCustomPasscode] = useState('');
@@ -33,6 +35,7 @@ export function DeliveryVaultSection({ delivery, onUpdated }) {
     ? window.location.origin
     : PUBLIC_ORIGIN;
   const fullUrl = vaultPath ? `${origin}${vaultPath}` : '';
+  const publicShareUrl = vaultPath ? `${PUBLIC_ORIGIN}${vaultPath}` : '';
   const displayUrl = fullUrl.replace(/^https?:\/\//, '');
 
   async function mutateVault(payload, successLabel) {
@@ -85,6 +88,19 @@ export function DeliveryVaultSection({ delivery, onUpdated }) {
     setTimeout(() => setCopiedPasscode(false), 1400);
   }
 
+  async function handleCopyMessage() {
+    if (!publicShareUrl) return;
+    const msg = buildVaultMessage({
+      title: delivery?.title ?? 'Ms.',
+      clientName: delivery?.client_name || 'Client',
+      link: publicShareUrl,
+      passcode: revealedPasscode,
+    });
+    await copyToClipboard(msg);
+    setCopiedMessage(true);
+    setTimeout(() => setCopiedMessage(false), 1600);
+  }
+
   return (
     <section className="dd-vault" aria-label="Client Personal Vault">
       <div className="dd-guest-share-head">
@@ -116,13 +132,22 @@ export function DeliveryVaultSection({ delivery, onUpdated }) {
             <span>New Vault Passcode (shown once)</span>
             <strong>{revealedPasscode}</strong>
           </div>
-          <button
-            type="button"
-            className="dd-highlights-btn"
-            onClick={handleCopyPasscode}
-          >
-            {copiedPasscode ? 'Copied' : 'Copy Passcode'}
-          </button>
+          <div className="dd-highlights-actions">
+            <button
+              type="button"
+              className="dd-highlights-btn"
+              onClick={handleCopyPasscode}
+            >
+              {copiedPasscode ? 'Copied' : 'Copy Passcode'}
+            </button>
+            <button
+              type="button"
+              className="dd-highlights-btn"
+              onClick={handleCopyMessage}
+            >
+              {copiedMessage ? 'Message Copied' : 'Copy Message'}
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -138,6 +163,14 @@ export function DeliveryVaultSection({ delivery, onUpdated }) {
               <span>{displayUrl}</span>
               <small>{copiedUrl ? 'Copied' : 'Copy'}</small>
             </button>
+            <button
+              type="button"
+              className="dd-highlights-btn"
+              onClick={handleCopyMessage}
+              title="Copy client invite message for this Personal Vault"
+            >
+              {copiedMessage ? 'Copied' : 'Copy Message'}
+            </button>
             <a
               className="dd-highlights-btn"
               href={vaultPath}
@@ -147,6 +180,12 @@ export function DeliveryVaultSection({ delivery, onUpdated }) {
               Open
             </a>
           </div>
+
+          {!revealedPasscode ? (
+            <p className="dd-highlights-hint dd-guest-share-note">
+              Passcode is stored hashed — click Reset Passcode or Set Passcode to issue a new one and copy the full invite message.
+            </p>
+          ) : null}
 
           {editingPasscode ? (
             <form
