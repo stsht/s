@@ -36,6 +36,17 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
   const [highlights, setHighlights] = useState([]);
   const [promotingRole, setPromotingRole] = useState('');
   const [shufflingSneakPeek, setShufflingSneakPeek] = useState(false);
+  const [confirmShuffle, setConfirmShuffle] = useState(false);
+
+  useEffect(() => {
+    if (!confirmShuffle) return undefined;
+    const t = setTimeout(() => setConfirmShuffle(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmShuffle]);
+
+  useEffect(() => {
+    setConfirmShuffle(false);
+  }, [deliveryId, selectedPhotos.length]);
   const [lightboxFeedback, setLightboxFeedback] = useState('');
   const fileInputRef = useRef(null);
 
@@ -155,6 +166,11 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
 
   async function handleShuffleFromPrint() {
     if (!deliveryId || !selectedPhotos.length || shufflingSneakPeek) return;
+    if (highlights.length > 0 && !confirmShuffle) {
+      setConfirmShuffle(true);
+      return;
+    }
+    setConfirmShuffle(false);
     setShufflingSneakPeek(true);
     setStatusNote('');
     try {
@@ -512,39 +528,52 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
         </div>
       ) : null}
 
-      {selectedPhotos.length ? (
-        <div className="dd-print-selected">
-          <div className="dd-print-selected-head">
-            <span className="dd-eyebrow">Selected Photos ({selectedPhotos.length})</span>
-            <div className="dd-print-selected-actions">
+      <div className="dd-print-selected">
+        <div className="dd-print-selected-head">
+          <span className="dd-eyebrow">Selected Photos ({selectedPhotos.length})</span>
+          <div className="dd-print-selected-actions">
+            <button
+              type="button"
+              className={`dd-print-btn ${confirmShuffle ? 'dd-print-btn--danger' : 'dd-print-btn--ghost'}`}
+              onClick={handleShuffleFromPrint}
+              disabled={!selectedPhotos.length || shufflingSneakPeek}
+              title={
+                !selectedPhotos.length
+                  ? 'No selected print photos available to shuffle'
+                  : confirmShuffle
+                    ? `Tap again to replace ${highlights.length} existing Hero Highlights`
+                    : 'Randomly fill up to 6 Hero Highlights from selected prints'
+              }
+            >
+              {shufflingSneakPeek
+                ? 'Shuffling…'
+                : confirmShuffle
+                  ? `Replace ${highlights.length} Hero?`
+                  : 'Shuffle 6 Hero'}
+            </button>
+            <button
+              type="button"
+              className={`dd-print-btn dd-print-btn--ghost${copied ? ' is-flash' : ''}`}
+              onClick={handleCopyList}
+              disabled={!selectedPhotos.length}
+              title={!selectedPhotos.length ? 'No selected print photos to copy' : 'Copy selected filenames'}
+            >
+              {copied ? 'Copied' : 'Copy List'}
+            </button>
+            {submittedAt && regexText ? (
               <button
                 type="button"
-                className="dd-print-btn dd-print-btn--ghost"
-                onClick={handleShuffleFromPrint}
-                disabled={shufflingSneakPeek}
-                title="Randomly fill up to 6 Hero Highlights from selected prints"
+                className={`dd-print-btn dd-print-btn--confirm${copiedRegex ? ' is-flash' : ''}`}
+                onClick={handleCopyRegex}
+                title="Copy regex search for Solid Explorer (A|B|C)"
               >
-                {shufflingSneakPeek ? 'Shuffling…' : 'Shuffle 6 Hero'}
+                {copiedRegex ? 'Copied ✓' : 'Copy Search'}
               </button>
-              <button
-                type="button"
-                className={`dd-print-btn dd-print-btn--ghost${copied ? ' is-flash' : ''}`}
-                onClick={handleCopyList}
-              >
-                {copied ? 'Copied' : 'Copy List'}
-              </button>
-              {submittedAt && regexText ? (
-                <button
-                  type="button"
-                  className={`dd-print-btn dd-print-btn--confirm${copiedRegex ? ' is-flash' : ''}`}
-                  onClick={handleCopyRegex}
-                  title="Copy regex search for Solid Explorer (A|B|C)"
-                >
-                  {copiedRegex ? 'Copied ✓' : 'Copy Search'}
-                </button>
-              ) : null}
-            </div>
+            ) : null}
           </div>
+        </div>
+        {selectedPhotos.length ? (
+          <>
 
           <button
             type="button"
@@ -606,8 +635,9 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
               })}
             </div>
           </div>
-        </div>
-      ) : null}
+          </>
+        ) : null}
+      </div>
 
       {activeLightboxPhoto && typeof document !== 'undefined' ? createPortal(
         <div
