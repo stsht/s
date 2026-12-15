@@ -1,0 +1,396 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { buildZipArchive } from '../../utils/cullMedia.js';
+import { chunkGalleryDownloadParts } from '../../utils/googleDrive.js';
+
+function formatMb(bytes) {
+  const n = Number(bytes || 0);
+  if (!n) return '';
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(n / (1024 * 1024)))} MB`;
+}
+
+function sanitizeZipFilename(raw) {
+  return String(raw || 'StarShots-Gallery')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || 'StarShots-Gallery';
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function DriveGalleryModal({
+  open,
+  onClose,
+  photos = [],
+  folderLabel = 'StarShots Gallery',
+}) {
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [lightboxIdx, setLightboxIdx] = useState(-1);
+  const [partsOpen, setPartsOpen] = useState(false);
+  const [zipState, setZipState] = useState(null); // { label, done, total } | null
+  const [zipError, setZipError] = useState('');
+  const cancelRef = useRef(false);
+
+  const downloadParts = useMemo(() => chunkGalleryDownloadParts(photos, 80, 350 * 1024 * 1024), [photos]);
+  const selectedPhotos = useMemo(
+    () => photos.filter((p) => selectedIds.has(p.id)),
+    [photos, selectedIds],
+  );
+  const activeLightboxPhoto = lightboxIdx >= 0 && lightboxIdx < photos.length ? photos[lightboxIdx] : null;
+
+  useEffect(() => {
+    if (!open) {
+      setLightboxIdx(-1);
+      setPartsOpen(false);
+      setZipError('');
+      return undefined;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function onKeyDown(e) {
+      if (e.key === 'Escape') {
+        if (lightboxIdx >= 0) {
+          setLightboxIdx(-1);
+        } else if (!zipState) {
+          onClose?.();
+        }
+      } else if (lightboxIdx >= 0 && e.key === 'ArrowLeft') {
+        setLightboxIdx((i) => (i > 0 ? i - 1 : i));
+      } else if (lightboxIdx >= 0 && e.key === 'ArrowRight') {
+        setLightboxIdx((i) => (i < photos.length - 1 ? i + 1 : i));
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, lightboxIdx, photos.length, zipState, onClose]);
+
+  if (!open || typeof document === 'undefined') return null;
+
+  function toggleSelect(id) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function downloadAsZip(targetPhotos, zipFilename, label) {
+    if (!targetPhotos.length || zipState) return;
+    if (targetPhotos.length === 1) {
+      const a = document.createElement('a');
+      a.href = targetPhotos[0].downloadUrl;
+      a.download = targetPhotos[0].name || 'photo.jpg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+
+    cancelRef.current = false;
+    setZipError('');
+    setZipState({ label, done: 0, total: targetPhotos.length });
+
+    try {
+      const entries = new Array(targetPhotos.length);
+      const usedNames = new Set();
+      let cursor = 0;
+      let done = 0;
+      const concurrency = 4;
+
+      const worker = async () => {
+        while (cursor < targetPhotos.length && !cancelRef.current) {
+          const idx = cursor;
+          cursor += 1;
+          const item = targetPhotos[idx];
+          const res = await fetch(item.downloadUrl, { credentials: 'same-origin' });
+          if (!res.ok) {
+            throw new Error(`Could not download ${item.name} (HTTP ${res.status}).`);
+          }
+          const buf = new Uint8Array(await res.arrayBuffer());
+          let name = String(item.name || `photo-${idx + 1}.jpg`);
+          if (usedNames.has(name.toLowerCase())) {
+            const dot = name.lastIndexOf('.');
+            const base = dot > 0 ? name.slice(0, dot) : name;
+            const ext = dot > 0 ? name.slice(dot) : '.jpg';
+            name = `${base}-${idx + 1}${ext}`;
+          }
+          usedNames.add(name.toLowerCase());
+          entries[idx] = { name, content: buf };
+          done += 1;
+          setZipState({ label, done, total: targetPhotos.length });
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, targetPhotos.length) }, () => worker()),
+      );
+
+      if (cancelRef.current) return;
+      const zipBlob = buildZipArchive(entries.filter(Boolean));
+      triggerBlobDownload(zipBlob, zipFilename);
+    } catch (err) {
+      if (!cancelRef.current) {
+        setZipError(err?.message || 'Download failed. Please try again.');
+      }
+    } finally {
+      setZipState(null);
+    }
+  }
+
+  const safeBase = sanitizeZipFilename(folderLabel);
+
+  return createPortal(
+    <div
+      className="pg-drive-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={folderLabel || 'Photo Gallery'}
+    >
+      <div className="pg-drive-shell">
+        <header className="pg-drive-header">
+          <div className="pg-drive-title-wrap">
+            <strong>{folderLabel || 'Photo Gallery'}</strong>
+            <span>
+              {photos.length} {photos.length === 1 ? 'photo' : 'photos'}
+              {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ''}
+            </span>
+          </div>
+          <div className="pg-drive-actions">
+            {selectedIds.size > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className="pg-drive-btn pg-drive-btn--ghost"
+                  onClick={() => setSelectedIds(new Set())}
+                  disabled={Boolean(zipState)}
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  className="pg-drive-btn pg-drive-btn--primary"
+                  disabled={Boolean(zipState)}
+                  onClick={() => downloadAsZip(
+                    selectedPhotos,
+                    `${safeBase}-Selected.zip`,
+                    `Selected (${selectedPhotos.length})`,
+                  )}
+                >
+                  Download Selected ({selectedPhotos.length})
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="pg-drive-btn pg-drive-btn--primary"
+                disabled={Boolean(zipState) || photos.length === 0}
+                onClick={() => {
+                  if (downloadParts.length <= 1) {
+                    downloadAsZip(photos, `${safeBase}.zip`, 'All Photos');
+                  } else {
+                    setPartsOpen((v) => !v);
+                  }
+                }}
+              >
+                {downloadParts.length > 1 ? `Download All (${downloadParts.length} Parts)` : 'Download All'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="pg-drive-close"
+              onClick={onClose}
+              disabled={Boolean(zipState)}
+              aria-label="Close gallery"
+            >
+              ×
+            </button>
+          </div>
+        </header>
+
+        {partsOpen && downloadParts.length > 1 && (
+          <div className="pg-drive-parts-bar">
+            <p className="pg-drive-parts-note">
+              Large gallery split into {downloadParts.length} mobile-safe ZIP files (original quality):
+            </p>
+            <div className="pg-drive-parts-list">
+              {downloadParts.map((part) => (
+                <button
+                  key={part.partNumber}
+                  type="button"
+                  className="pg-drive-part-btn"
+                  disabled={Boolean(zipState)}
+                  onClick={() => downloadAsZip(
+                    part.photos,
+                    `${safeBase}-Part-${part.partNumber}-of-${part.totalParts}.zip`,
+                    `Part ${part.partNumber}/${part.totalParts}`,
+                  )}
+                >
+                  <strong>Part {part.partNumber}</strong>
+                  <span>
+                    #{part.startIndex}–{part.endIndex}
+                    {part.totalBytes ? ` · ~${formatMb(part.totalBytes)}` : ''}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {zipState && (
+          <div className="pg-drive-progress-bar" role="status" aria-live="polite">
+            <div className="pg-drive-progress-copy">
+              <span>Preparing {zipState.label} ZIP: {zipState.done} / {zipState.total} photos…</span>
+              <button
+                type="button"
+                className="pg-drive-btn pg-drive-btn--ghost"
+                onClick={() => {
+                  cancelRef.current = true;
+                  setZipState(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+            <div className="pg-drive-progress-track">
+              <span style={{ width: `${Math.round((zipState.done / Math.max(1, zipState.total)) * 100)}%` }} />
+            </div>
+          </div>
+        )}
+
+        {zipError && <div className="pg-drive-error">{zipError}</div>}
+
+        <div className="pg-drive-grid-scroll">
+          <div className="pg-drive-grid">
+            {photos.map((photo, idx) => {
+              const isSelected = selectedIds.has(photo.id);
+              return (
+                <div
+                  key={photo.id}
+                  className={`pg-drive-card${isSelected ? ' is-selected' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className="pg-drive-thumb-btn"
+                    onClick={() => setLightboxIdx(idx)}
+                    aria-label={`View ${photo.name}`}
+                  >
+                    <img
+                      src={photo.thumbUrl}
+                      alt={photo.name}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className={`pg-drive-check${isSelected ? ' is-checked' : ''}`}
+                    onClick={() => toggleSelect(photo.id)}
+                    aria-label={isSelected ? `Deselect ${photo.name}` : `Select ${photo.name}`}
+                  >
+                    {isSelected ? '✓' : ''}
+                  </button>
+                  <a
+                    className="pg-drive-dl-icon"
+                    href={photo.downloadUrl}
+                    download={photo.name}
+                    aria-label={`Download ${photo.name}`}
+                    title="Download original photo"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    ↓
+                  </a>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {activeLightboxPhoto && (
+        <div
+          className="pg-drive-lightbox"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLightboxIdx(-1);
+          }}
+        >
+          <div className="pg-drive-lb-top">
+            <span className="pg-drive-lb-counter">
+              {lightboxIdx + 1} / {photos.length} · {activeLightboxPhoto.name}
+            </span>
+            <div className="pg-drive-lb-actions">
+              <button
+                type="button"
+                className={`pg-drive-btn ${selectedIds.has(activeLightboxPhoto.id) ? 'pg-drive-btn--primary' : 'pg-drive-btn--ghost'}`}
+                onClick={() => toggleSelect(activeLightboxPhoto.id)}
+              >
+                {selectedIds.has(activeLightboxPhoto.id) ? '✓ Selected' : 'Select'}
+              </button>
+              <a
+                className="pg-drive-btn pg-drive-btn--primary"
+                href={activeLightboxPhoto.downloadUrl}
+                download={activeLightboxPhoto.name}
+              >
+                Download Original
+              </a>
+              <button
+                type="button"
+                className="pg-drive-close"
+                onClick={() => setLightboxIdx(-1)}
+                aria-label="Close photo"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          <div className="pg-drive-lb-stage">
+            {lightboxIdx > 0 && (
+              <button
+                type="button"
+                className="pg-drive-lb-nav is-prev"
+                onClick={() => setLightboxIdx((i) => Math.max(0, i - 1))}
+                aria-label="Previous photo"
+              >
+                ‹
+              </button>
+            )}
+            <img
+              src={activeLightboxPhoto.previewUrl}
+              alt={activeLightboxPhoto.name}
+              decoding="async"
+            />
+            {lightboxIdx < photos.length - 1 && (
+              <button
+                type="button"
+                className="pg-drive-lb-nav is-next"
+                onClick={() => setLightboxIdx((i) => Math.min(photos.length - 1, i + 1))}
+                aria-label="Next photo"
+              >
+                ›
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
+}

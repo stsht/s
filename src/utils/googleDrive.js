@@ -164,3 +164,54 @@ export function buildDriveBatchRenamePlan(photos, options = {}) {
     unchangedCount,
   };
 }
+
+export function chunkGalleryDownloadParts(
+  photos,
+  maxPhotosPerPart = 80,
+  maxBytesPerPart = 350 * 1024 * 1024,
+) {
+  const list = Array.isArray(photos) ? photos : [];
+  if (!list.length) return [];
+  const capCount = Math.max(1, Number(maxPhotosPerPart) || 80);
+  const capBytes = Math.max(10 * 1024 * 1024, Number(maxBytesPerPart) || 350 * 1024 * 1024);
+
+  const rawParts = [];
+  let current = [];
+  let currentBytes = 0;
+  let startIdx = 1;
+
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    const sz = Math.max(0, Number(item?.size || 0));
+    if (
+      current.length > 0
+      && (current.length >= capCount || (currentBytes > 0 && currentBytes + sz > capBytes))
+    ) {
+      rawParts.push({
+        startIndex: startIdx,
+        endIndex: startIdx + current.length - 1,
+        photos: current,
+        totalBytes: currentBytes,
+      });
+      startIdx += current.length;
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += sz;
+  }
+  if (current.length > 0) {
+    rawParts.push({
+      startIndex: startIdx,
+      endIndex: startIdx + current.length - 1,
+      photos: current,
+      totalBytes: currentBytes,
+    });
+  }
+
+  return rawParts.map((part, idx) => ({
+    partNumber: idx + 1,
+    totalParts: rawParts.length,
+    ...part,
+  }));
+}
