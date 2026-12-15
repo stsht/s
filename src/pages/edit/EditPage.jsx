@@ -2265,8 +2265,8 @@ export function EditPage() {
     const preset = getHighlightCompressionPreset('peek');
 
     try {
-      // Stage all rendered WebP blobs in memory BEFORE clearing existing Hero Highlights.
-      // If source files in R2/local storage are unavailable or expired, existing Hero stays intact.
+      // Stage rendered WebP blobs BEFORE clearing existing Hero Highlights so expired/deleted
+      // source previews can never wipe out existing client Hero photos.
       const staged = [];
       for (let i = 0; i < batch.length; i += 1) {
         const photo = batch[i];
@@ -2345,7 +2345,7 @@ export function EditPage() {
       if (failedCount > 0) {
         showToast(`Shuffled Hero: ${uploadedCount} added, ${failedCount} failed`);
       } else {
-        const poolLabel = source === 'picked' ? 'picked' : 'non-rejected';
+        const poolLabel = source === 'picked' ? 'picked [P]' : source === 'stars' ? 'storytelling ★' : 'non-rejected';
         showToast(`Shuffled ${uploadedCount} ${poolLabel} ${uploadedCount === 1 ? 'photo' : 'photos'} to Hero Highlights`);
       }
     } finally {
@@ -2964,16 +2964,18 @@ export function EditPage() {
                         <strong>
                           {confirmShuffleHero
                             ? `Replace ${galleryHeroPhotos.length} Existing Hero?`
-                            : `Shuffle ${MAX_HERO_HIGHLIGHTS} Hero Photos`}
+                            : `Smart Shuffle Hero (Max ${MAX_HERO_HIGHLIGHTS})`}
                         </strong>
                         <span>
                           {!photos.some((p) => p.flag !== 'rejected')
                             ? 'No available source photos'
                             : confirmShuffleHero
-                              ? 'Tap again to replace with new random Hero photos'
+                              ? 'Tap again to replace existing Hero photos'
                               : counts.picked > 0
-                                ? `Random from ${counts.picked} picked · skips rejected`
-                                : 'Random non-rejected photos · replaces Hero'}
+                                ? `Strict [P] pool (${counts.picked} picked)`
+                                : photos.some((p) => p.flag !== 'rejected' && Number(p.rating || 0) > 0)
+                                  ? 'Storytelling ★ mix · skips rejected'
+                                  : 'Random non-rejected photos'}
                         </span>
                       </button>
                       <p className="edit-gallery-popover-foot">

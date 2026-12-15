@@ -6770,6 +6770,104 @@ async function isAuthorizedCullCleanupRequest(request, env) {
   return await verifyAdminSessionCookie(request, env);
 }
 
+
+async function handleDeliveryWorkspaceStatus(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  const url = new URL(request.url);
+  const deliveryId = String(url.searchParams.get('deliveryId') || '').trim();
+  if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+  try {
+    const [printRows, highlightRows, cullRows] = await Promise.all([
+      supabaseFetch(
+        env,
+        `/rest/v1/print_photos?select=id&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=5000`
+      ).catch(() => []),
+      supabaseFetch(
+        env,
+        `/rest/v1/delivery_highlights?select=id&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=50`
+      ).catch(() => []),
+      supabaseFetch(
+        env,
+        `/rest/v1/cull_sessions?select=id,previews_cleared_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=50`
+      ).catch(() => []),
+    ]);
+    const prints = Array.isArray(printRows) ? printRows : [];
+    const highlights = Array.isArray(highlightRows) ? highlightRows : [];
+    const sessions = Array.isArray(cullRows) ? cullRows : [];
+    const activeEditSessions = sessions.filter((s) => s?.id && !s.previews_cleared_at);
+    return json({
+      ok: true,
+      printPhotoCount: prints.length,
+      heroHighlightCount: highlights.length,
+      editSessionCount: sessions.length,
+      editActiveCacheCount: activeEditSessions.length,
+    });
+  } catch (error) {
+    return json({ error: publicServerError('delivery-workspace-status', error, 'Could not load workspace storage status.') }, 500);
+  }
+}
+
+async function handleDeliveryWorkspaceCleanup(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body.deliveryId || '').trim();
+    const target = String(body.target || 'all').trim().toLowerCase();
+    if (!deliveryId) return json({ error: 'Missing deliveryId.' }, 400);
+    if (!['print', 'edit', 'all'].includes(target)) {
+      return json({ error: 'Invalid cleanup target.' }, 400);
+    }
+
+    let clearedPrintPhotos = 0;
+    let clearedEditSessions = 0;
+
+    if (target === 'print' || target === 'all') {
+      const existingPrints = await supabaseFetch(
+        env,
+        `/rest/v1/print_photos?select=id&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=5000`
+      ).catch(() => []);
+      clearedPrintPhotos = Array.isArray(existingPrints) ? existingPrints.length : 0;
+      await deleteDeliveryR2Prefix(env, deliveryId);
+      await supabaseFetch(env, `/rest/v1/print_photos?delivery_id=eq.${encodeURIComponent(deliveryId)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
+      });
+      await supabaseFetch(env, `/rest/v1/deliveries?id=eq.${encodeURIComponent(deliveryId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ print_submitted_at: null }),
+      });
+    }
+
+    if (target === 'edit' || target === 'all') {
+      const sessions = await supabaseFetch(
+        env,
+        `/rest/v1/cull_sessions?select=id,previews_cleared_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=50`
+      ).catch(() => []);
+      const active = (Array.isArray(sessions) ? sessions : []).filter((s) => s?.id && !s.previews_cleared_at);
+      const nowIso = new Date().toISOString();
+      for (const s of active) {
+        await clearCullSessionPreviewsOnly(env, String(s.id), nowIso);
+        clearedEditSessions += 1;
+      }
+    }
+
+    const highlightRows = await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?select=id&delivery_id=eq.${encodeURIComponent(deliveryId)}&limit=50`
+    ).catch(() => []);
+
+    return json({
+      ok: true,
+      clearedPrintPhotos,
+      clearedEditSessions,
+      heroHighlightCount: Array.isArray(highlightRows) ? highlightRows.length : 0,
+    });
+  } catch (error) {
+    return json({ error: publicServerError('delivery-workspace-cleanup', error, 'Could not clean workspace storage.') }, 500);
+  }
+}
+
 async function handleCullCleanup(request, env) {
   if (!(await isAuthorizedCullCleanupRequest(request, env))) {
     return json({ error: 'Unauthorized.' }, 401);
@@ -8195,6 +8293,8 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/cull-session-update') return await handleCullSessionUpdate(request, env);
       if (request.method === 'GET' && url.pathname === '/api/cull-photo-image') return await handleCullPhotoImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/cull-cleanup') return await handleCullCleanup(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/delivery-workspace-status') return await handleDeliveryWorkspaceStatus(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/delivery-workspace-cleanup') return await handleDeliveryWorkspaceCleanup(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/admin-open-delivery') return await handleAdminOpenDelivery(request, env);
       if (request.method === 'POST' && url.pathname === '/api/unlock') return await handleUnlock(request, env);

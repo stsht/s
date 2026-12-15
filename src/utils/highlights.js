@@ -185,10 +185,76 @@ export function shuffleArray(items = [], rng = Math.random) {
   return copy;
 }
 
+function readStarRating(photo) {
+  const r = Math.floor(Number(photo?.rating ?? 0));
+  return Number.isFinite(r) && r >= 1 && r <= 5 ? r : 0;
+}
+
 /**
- * Picks up to `maxCount` shuffled candidates from `/edit` photos for Sneak Peek.
- * Always excludes `rejected` photos; prefers `picked` photos when present and
- * falls back to non-rejected (`unflagged`) photos otherwise.
+ * Builds a balanced storytelling mix across StarShots' 1–5 star categories:
+ *   - Core categories: ★3 (portrait/close-up), ★2 (wide/docu), ★5 (85mm)
+ *   - Accent categories (capped at 1 each when core photos exist): ★1 (decor), ★4 (MC/entertainment)
+ * Round-robins through shuffled buckets so 6 Hero photos feel like a complete mini-story.
+ */
+function pickBalancedStarStory(candidates, cap, rng) {
+  const buckets = { 1: [], 2: [], 3: [], 4: [], 5: [], 0: [] };
+  for (const item of shuffleArray(candidates, rng)) {
+    buckets[readStarRating(item)].push(item);
+  }
+
+  const chosen = [];
+  const chosenSet = new Set();
+  const takeFrom = (star) => {
+    while (buckets[star].length > 0) {
+      const next = buckets[star].shift();
+      if (!chosenSet.has(next)) {
+        chosenSet.add(next);
+        chosen.push(next);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Pass 1: 1 from each core category (★3 portrait, ★2 wide, ★5 85mm)
+  const coreOrder = [3, 2, 5];
+  for (const star of coreOrder) {
+    if (chosen.length >= cap) break;
+    takeFrom(star);
+  }
+
+  // Pass 2: at most 1 accent from ★1 (decor) and at most 1 from ★4 (MC/entertainment)
+  if (chosen.length < cap) takeFrom(1);
+  if (chosen.length < cap) takeFrom(4);
+
+  // Pass 3: fill remaining slots round-robin from core categories first
+  let progressed = true;
+  while (chosen.length < cap && progressed) {
+    progressed = false;
+    for (const star of coreOrder) {
+      if (chosen.length >= cap) break;
+      if (takeFrom(star)) progressed = true;
+    }
+  }
+
+  // Pass 4: if still short (e.g. session only has ★1/★4 or unrated), fill from remaining
+  for (const star of [4, 1, 0]) {
+    while (chosen.length < cap && takeFrom(star)) {
+      // continue
+    }
+  }
+
+  return chosen;
+}
+
+/**
+ * Picks up to `maxCount` shuffled candidates from `/edit` photos for Hero Highlights.
+ * Priority:
+ *   1. Strict `[P]` (picked): when ANY non-rejected photo is picked, uses ONLY picked
+ *      photos (even if fewer than `maxCount`), balancing star variety when > `maxCount`.
+ *   2. Storytelling Mix from ★1–★5: when no `[P]` exists but rated photos exist, blends
+ *      ★3 (portrait), ★2 (wide), ★5 (85mm) + at most 1 ★1 (decor) & 1 ★4 (MC).
+ *   3. Fallback non-rejected: shuffles all non-rejected photos.
  */
 export function pickEditShuffleCandidates(
   photos = [],
@@ -209,10 +275,24 @@ export function pickEditShuffleCandidates(
     const flag = String(p?.flag ?? p?.status ?? '').trim().toLowerCase();
     return flag === 'picked';
   });
-  const pool = pickedOnly.length > 0 ? pickedOnly : nonRejected;
-  const source = pickedOnly.length > 0 ? 'picked' : 'all';
+  if (pickedOnly.length > 0) {
+    const hasRatings = pickedOnly.some((p) => readStarRating(p) > 0);
+    const batch = pickedOnly.length > cap && hasRatings
+      ? pickBalancedStarStory(pickedOnly, cap, rng)
+      : shuffleArray(pickedOnly, rng).slice(0, cap);
+    return { batch, source: 'picked' };
+  }
+
+  const ratedOnly = nonRejected.filter((p) => readStarRating(p) > 0);
+  if (ratedOnly.length > 0) {
+    return {
+      batch: pickBalancedStarStory(nonRejected, cap, rng),
+      source: 'stars',
+    };
+  }
+
   return {
-    batch: shuffleArray(pool, rng).slice(0, cap),
-    source,
+    batch: shuffleArray(nonRejected, rng).slice(0, cap),
+    source: 'all',
   };
 }
