@@ -175,6 +175,22 @@ export function DriveGalleryModal({
             </span>
           </div>
           <div className="pg-drive-actions">
+            {photos.length > 0 && (
+              <button
+                type="button"
+                className="pg-drive-btn pg-drive-btn--ghost"
+                disabled={Boolean(zipState)}
+                onClick={() => {
+                  if (selectedIds.size === photos.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(photos.map((p) => p.id)));
+                  }
+                }}
+              >
+                {selectedIds.size === photos.length ? 'Deselect All' : 'Select All'}
+              </button>
+            )}
             {selectedIds.size > 0 ? (
               <>
                 <button

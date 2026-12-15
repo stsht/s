@@ -248,6 +248,7 @@ export function EditPage() {
   const [loadProgress, setLoadProgress] = useState(null); // { done, total, skipped, label }
   const [exportOpen, setExportOpen] = useState(false);
   const [exportScope, setExportScope] = useState('all'); // 'active' | 'picked' | 'selected' | 'all'
+  const [exportDestination, setExportDestination] = useState('drive'); // 'drive' | 'zip'
   const [useSequentialRename, setUseSequentialRename] = useState(false);
   const [renamePrefix, setRenamePrefix] = useState('LYR-');
   const [renameStart, setRenameStart] = useState(1);
@@ -2097,6 +2098,7 @@ export function EditPage() {
 
   const openExportDialog = () => {
     if (!photos.length) return;
+    setExportDestination(activeSession?.id ? 'drive' : 'zip');
     if (selectedIds.size > 0) setExportScope('selected');
     else if (counts.picked > 0) setExportScope('picked');
     else if (photos.length === 1) setExportScope('active');
@@ -2408,6 +2410,88 @@ export function EditPage() {
     setError('');
     const ext = exportFormat === 'webp' ? 'webp' : 'jpg';
     const formatLabel = exportFormat === 'webp' ? 'WebP' : 'JPEG';
+
+    if (exportDestination === 'drive' && activeSession?.title) {
+      const total = list.length;
+      setExportState({ done: 0, total, part: 1, destination: 'drive' });
+      try {
+        const syncRes = await fetch('/api/google-drive-sync-folders', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deliveryId: activeSession.delivery_id || '',
+            folderName: activeSession.title,
+          }),
+        });
+        const syncData = await syncRes.json().catch(() => ({}));
+        if (!syncRes.ok || !syncData?.ok) {
+          throw new Error(
+            syncData?.needsConnect
+              ? 'Google Drive is not connected. Click "☁ Drive" first to connect your studio Google account.'
+              : (syncData?.error || 'Could not prepare Google Drive destination folder.'),
+          );
+        }
+        const targetFolderId = syncData?.editedFolder?.id || '';
+        if (!targetFolderId) {
+          throw new Error('Root folder "@starshots.id" not found in Google Drive.');
+        }
+
+        let done = 0;
+        let cursor = 0;
+        const concurrency = 2;
+        const uploadWorker = async () => {
+          while (cursor < list.length) {
+            const idx = cursor;
+            cursor += 1;
+            const item = list[idx];
+            const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
+            const blob = await renderEditedImageBlob(sourceBlob, item.settings, {
+              format: exportFormat,
+              quality: exportQuality,
+              maxEdge: exportMaxEdge,
+            });
+            const outName = formatSequentialExportName({
+              useSequential: useSequentialRename,
+              prefix: renamePrefix,
+              startNumber: renameStart,
+              padLength: renamePad,
+              index: idx,
+              originalName: item.name,
+              extension: ext,
+            });
+            const form = new FormData();
+            form.append('folderId', targetFolderId);
+            form.append('folderName', activeSession.title);
+            form.append('filename', outName);
+            form.append('file', blob, outName);
+
+            const upRes = await fetch('/api/google-drive-upload-photo', {
+              method: 'POST',
+              credentials: 'include',
+              body: form,
+            });
+            const upData = await upRes.json().catch(() => ({}));
+            if (!upRes.ok || !upData?.ok) {
+              throw new Error(upData?.error || `Failed uploading ${outName} to Google Drive.`);
+            }
+            done += 1;
+            setExportState({ done, total, part: 1, destination: 'drive' });
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(concurrency, list.length) }, () => uploadWorker()),
+        );
+        notifyDbRefresh('drive-export');
+        showToast(`Exported ${total} ${formatLabel} photos directly to "@starshots.id/${activeSession.title}"`);
+      } catch (err) {
+        setError(err?.message || 'Direct Google Drive export failed.');
+      } finally {
+        setExportState(null);
+      }
+      return;
+    }
 
     if (list.length === 1) {
       setExportState({ done: 0, total: 1, part: 1 });
@@ -3924,6 +4008,33 @@ export function EditPage() {
               <button type="button" className="edit-banner-close" onClick={() => setExportOpen(false)}>×</button>
             </div>
             <div className="edit-modal-body">
+              {activeSession?.title ? (
+                <div className="edit-field">
+                  <label>Destination</label>
+                  <div className="edit-scope-row">
+                    <button
+                      type="button"
+                      className={`edit-chip ${exportDestination === 'drive' ? 'is-active' : ''}`}
+                      onClick={() => setExportDestination('drive')}
+                    >
+                      ☁ Google Drive (@starshots.id)
+                    </button>
+                    <button
+                      type="button"
+                      className={`edit-chip ${exportDestination === 'zip' ? 'is-active' : ''}`}
+                      onClick={() => setExportDestination('zip')}
+                    >
+                      Download ZIP (Device)
+                    </button>
+                  </div>
+                  <div className="edit-rename-preview">
+                    {exportDestination === 'drive'
+                      ? `Uploads directly to "@starshots.id/${activeSession.title}" (0 MB on device & 0 R2; overwrites matching names).`
+                      : 'Downloads rendered photos or ZIP parts directly to this device.'}
+                  </div>
+                </div>
+              ) : null}
+
               <div className="edit-field">
                 <label>Photos to Export</label>
                 <div className="edit-scope-row">
@@ -4155,9 +4266,11 @@ export function EditPage() {
                 disabled={!exportTargetPhotos.length || (exportFormat === 'jpeg' && missingLocalOriginals.length > 0)}
                 onClick={handleRunExport}
               >
-                {exportTargetPhotos.length > 1
-                  ? `Export ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'WebP' : 'JPEG'} (ZIP)`
-                  : `Export 1 ${exportFormat === 'webp' ? 'WebP' : 'JPEG'}`}
+                {exportDestination === 'drive' && activeSession?.title
+                  ? `Upload ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'WebP' : 'JPEG'} to Drive`
+                  : exportTargetPhotos.length > 1
+                    ? `Export ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'WebP' : 'JPEG'} (ZIP)`
+                    : `Export 1 ${exportFormat === 'webp' ? 'WebP' : 'JPEG'}`}
               </button>
             </div>
           </div>
