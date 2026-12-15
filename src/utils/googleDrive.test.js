@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildDriveBatchRenamePlan,
+  chunkGalleryDownloadParts,
   buildDriveExactFolderQuery,
   buildDriveFolderSearchQuery,
   deriveClientPrefixFromTitle,
@@ -80,4 +81,24 @@ test('buildDriveBatchRenamePlan sorts by EXIF time, separates 1-star decor and m
       ['f1', 'Clarissa-002.jpg'],
     ],
   );
+});
+
+test('chunkGalleryDownloadParts keeps small sets in 1 part and splits large sets cleanly', () => {
+  const small = Array.from({ length: 10 }, (_, i) => ({ id: String(i), size: 5 * 1024 * 1024 }));
+  const onePart = chunkGalleryDownloadParts(small, 80, 350 * 1024 * 1024);
+  assert.equal(onePart.length, 1);
+  assert.equal(onePart[0].partNumber, 1);
+  assert.equal(onePart[0].totalParts, 1);
+  assert.equal(onePart[0].startIndex, 1);
+  assert.equal(onePart[0].endIndex, 10);
+
+  const large = Array.from({ length: 170 }, (_, i) => ({ id: String(i), size: 3 * 1024 * 1024 }));
+  const multi = chunkGalleryDownloadParts(large, 80, 350 * 1024 * 1024);
+  assert.equal(multi.length, 3);
+  assert.equal(multi[0].startIndex, 1);
+  assert.equal(multi[0].endIndex, 80);
+  assert.equal(multi[1].startIndex, 81);
+  assert.equal(multi[1].endIndex, 160);
+  assert.equal(multi[2].startIndex, 161);
+  assert.equal(multi[2].endIndex, 170);
 });

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { GlobalBackground } from '../../components/GlobalBackground.jsx';
 import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
 import { HighlightLightbox } from '../../components/HighlightLightbox.jsx';
+import { DriveGalleryModal } from './DriveGalleryModal.jsx';
 import { buildExtraPhotosWhatsAppUrl } from '../../utils/printSelection.js';
 import {
   normalizeHeroHighlights,
@@ -629,6 +630,25 @@ function PublicInvoiceDocument({ invoice }) {
 function GalleryLinks({ payload }) {
   const slug = useMemo(() => deliverySlug(), []);
   const delivery = payload?.delivery || {};
+
+  useEffect(() => {
+    if (!delivery?.id || !guestCode) {
+      setDriveGalleryPhotos([]);
+      return undefined;
+    }
+    let active = true;
+    fetch(
+      `/api/public-drive-gallery?deliveryId=${encodeURIComponent(delivery.id)}&guestCode=${encodeURIComponent(guestCode)}`,
+      { credentials: 'same-origin' },
+    )
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [delivery?.id, guestCode]);
   const invoiceRenderRef = useRef(null);
   const copyResetRef = useRef(null);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
@@ -640,6 +660,26 @@ function GalleryLinks({ payload }) {
   const [printLimit, setPrintLimit] = useState(null);
   const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
   const [highlightLightboxIndex, setHighlightLightboxIndex] = useState(-1);
+  const [driveGalleryPhotos, setDriveGalleryPhotos] = useState([]);
+  const [driveGalleryOpen, setDriveGalleryOpen] = useState(false);
+
+  useEffect(() => {
+    if (!delivery?.id) {
+      setDriveGalleryPhotos([]);
+      return undefined;
+    }
+    let active = true;
+    fetch(`/api/public-drive-gallery?deliveryId=${encodeURIComponent(delivery.id)}`, {
+      credentials: 'same-origin',
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [delivery?.id]);
   const [guestShare, setGuestShare] = useState(() => (
     delivery?.guestShare && typeof delivery.guestShare === 'object'
       ? delivery.guestShare
@@ -1609,13 +1649,34 @@ function GalleryLinks({ payload }) {
             </div>
           ) : null;
 
-          const deliverySection = hasAnyDeliveryLink ? (
+          const hasBuiltInDriveGallery = driveGalleryPhotos.length > 0;
+          const visibleServices = hasBuiltInDriveGallery
+            ? activeServices.filter((item) => item.key !== 'gd')
+            : activeServices;
+
+          const deliverySection = (hasBuiltInDriveGallery || hasAnyDeliveryLink) ? (
             <div className="public-delivery-section">
               {deliverySectionCopy ? (
                 <p className="public-delivery-subcopy">{deliverySectionCopy}</p>
               ) : null}
               <div className="public-delivery-list">
-                {activeServices.map(({ key, fallback, link }) => {
+                {hasBuiltInDriveGallery ? (
+                  <button
+                    type="button"
+                    className={`public-delivery-row is-active${isDeliveryDone ? '' : ' is-preview'}`}
+                    onClick={() => {
+                      track('gd', 'button_click');
+                      setDriveGalleryOpen(true);
+                    }}
+                  >
+                    <span className="public-delivery-icon" aria-hidden="true">✦</span>
+                    <span className="public-delivery-name">
+                      Full Photo Gallery · {driveGalleryPhotos.length} Photos
+                    </span>
+                    <span className="public-delivery-state">{isDeliveryDone ? 'View' : 'PREVIEW'}</span>
+                  </button>
+                ) : null}
+                {visibleServices.map(({ key, fallback, link }) => {
                   const url = link?.url || '';
                   const openUrl = link?.openUrl || url;
                   const name = link?.label || fallback;
@@ -2263,6 +2324,12 @@ function GalleryLinks({ payload }) {
         onClose={() => setHighlightLightboxIndex(-1)}
         folderLabel={folderLabel || displayClientName}
       />
+      <DriveGalleryModal
+        open={driveGalleryOpen}
+        onClose={() => setDriveGalleryOpen(false)}
+        photos={driveGalleryPhotos}
+        folderLabel={folderLabel || displayClientName}
+      />
 
       {/* Fullscreen Zoomable Invoice / Receipt Preview Modal */}
       {fullScreenPreviewOpen ? (
@@ -2772,6 +2839,8 @@ function GuestGalleryView({ guestCode }) {
   const [error, setError] = useState('');
   const [payload, setPayload] = useState(null);
   const [lightboxIndex, setLightboxIndex] = useState(-1);
+  const [driveGalleryPhotos, setDriveGalleryPhotos] = useState([]);
+  const [driveGalleryOpen, setDriveGalleryOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -2899,11 +2968,27 @@ function GuestGalleryView({ guestCode }) {
           ) : null}
         </div>
 
-        {availableLinks.length ? (
+        {(driveGalleryPhotos.length > 0 || availableLinks.length > 0) ? (
           <>
             <p className="public-delivery-subcopy">View &amp; download the full gallery</p>
             <div className="public-delivery-list">
-              {availableLinks.map((item) => (
+              {driveGalleryPhotos.length > 0 ? (
+                <button
+                  type="button"
+                  className={`public-delivery-row is-active${isDone ? '' : ' is-preview'}`}
+                  onClick={() => setDriveGalleryOpen(true)}
+                >
+                  <span className="public-delivery-icon" aria-hidden="true">✦</span>
+                  <span className="public-delivery-name">
+                    Full Photo Gallery · {driveGalleryPhotos.length} Photos
+                  </span>
+                  <span className="public-delivery-state">{isDone ? 'View' : 'PREVIEW'}</span>
+                </button>
+              ) : null}
+              {(driveGalleryPhotos.length > 0
+                ? availableLinks.filter((item) => item.key !== 'gd')
+                : availableLinks
+              ).map((item) => (
                 <a
                   key={item.key}
                   className={`public-delivery-row is-active${isDone ? '' : ' is-preview'}`}
@@ -2937,6 +3022,12 @@ function GuestGalleryView({ guestCode }) {
         index={Math.max(0, lightboxIndex)}
         onIndexChange={setLightboxIndex}
         onClose={() => setLightboxIndex(-1)}
+        folderLabel={titleText}
+      />
+      <DriveGalleryModal
+        open={driveGalleryOpen}
+        onClose={() => setDriveGalleryOpen(false)}
+        photos={driveGalleryPhotos}
         folderLabel={titleText}
       />
     </main>

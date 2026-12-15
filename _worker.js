@@ -7634,6 +7634,234 @@ async function handleGoogleDriveBatchRename(request, env) {
   }
 }
 
+async function resolvePublicGalleryDeliveryAccess(request, env, deliveryId, guestCodeRaw = '') {
+  const cleanId = String(deliveryId || '').trim();
+  const cleanGuest = cleanGuestCode(guestCodeRaw || '');
+  if (!cleanId) return null;
+
+  if (cleanGuest) {
+    const guestDelivery = await getDeliveryByGuestCode(env, cleanGuest);
+    if (guestDelivery?.id && String(guestDelivery.id) === cleanId) {
+      return guestDelivery;
+    }
+    return null;
+  }
+
+  const isAdmin = await verifyAdminSessionCookie(request, env);
+  const isUnlocked = isAdmin || await verifyGallerySessionCookie(request, env, cleanId);
+  if (!isUnlocked) return null;
+
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/deliveries?select=id,folder_name,client_name,title,delivery_done&id=eq.${encodeURIComponent(cleanId)}&limit=1`,
+  );
+  return Array.isArray(rows) ? (rows[0] || null) : rows;
+}
+
+async function resolveDeliveryDriveFolderId(env, accessToken, delivery) {
+  if (!delivery?.id) return '';
+  const links = await getLinksByDeliveryId(env, delivery.id);
+  for (const link of links) {
+    const svc = String(link?.service || '').trim().toLowerCase();
+    if (svc === 'gd' || svc === 'drive' || svc === 'google drive') {
+      const parsed = parseGoogleDriveFolderId(link?.url || '');
+      if (parsed) return parsed;
+    }
+  }
+  const folderName = String(delivery.folder_name || '').trim();
+  if (!folderName) return '';
+
+  // Fallback: look up exact folder_name inside root "@starshots.id"
+  const rootUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  rootUrl.searchParams.set('q', buildDriveExactFolderQuery('@starshots.id'));
+  rootUrl.searchParams.set('fields', 'files(id,name)');
+  rootUrl.searchParams.set('pageSize', '1');
+  rootUrl.searchParams.set('supportsAllDrives', 'true');
+  rootUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+  const rootRes = await fetch(rootUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!rootRes.ok) return '';
+  const rootData = await rootRes.json().catch(() => ({}));
+  const rootId = String(rootData?.files?.[0]?.id || '').trim();
+  if (!rootId) return '';
+
+  const matchUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  matchUrl.searchParams.set('q', buildDriveExactFolderQuery(folderName, rootId));
+  matchUrl.searchParams.set('fields', 'files(id,name)');
+  matchUrl.searchParams.set('pageSize', '1');
+  matchUrl.searchParams.set('supportsAllDrives', 'true');
+  matchUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+  const matchRes = await fetch(matchUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!matchRes.ok) return '';
+  const matchData = await matchRes.json().catch(() => ({}));
+  return String(matchData?.files?.[0]?.id || '').trim();
+}
+
+async function handlePublicDriveGalleryGet(request, env) {
+  const limited = enforceRateLimit(request, 'public-drive-gallery', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
+  if (limited) return limited;
+  try {
+    const url = new URL(request.url);
+    const deliveryId = String(url.searchParams.get('deliveryId') || '').trim();
+    const guestCode = cleanGuestCode(url.searchParams.get('guestCode') || '');
+    const delivery = await resolvePublicGalleryDeliveryAccess(request, env, deliveryId, guestCode);
+    if (!delivery?.id) return json({ error: 'Unauthorized.' }, 401);
+
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return json({ ok: true, connected: false, hasGallery: false, totalCount: 0, photos: [] });
+    }
+
+    const folderId = await resolveDeliveryDriveFolderId(env, session.accessToken, delivery);
+    if (!folderId) {
+      return json({ ok: true, connected: true, hasGallery: false, totalCount: 0, photos: [] });
+    }
+
+    const allFiles = [];
+    let pageToken = '';
+    for (let page = 0; page < 20; page += 1) {
+      const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
+      listUrl.searchParams.set(
+        'q',
+        `'${folderId}' in parents and trashed = false and (mimeType contains 'image/')`,
+      );
+      listUrl.searchParams.set(
+        'fields',
+        'nextPageToken,files(id,name,mimeType,size,imageMediaMetadata(time,width,height))',
+      );
+      listUrl.searchParams.set('orderBy', 'name');
+      listUrl.searchParams.set('pageSize', '100');
+      listUrl.searchParams.set('supportsAllDrives', 'true');
+      listUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+      if (pageToken) listUrl.searchParams.set('pageToken', pageToken);
+
+      const res = await fetch(listUrl.toString(), {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return json({ ok: true, connected: true, hasGallery: false, totalCount: 0, photos: [] });
+      }
+      const batch = Array.isArray(data.files) ? data.files : [];
+      allFiles.push(...batch);
+      pageToken = String(data.nextPageToken || '').trim();
+      if (!pageToken || allFiles.length >= 2000) break;
+    }
+
+    const guestSuffix = guestCode ? `&guestCode=${encodeURIComponent(guestCode)}` : '';
+    const photos = allFiles
+      .filter((f) => f?.id)
+      .map((f) => {
+        const fid = String(f.id);
+        const capturedAt = parseExifDateTimeOriginal(f.imageMediaMetadata?.time);
+        const base = `/api/public-drive-file?deliveryId=${encodeURIComponent(delivery.id)}&fileId=${encodeURIComponent(fid)}${guestSuffix}`;
+        return {
+          id: fid,
+          name: String(f.name || 'photo.jpg'),
+          size: Number(f.size || 0),
+          width: Number(f.imageMediaMetadata?.width || 0),
+          height: Number(f.imageMediaMetadata?.height || 0),
+          capturedAt,
+          thumbUrl: `${base}&variant=thumb`,
+          previewUrl: `${base}&variant=preview`,
+          downloadUrl: `${base}&variant=full&download=1`,
+        };
+      });
+
+    photos.sort((a, b) => {
+      const ta = a.capturedAt ? Date.parse(a.capturedAt) : NaN;
+      const tb = b.capturedAt ? Date.parse(b.capturedAt) : NaN;
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+      if (Number.isFinite(ta) !== Number.isFinite(tb)) return Number.isFinite(ta) ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { numeric: true });
+    });
+
+    return json({
+      ok: true,
+      connected: true,
+      hasGallery: photos.length > 0,
+      totalCount: photos.length,
+      photos,
+    });
+  } catch (error) {
+    return json({ error: publicServerError('public-drive-gallery', error, 'Could not load photo gallery.') }, 500);
+  }
+}
+
+async function handlePublicDriveFileGet(request, env) {
+  try {
+    const url = new URL(request.url);
+    const deliveryId = String(url.searchParams.get('deliveryId') || '').trim();
+    const fileId = parseGoogleDriveFolderId(url.searchParams.get('fileId'));
+    const guestCode = cleanGuestCode(url.searchParams.get('guestCode') || '');
+    const variant = String(url.searchParams.get('variant') || 'thumb').trim().toLowerCase();
+    const forceDownload = url.searchParams.get('download') === '1';
+    if (!deliveryId || !fileId) return new Response('Invalid request.', { status: 400 });
+
+    const delivery = await resolvePublicGalleryDeliveryAccess(request, env, deliveryId, guestCode);
+    if (!delivery?.id) return new Response('Unauthorized.', { status: 401 });
+
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return new Response('Gallery unavailable.', { status: 503 });
+    }
+
+    const folderId = await resolveDeliveryDriveFolderId(env, session.accessToken, delivery);
+    if (!folderId) return new Response('Gallery folder not found.', { status: 404 });
+
+    // Strict IDOR protection: verify requested fileId is a direct child of this delivery's Drive folder
+    const metaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,parents,trashed,thumbnailLink,mimeType&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${session.accessToken}` } },
+    );
+    if (!metaRes.ok) return new Response('Photo not found.', { status: 404 });
+    const meta = await metaRes.json().catch(() => null);
+    if (!meta?.id || meta.trashed || !Array.isArray(meta.parents) || !meta.parents.includes(folderId)) {
+      return new Response('Forbidden.', { status: 403 });
+    }
+
+    if ((variant === 'thumb' || variant === 'preview') && meta.thumbnailLink) {
+      const sizeFlag = variant === 'preview' ? '=s1600' : '=s480';
+      const sizedUrl = String(meta.thumbnailLink).replace(/=s\d+.*$/, sizeFlag);
+      const thumbRes = await fetch(sizedUrl, {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      });
+      if (thumbRes.ok) {
+        return new Response(thumbRes.body, {
+          status: 200,
+          headers: {
+            'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+    }
+
+    const mediaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${session.accessToken}` } },
+    );
+    if (!mediaRes.ok) return new Response('Could not read photo.', { status: mediaRes.status });
+
+    const headers = {
+      'Content-Type': mediaRes.headers.get('Content-Type') || meta.mimeType || 'image/jpeg',
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (forceDownload) {
+      const safeName = String(meta.name || 'photo.jpg').replace(/["\\\r\n]+/g, '_');
+      headers['Content-Disposition'] = `attachment; filename="${safeName}"`;
+    }
+    return new Response(mediaRes.body, { status: 200, headers });
+  } catch (error) {
+    return new Response(publicServerError('public-drive-file', error, 'Could not load photo.'), { status: 500 });
+  }
+}
+
 async function handleDeliveryWorkspaceStatus(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   const url = new URL(request.url);
@@ -9181,6 +9409,8 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/google-drive-file') return await handleGoogleDriveFileGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/cull-import-drive') return await handleCullImportDrive(request, env);
       if (request.method === 'POST' && url.pathname === '/api/google-drive-batch-rename') return await handleGoogleDriveBatchRename(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/public-drive-gallery') return await handlePublicDriveGalleryGet(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/public-drive-file') return await handlePublicDriveFileGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-workspace-status') return await handleDeliveryWorkspaceStatus(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-workspace-cleanup') return await handleDeliveryWorkspaceCleanup(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
