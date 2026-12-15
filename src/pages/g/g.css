@@ -2393,15 +2393,15 @@ button.public-delivery-invoice{
   padding:14px 16px 32px;
 }
 .pg-drive-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(170px,1fr));
-  gap:10px;
+  column-count:4;
+  column-gap:10px;
   max-width:1360px;
   margin:0 auto;
 }
 .pg-drive-card{
   position:relative;
-  aspect-ratio:4/3;
+  break-inside:avoid;
+  margin-bottom:10px;
   border-radius:10px;
   overflow:hidden;
   background:rgba(255,255,255,.05);
@@ -2411,7 +2411,6 @@ button.public-delivery-invoice{
 .pg-drive-thumb-btn{
   appearance:none;
   width:100%;
-  height:100%;
   padding:0;
   border:0;
   background:transparent;
@@ -2420,8 +2419,7 @@ button.public-delivery-invoice{
 }
 .pg-drive-thumb-btn img{
   width:100%;
-  height:100%;
-  object-fit:cover;
+  height:auto;
   display:block;
 }
 .pg-drive-check{
@@ -2490,10 +2488,13 @@ button.public-delivery-invoice{
   place-items:center;
   padding:10px 44px 24px;
   min-height:0;
+  overflow:hidden;
 }
 .pg-drive-lb-stage img{
+  width:auto;
+  height:auto;
   max-width:100%;
-  max-height:100%;
+  max-height:calc(100dvh - 104px);
   object-fit:contain;
   border-radius:6px;
 }
@@ -2513,7 +2514,15 @@ button.public-delivery-invoice{
 }
 .pg-drive-lb-nav.is-prev{left:10px;}
 .pg-drive-lb-nav.is-next{right:10px;}
+@media (max-width:1024px){
+  .pg-drive-grid{column-count:3;}
+}
 @media (max-width:560px){
-  .pg-drive-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+  .pg-drive-grid{column-count:2;column-gap:6px;}
+  .pg-drive-card{margin-bottom:6px;}
   .pg-drive-lb-stage{padding:8px 12px 20px;}
+}
+.public-delivery-row.is-loading{
+  opacity:.68;
+  pointer-events:none;
 }
