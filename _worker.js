@@ -6835,7 +6835,7 @@ async function decryptDriveToken(env, token = '') {
 
 async function signDriveOAuthState(env, payload) {
   const encoded = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
-  const sig = await hmacSign(getAdminSessionSigningSecret(env), `gdrive-state:${encoded}`);
+  const sig = await signSessionPayload(env, 'gdrive-state', encoded);
   return `${encoded}.${sig}`;
 }
 
@@ -6845,8 +6845,7 @@ async function verifyDriveOAuthState(env, token) {
   if (dot <= 0) return null;
   const encoded = raw.slice(0, dot);
   const sig = raw.slice(dot + 1);
-  const expected = await hmacSign(getAdminSessionSigningSecret(env), `gdrive-state:${encoded}`);
-  if (!timingSafeEqual(sig, expected)) return null;
+  if (!(await verifySessionSignature(env, 'gdrive-state', encoded, sig))) return null;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecodeBytes(encoded)));
     if (!parsed || !parsed.nonce || !Number.isFinite(Number(parsed.exp)) || Date.now() > Number(parsed.exp)) {
@@ -7023,7 +7022,7 @@ async function handleGoogleDriveCallback(request, env) {
   const cookieNonce = cookieMatch?.[1] ? decodeURIComponent(cookieMatch[1]) : '';
 
   const parsedState = await verifyDriveOAuthState(env, stateToken);
-  if (!parsedState || !cookieNonce || !timingSafeEqual(parsedState.nonce, cookieNonce) || !code) {
+  if (!parsedState || !cookieNonce || !safeEqual(parsedState.nonce, cookieNonce) || !code) {
     return redirectWith('/db', { drive: 'error', reason: 'invalid_state' });
   }
 

@@ -1944,7 +1944,7 @@
   padding:18px;
   border-radius:18px;
   border:1px solid var(--line);
-  background:var(--card,#ffffff);
+  background:var(--panel,#ffffff);
   color:var(--ink);
   box-shadow:0 24px 60px rgba(0,0,0,.32);
   overflow:hidden;
@@ -1981,7 +1981,7 @@
   border:0;
   border-radius:10px;
   background:var(--ink);
-  color:var(--card,#ffffff);
+  color:var(--panel,#ffffff);
   font:inherit;
   font-size:0.8rem;
   font-weight:650;
@@ -2000,7 +2000,7 @@
   padding:0 10px;
   border:1px solid var(--line);
   border-radius:9px;
-  background:transparent;
+  background:var(--field,transparent);
   color:var(--ink);
   font:inherit;
   font-size:0.82rem;
@@ -2029,7 +2029,7 @@
   text-align:left;
   cursor:pointer;
 }
-.dd-drive-folder-row:hover{background:rgba(15,23,42,.04);}
+.dd-drive-folder-row:hover{background:var(--soft,rgba(15,23,42,.04));}
 .dd-drive-folder-row small{color:var(--muted);font-weight:600;}
 .dd-drive-folder-bar{
   display:flex;
@@ -2085,4 +2085,21 @@
 }
 @media (max-width:560px){
   .dd-drive-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+@media (prefers-color-scheme:dark){
+  .dd-drive-modal{
+    background:#1b1d22;
+    border-color:rgba(255,255,255,.1);
+  }
+  .dd-drive-empty{
+    background:rgba(255,255,255,.03);
+    border-color:rgba(255,255,255,.1);
+  }
+  .dd-drive-connect-btn{
+    background:#f4f4f5;
+    color:#14161a;
+  }
+  .dd-drive-item{
+    background:rgba(255,255,255,.06);
+  }
 }
