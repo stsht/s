@@ -109,7 +109,7 @@ export function DeliveryStorageSection({ deliveryId, folderName = '', onDriveSyn
       }
       if (data.linkedDriveUrl) {
         bits.push('auto-linked GD');
-        onDriveSynced?.();
+        onDriveSynced?.(data.linkedDriveUrl);
       }
       setFeedback(bits.length ? `Drive synced: ${bits.join(' · ')} ✓` : 'Checked Drive root folders.');
     } catch (err) {

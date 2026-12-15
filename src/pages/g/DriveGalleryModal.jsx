@@ -42,6 +42,7 @@ export function DriveGalleryModal({
   const [zipError, setZipError] = useState('');
   const cancelRef = useRef(false);
   const preloadedRef = useRef(new Map());
+  const touchStartXRef = useRef(null);
 
   const downloadParts = useMemo(() => chunkGalleryDownloadParts(photos, 80, 350 * 1024 * 1024), [photos]);
   const selectedPhotos = useMemo(
@@ -318,10 +319,14 @@ export function DriveGalleryModal({
           <div className="pg-drive-grid">
             {photos.map((photo, idx) => {
               const isSelected = selectedIds.has(photo.id);
+              const cardRatio = photo.width > 0 && photo.height > 0
+                ? { aspectRatio: `${photo.width} / ${photo.height}` }
+                : undefined;
               return (
                 <div
                   key={photo.id}
                   className={`pg-drive-card${isSelected ? ' is-selected' : ''}`}
+                  style={cardRatio}
                 >
                   <button
                     type="button"
@@ -397,7 +402,24 @@ export function DriveGalleryModal({
               </button>
             </div>
           </div>
-          <div className="pg-drive-lb-stage">
+          <div
+            className="pg-drive-lb-stage"
+            onTouchStart={(e) => {
+              touchStartXRef.current = e.touches?.[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startX = touchStartXRef.current;
+              touchStartXRef.current = null;
+              const endX = e.changedTouches?.[0]?.clientX;
+              if (startX == null || endX == null) return;
+              const dx = endX - startX;
+              if (dx <= -48 && lightboxIdx < photos.length - 1) {
+                setLightboxIdx((i) => Math.min(photos.length - 1, i + 1));
+              } else if (dx >= 48 && lightboxIdx > 0) {
+                setLightboxIdx((i) => Math.max(0, i - 1));
+              }
+            }}
+          >
             {lightboxIdx > 0 && (
               <button
                 type="button"

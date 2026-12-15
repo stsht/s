@@ -642,14 +642,17 @@ function GalleryLinks({ payload }) {
   const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
   const [highlightLightboxIndex, setHighlightLightboxIndex] = useState(-1);
   const [driveGalleryPhotos, setDriveGalleryPhotos] = useState([]);
+  const [driveGalleryLoading, setDriveGalleryLoading] = useState(Boolean(delivery?.id));
   const [driveGalleryOpen, setDriveGalleryOpen] = useState(false);
 
   useEffect(() => {
     if (!delivery?.id) {
       setDriveGalleryPhotos([]);
+      setDriveGalleryLoading(false);
       return undefined;
     }
     let active = true;
+    setDriveGalleryLoading(true);
     fetch(`/api/public-drive-gallery?deliveryId=${encodeURIComponent(delivery.id)}`, {
       credentials: 'same-origin',
     })
@@ -658,7 +661,10 @@ function GalleryLinks({ payload }) {
         if (!active || !data?.ok) return;
         setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setDriveGalleryLoading(false);
+      });
     return () => { active = false; };
   }, [delivery?.id]);
   const [guestShare, setGuestShare] = useState(() => (
@@ -1631,11 +1637,12 @@ function GalleryLinks({ payload }) {
           ) : null;
 
           const hasBuiltInDriveGallery = driveGalleryPhotos.length > 0;
-          const visibleServices = hasBuiltInDriveGallery
+          const hideExternalGd = hasBuiltInDriveGallery || driveGalleryLoading;
+          const visibleServices = hideExternalGd
             ? activeServices.filter((item) => item.key !== 'gd')
             : activeServices;
 
-          const deliverySection = (hasBuiltInDriveGallery || hasAnyDeliveryLink) ? (
+          const deliverySection = (hasBuiltInDriveGallery || driveGalleryLoading || hasAnyDeliveryLink) ? (
             <div className="public-delivery-section">
               {deliverySectionCopy ? (
                 <p className="public-delivery-subcopy">{deliverySectionCopy}</p>
@@ -1656,6 +1663,15 @@ function GalleryLinks({ payload }) {
                     </span>
                     <span className="public-delivery-state">{isDeliveryDone ? 'View' : 'PREVIEW'}</span>
                   </button>
+                ) : driveGalleryLoading ? (
+                  <div
+                    className="public-delivery-row is-loading"
+                    aria-busy="true"
+                  >
+                    <span className="public-delivery-icon" aria-hidden="true">✦</span>
+                    <span className="public-delivery-name">Full Photo Gallery</span>
+                    <span className="public-delivery-state">Loading…</span>
+                  </div>
                 ) : null}
                 {visibleServices.map(({ key, fallback, link }) => {
                   const url = link?.url || '';
@@ -2821,6 +2837,7 @@ function GuestGalleryView({ guestCode }) {
   const [payload, setPayload] = useState(null);
   const [lightboxIndex, setLightboxIndex] = useState(-1);
   const [driveGalleryPhotos, setDriveGalleryPhotos] = useState([]);
+  const [driveGalleryLoading, setDriveGalleryLoading] = useState(true);
   const [driveGalleryOpen, setDriveGalleryOpen] = useState(false);
 
   useEffect(() => {
@@ -2857,9 +2874,11 @@ function GuestGalleryView({ guestCode }) {
   useEffect(() => {
     if (!delivery?.id || !guestCode) {
       setDriveGalleryPhotos([]);
+      setDriveGalleryLoading(false);
       return undefined;
     }
     let active = true;
+    setDriveGalleryLoading(true);
     fetch(
       `/api/public-drive-gallery?deliveryId=${encodeURIComponent(delivery.id)}&guestCode=${encodeURIComponent(guestCode)}`,
       { credentials: 'same-origin' },
@@ -2869,7 +2888,10 @@ function GuestGalleryView({ guestCode }) {
         if (!active || !data?.ok) return;
         setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setDriveGalleryLoading(false);
+      });
     return () => { active = false; };
   }, [delivery?.id, guestCode]);
 
@@ -2969,7 +2991,7 @@ function GuestGalleryView({ guestCode }) {
           ) : null}
         </div>
 
-        {(driveGalleryPhotos.length > 0 || availableLinks.length > 0) ? (
+        {(driveGalleryPhotos.length > 0 || driveGalleryLoading || availableLinks.length > 0) ? (
           <>
             <p className="public-delivery-subcopy">View &amp; download the full gallery</p>
             <div className="public-delivery-list">
@@ -2985,8 +3007,14 @@ function GuestGalleryView({ guestCode }) {
                   </span>
                   <span className="public-delivery-state">{isDone ? 'View' : 'PREVIEW'}</span>
                 </button>
+              ) : driveGalleryLoading ? (
+                <div className="public-delivery-row is-loading" aria-busy="true">
+                  <span className="public-delivery-icon" aria-hidden="true">✦</span>
+                  <span className="public-delivery-name">Full Photo Gallery</span>
+                  <span className="public-delivery-state">Loading…</span>
+                </div>
               ) : null}
-              {(driveGalleryPhotos.length > 0
+              {((driveGalleryPhotos.length > 0 || driveGalleryLoading)
                 ? availableLinks.filter((item) => item.key !== 'gd')
                 : availableLinks
               ).map((item) => (

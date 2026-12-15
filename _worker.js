@@ -7290,8 +7290,8 @@ async function handleGoogleDriveFileGet(request, env) {
       if (metaRes.ok) {
         const meta = await metaRes.json().catch(() => ({}));
         if (meta?.thumbnailLink) {
-          const sizeFlag = variant === 'preview' ? '=s1600' : '=s480';
-          const sizedUrl = String(meta.thumbnailLink).replace(/=s\d+.*$/, sizeFlag);
+          const sizePx = variant === 'preview' ? 2048 : 800;
+          const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
           const thumbRes = await fetch(sizedUrl, {
             headers: { Authorization: `Bearer ${session.accessToken}` },
           });
@@ -7327,6 +7327,18 @@ async function handleGoogleDriveFileGet(request, env) {
   }
 }
 
+function buildSizedDriveThumbUrl(rawUrl, sizePx) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  if (/=[sw]\d+[^&]*$/i.test(url)) {
+    return url.replace(/=[sw]\d+[^&]*$/i, `=s${sizePx}`);
+  }
+  if (/[?&]sz=[sw]\d+/i.test(url)) {
+    return url.replace(/([?&]sz=)[sw]\d+[^&]*/i, `$1s${sizePx}`);
+  }
+  return `${url}=s${sizePx}`;
+}
+
 async function streamGoogleDriveFileResponse(accessToken, fileId, variant = 'preview') {
   if (variant === 'thumb' || variant === 'preview') {
     const metaRes = await fetch(
@@ -7336,8 +7348,8 @@ async function streamGoogleDriveFileResponse(accessToken, fileId, variant = 'pre
     if (metaRes.ok) {
       const meta = await metaRes.json().catch(() => ({}));
       if (meta?.thumbnailLink) {
-        const sizeFlag = variant === 'preview' ? '=s1600' : '=s480';
-        const sizedUrl = String(meta.thumbnailLink).replace(/=s\d+.*$/, sizeFlag);
+        const sizePx = variant === 'preview' ? 2048 : 800;
+        const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
         const thumbRes = await fetch(sizedUrl, {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
@@ -8029,8 +8041,8 @@ async function handlePublicDriveGalleryGet(request, env) {
           width: Number(f.imageMediaMetadata?.width || 0),
           height: Number(f.imageMediaMetadata?.height || 0),
           capturedAt,
-          thumbUrl: `${base}&variant=thumb`,
-          previewUrl: `${base}&variant=preview`,
+          thumbUrl: `${base}&variant=thumb&v=2`,
+          previewUrl: `${base}&variant=preview&v=2`,
           downloadUrl: `${base}&variant=full&download=1`,
         };
       });
@@ -8088,8 +8100,8 @@ async function handlePublicDriveFileGet(request, env) {
     }
 
     if ((variant === 'thumb' || variant === 'preview') && meta.thumbnailLink) {
-      const sizeFlag = variant === 'preview' ? '=s1600' : '=s480';
-      const sizedUrl = String(meta.thumbnailLink).replace(/=s\d+.*$/, sizeFlag);
+      const sizePx = variant === 'preview' ? 2048 : 800;
+      const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
       const thumbRes = await fetch(sizedUrl, {
         headers: { Authorization: `Bearer ${session.accessToken}` },
       });

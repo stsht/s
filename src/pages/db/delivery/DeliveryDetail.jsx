@@ -616,7 +616,16 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
               <DeliveryStorageSection
                 deliveryId={currentDelivery.id}
                 folderName={folder}
-                onDriveSynced={() => onRepaired?.(currentDelivery)}
+                onDriveSynced={(linkedDriveUrl) => {
+                  const cleanUrl = String(linkedDriveUrl || '').trim();
+                  const prevLinks = Array.isArray(currentDelivery?.links) ? currentDelivery.links : [];
+                  const nextLinks = cleanUrl && !prevLinks.some((l) => String(l?.service || '').toLowerCase() === 'gd')
+                    ? [...prevLinks, { service: 'gd', original_url: cleanUrl }]
+                    : prevLinks;
+                  const next = { ...currentDelivery, links: nextLinks };
+                  setCurrentDelivery(next);
+                  onRepaired?.(next);
+                }}
               />
             </>
           ) : null}
