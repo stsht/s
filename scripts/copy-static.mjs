@@ -34,6 +34,7 @@ const files = [
   'payment-qr.png',
   'src/features/deliveries/deliveryMessages.js',
   'src/utils/dbSearch.js',
+  'src/utils/googleDrive.js',
 ];
 
 for (const file of files) {
