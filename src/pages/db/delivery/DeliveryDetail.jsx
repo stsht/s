@@ -619,9 +619,17 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
                 onDriveSynced={(linkedDriveUrl) => {
                   const cleanUrl = String(linkedDriveUrl || '').trim();
                   const prevLinks = Array.isArray(currentDelivery?.links) ? currentDelivery.links : [];
-                  const nextLinks = cleanUrl && !prevLinks.some((l) => String(l?.service || '').toLowerCase() === 'gd')
-                    ? [...prevLinks, { service: 'gd', original_url: cleanUrl }]
-                    : prevLinks;
+                  let nextLinks = prevLinks;
+                  if (cleanUrl) {
+                    const hasGd = prevLinks.some((l) => String(l?.service || '').toLowerCase() === 'gd');
+                    nextLinks = hasGd
+                      ? prevLinks.map((l) => (
+                        String(l?.service || '').toLowerCase() === 'gd'
+                          ? { ...l, original_url: cleanUrl }
+                          : l
+                      ))
+                      : [...prevLinks, { service: 'gd', original_url: cleanUrl }];
+                  }
                   const next = { ...currentDelivery, links: nextLinks };
                   setCurrentDelivery(next);
                   onRepaired?.(next);

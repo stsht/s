@@ -7609,13 +7609,14 @@ async function handleGoogleDriveSyncFolders(request, env) {
     const result = await ensureEventDriveFolders(env, request.url, folderName);
     let linkedDriveUrl = '';
 
+    let updatedDriveLink = false;
     if (delivery?.id && result.editedFolder?.webViewLink) {
       const existingLinks = await getLinksByDeliveryId(env, delivery.id);
-      const hasGd = existingLinks.some((l) => {
+      const existingGd = existingLinks.find((l) => {
         const s = String(l?.service || '').toLowerCase();
-        return (s === 'gd' || s === 'drive' || s === 'google drive') && String(l?.original_url || '').trim();
+        return s === 'gd' || s === 'drive' || s === 'google drive';
       });
-      if (!hasGd) {
+      if (!existingGd) {
         const shortCode = explicitShortCode(delivery) || deliveryShortCode(delivery) || randomShortCode();
         const baseSlug = String(delivery.base_slug || cleanSlug(folderName) || 'gallery').trim();
         await supabaseFetch(env, '/rest/v1/delivery_links', {
@@ -7631,6 +7632,17 @@ async function handleGoogleDriveSyncFolders(request, env) {
           }]),
         }).catch(() => {});
         linkedDriveUrl = result.editedFolder.webViewLink;
+      } else if (
+        existingGd.id
+        && String(existingGd.original_url || '').trim() !== result.editedFolder.webViewLink
+      ) {
+        await supabaseFetch(env, `/rest/v1/delivery_links?id=eq.${encodeURIComponent(existingGd.id)}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ original_url: result.editedFolder.webViewLink }),
+        }).catch(() => {});
+        linkedDriveUrl = result.editedFolder.webViewLink;
+        updatedDriveLink = true;
       }
     }
 
@@ -7639,6 +7651,7 @@ async function handleGoogleDriveSyncFolders(request, env) {
       folderName,
       ...result,
       linkedDriveUrl,
+      updatedDriveLink,
     });
   } catch (error) {
     return json({ error: publicServerError('google-drive-sync-folders', error, 'Could not sync Google Drive folders.') }, 500);
@@ -7936,44 +7949,51 @@ async function resolvePublicGalleryDeliveryAccess(request, env, deliveryId, gues
 
 async function resolveDeliveryDriveFolderId(env, accessToken, delivery) {
   if (!delivery?.id) return '';
+  const folderName = String(delivery.folder_name || '').trim();
+
+  // Priority #1: exact folder_name inside root "@starshots.id"
+  if (folderName) {
+    const rootUrl = new URL('https://www.googleapis.com/drive/v3/files');
+    rootUrl.searchParams.set('q', buildDriveExactFolderQuery('@starshots.id'));
+    rootUrl.searchParams.set('fields', 'files(id,name)');
+    rootUrl.searchParams.set('pageSize', '1');
+    rootUrl.searchParams.set('supportsAllDrives', 'true');
+    rootUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+    const rootRes = await fetch(rootUrl.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (rootRes.ok) {
+      const rootData = await rootRes.json().catch(() => ({}));
+      const rootId = String(rootData?.files?.[0]?.id || '').trim();
+      if (rootId) {
+        const matchUrl = new URL('https://www.googleapis.com/drive/v3/files');
+        matchUrl.searchParams.set('q', buildDriveExactFolderQuery(folderName, rootId));
+        matchUrl.searchParams.set('fields', 'files(id,name)');
+        matchUrl.searchParams.set('pageSize', '1');
+        matchUrl.searchParams.set('supportsAllDrives', 'true');
+        matchUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+        const matchRes = await fetch(matchUrl.toString(), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (matchRes.ok) {
+          const matchData = await matchRes.json().catch(() => ({}));
+          const matchedId = String(matchData?.files?.[0]?.id || '').trim();
+          if (matchedId) return matchedId;
+        }
+      }
+    }
+  }
+
+  // Fallback #2: saved Google Drive link on delivery_links
   const links = await getLinksByDeliveryId(env, delivery.id);
   for (const link of links) {
     const svc = String(link?.service || '').trim().toLowerCase();
     if (svc === 'gd' || svc === 'drive' || svc === 'google drive') {
-      const parsed = parseGoogleDriveFolderId(link?.url || '');
+      const parsed = parseGoogleDriveFolderId(link?.original_url || link?.url || '');
       if (parsed) return parsed;
     }
   }
-  const folderName = String(delivery.folder_name || '').trim();
-  if (!folderName) return '';
-
-  // Fallback: look up exact folder_name inside root "@starshots.id"
-  const rootUrl = new URL('https://www.googleapis.com/drive/v3/files');
-  rootUrl.searchParams.set('q', buildDriveExactFolderQuery('@starshots.id'));
-  rootUrl.searchParams.set('fields', 'files(id,name)');
-  rootUrl.searchParams.set('pageSize', '1');
-  rootUrl.searchParams.set('supportsAllDrives', 'true');
-  rootUrl.searchParams.set('includeItemsFromAllDrives', 'true');
-  const rootRes = await fetch(rootUrl.toString(), {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!rootRes.ok) return '';
-  const rootData = await rootRes.json().catch(() => ({}));
-  const rootId = String(rootData?.files?.[0]?.id || '').trim();
-  if (!rootId) return '';
-
-  const matchUrl = new URL('https://www.googleapis.com/drive/v3/files');
-  matchUrl.searchParams.set('q', buildDriveExactFolderQuery(folderName, rootId));
-  matchUrl.searchParams.set('fields', 'files(id,name)');
-  matchUrl.searchParams.set('pageSize', '1');
-  matchUrl.searchParams.set('supportsAllDrives', 'true');
-  matchUrl.searchParams.set('includeItemsFromAllDrives', 'true');
-  const matchRes = await fetch(matchUrl.toString(), {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!matchRes.ok) return '';
-  const matchData = await matchRes.json().catch(() => ({}));
-  return String(matchData?.files?.[0]?.id || '').trim();
+  return '';
 }
 
 async function handlePublicDriveGalleryGet(request, env) {
