@@ -590,7 +590,11 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
           ) : null}
           {!isVendorDelivery && currentDelivery?.id ? (
             <>
-              <DeliveryHighlightsSection deliveryId={currentDelivery.id} />
+              <DeliveryHighlightsSection
+                deliveryId={currentDelivery.id}
+                folderName={folder}
+                driveUrl={byService.get('gd') || ''}
+              />
               <DeliveryGuestShareSection
                 delivery={currentDelivery}
                 onUpdated={(patch) => {

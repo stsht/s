@@ -1,17 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   compressHighlightImage,
   MAX_HERO_HIGHLIGHTS,
   normalizeHeroHighlights,
 } from '../../../utils/highlights.js';
 
-export function DeliveryHighlightsSection({ deliveryId }) {
+export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUrl = '' }) {
   const [highlights, setHighlights] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [deletingId, setDeletingId] = useState('');
   const fileInputRef = useRef(null);
+
+  // Google Drive picker state
+  const [driveOpen, setDriveOpen] = useState(false);
+  const [driveStatus, setDriveStatus] = useState(null);
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveError, setDriveError] = useState('');
+  const [driveFolders, setDriveFolders] = useState([]);
+  const [activeFolder, setActiveFolder] = useState(null);
+  const [folderQuery, setFolderQuery] = useState('');
+  const [driveFiles, setDriveFiles] = useState([]);
+  const [driveNextPage, setDriveNextPage] = useState('');
+  const [selectedIds, setSelectedIds] = useState([]);
 
   useEffect(() => {
     if (!deliveryId) {
@@ -132,6 +145,136 @@ export function DeliveryHighlightsSection({ deliveryId }) {
     }
   }
 
+  async function loadFolderImages(folder, append = false, pageToken = '') {
+    if (!folder?.id) return;
+    setDriveLoading(true);
+    setDriveError('');
+    try {
+      const qs = new URLSearchParams({ folderId: folder.id });
+      if (pageToken) qs.set('pageToken', pageToken);
+      const res = await fetch(`/api/google-drive-list-images?${qs.toString()}`, {
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Could not load Drive images.');
+      }
+      setActiveFolder(folder);
+      setDriveFiles((prev) => (append ? [...prev, ...(data.files || [])] : (data.files || [])));
+      setDriveNextPage(data.nextPageToken || '');
+      if (!append) setSelectedIds([]);
+    } catch (err) {
+      setDriveError(err?.message || 'Could not load Drive images.');
+    } finally {
+      setDriveLoading(false);
+    }
+  }
+
+  async function searchDriveFolders(customQuery = '', customUrl = '') {
+    setDriveLoading(true);
+    setDriveError('');
+    try {
+      const qs = new URLSearchParams();
+      if (customUrl) qs.set('url', customUrl);
+      if (customQuery) qs.set('name', customQuery);
+      const res = await fetch(`/api/google-drive-find-folder?${qs.toString()}`, {
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Could not search Google Drive.');
+      }
+      const list = Array.isArray(data.folders) ? data.folders : [];
+      setDriveFolders(list);
+      if (list.length === 1 || (data.matchedBy === 'url' && list.length > 0)) {
+        await loadFolderImages(list[0], false, '');
+      } else {
+        setActiveFolder(null);
+        setDriveFiles([]);
+        setDriveNextPage('');
+      }
+    } catch (err) {
+      setDriveError(err?.message || 'Could not search Google Drive.');
+    } finally {
+      setDriveLoading(false);
+    }
+  }
+
+  async function openDrivePicker() {
+    if (uploading || remainingSlots <= 0) return;
+    setDriveOpen(true);
+    setDriveError('');
+    setDriveFolders([]);
+    setActiveFolder(null);
+    setDriveFiles([]);
+    setSelectedIds([]);
+    setFolderQuery(folderName || '');
+    setDriveLoading(true);
+    try {
+      const res = await fetch('/api/google-drive-status', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Could not check Google Drive connection.');
+      }
+      setDriveStatus(data);
+      if (data.connected && !data.needsReconnect) {
+        const cleanFolder = String(folderName || '').trim();
+        await searchDriveFolders(cleanFolder === 'TBA' ? '' : cleanFolder, driveUrl);
+      }
+    } catch (err) {
+      setDriveError(err?.message || 'Could not open Google Drive picker.');
+    } finally {
+      setDriveLoading(false);
+    }
+  }
+
+  function toggleDriveSelection(fileId) {
+    setSelectedIds((prev) => {
+      if (prev.includes(fileId)) return prev.filter((id) => id !== fileId);
+      if (prev.length >= remainingSlots) return prev;
+      return [...prev, fileId];
+    });
+  }
+
+  async function handleImportSelectedFromDrive() {
+    if (!selectedIds.length || uploading) return;
+    const chosen = driveFiles.filter((f) => selectedIds.includes(f.id)).slice(0, remainingSlots);
+    setDriveOpen(false);
+    setUploading(true);
+    let uploadedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < chosen.length; i += 1) {
+        const item = chosen[i];
+        setStatusMsg(`Importing from Drive ${i + 1} / ${chosen.length} (1600px WebP)…`);
+        try {
+          const res = await fetch(
+            `/api/google-drive-file?id=${encodeURIComponent(item.id)}&variant=preview`,
+            { credentials: 'same-origin' },
+          );
+          if (!res.ok) throw new Error('Drive fetch failed');
+          const blob = await res.blob();
+          const file = new File([blob], item.name || `drive-${i + 1}.jpg`, {
+            type: blob.type || item.mimeType || 'image/jpeg',
+          });
+          const uploaded = await uploadSingleHighlight(file);
+          uploadedCount += 1;
+          setHighlights((prev) => [...prev, uploaded]);
+        } catch {
+          failedCount += 1;
+        }
+      }
+      if (failedCount > 0) {
+        setStatusMsg(`Imported ${uploadedCount} from Drive, ${failedCount} failed.`);
+      } else {
+        setStatusMsg(`Imported ${uploadedCount} hero ${uploadedCount === 1 ? 'photo' : 'photos'} from Drive ✓`);
+      }
+    } finally {
+      setUploading(false);
+    }
+  }
+
   const summaryText = loading
     ? 'Loading…'
     : heroPhotos.length
@@ -159,7 +302,17 @@ export function DeliveryHighlightsSection({ deliveryId }) {
       <div className="dd-highlights-block">
         <div className="dd-highlights-subhead">
           <span>Hero Slideshow ({heroPhotos.length}/{MAX_HERO_HIGHLIGHTS})</span>
-          <span className="dd-highlights-hint">1600px WebP · Auto-shuffled on /g &amp; /s</span>
+          <div className="dd-highlights-actions">
+            <button
+              type="button"
+              className="dd-highlights-btn"
+              disabled={uploading || loading || remainingSlots <= 0}
+              onClick={openDrivePicker}
+              title={remainingSlots <= 0 ? 'Hero is full (6/6)' : 'Pick photos directly from Google Drive'}
+            >
+              Pick from Drive
+            </button>
+          </div>
         </div>
         <div className="dd-highlights-grid">
           {heroPhotos.map((item, idx) => (
@@ -196,6 +349,166 @@ export function DeliveryHighlightsSection({ deliveryId }) {
       </div>
 
       {statusMsg ? <p className="dd-highlights-status">{statusMsg}</p> : null}
+
+      {driveOpen && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="dd-drive-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pick Hero photos from Google Drive"
+          onClick={() => { if (!driveLoading) setDriveOpen(false); }}
+        >
+          <div className="dd-drive-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="dd-drive-head">
+              <div>
+                <h3>Pick from Google Drive</h3>
+                {driveStatus?.connected && driveStatus?.email ? (
+                  <p className="dd-highlights-hint">Connected as {driveStatus.email}</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="dd-highlights-btn"
+                onClick={() => setDriveOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {!driveStatus?.configured && !driveLoading ? (
+              <div className="dd-drive-empty">
+                <p>Google Drive OAuth secrets (`GOOGLE_DRIVE_CLIENT_ID` / `GOOGLE_DRIVE_CLIENT_SECRET`) are not set in Cloudflare yet.</p>
+              </div>
+            ) : driveStatus?.migrationMissing ? (
+              <div className="dd-drive-empty">
+                <p>Run `db-migration-part-27.sql` in Supabase SQL Editor first to enable Drive OAuth storage.</p>
+              </div>
+            ) : !driveStatus?.connected || driveStatus?.needsReconnect ? (
+              <div className="dd-drive-empty">
+                <p>
+                  {driveStatus?.needsReconnect
+                    ? 'Your Google Drive session expired (7-day Testing token). Reconnect in 2 seconds:'
+                    : 'Connect your studio Google Drive account once to browse and import photos directly.'}
+                </p>
+                <a
+                  className="dd-drive-connect-btn"
+                  href={`/api/google-drive-auth?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+                >
+                  {driveStatus?.needsReconnect ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+                </a>
+              </div>
+            ) : (
+              <>
+                <form
+                  className="dd-drive-search"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const q = folderQuery.trim();
+                    const looksLikeUrl = /drive\.google\.com/i.test(q);
+                    searchDriveFolders(looksLikeUrl ? '' : q, looksLikeUrl ? q : '');
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={folderQuery}
+                    onChange={(e) => setFolderQuery(e.target.value)}
+                    placeholder="Search folder name or paste Drive folder URL…"
+                  />
+                  <button type="submit" className="dd-highlights-btn" disabled={driveLoading}>
+                    Find
+                  </button>
+                  {activeFolder ? (
+                    <button
+                      type="button"
+                      className="dd-highlights-btn"
+                      onClick={() => {
+                        setActiveFolder(null);
+                        setDriveFiles([]);
+                        setSelectedIds([]);
+                      }}
+                    >
+                      Folders
+                    </button>
+                  ) : null}
+                </form>
+
+                {driveError ? <p className="dd-highlights-status">{driveError}</p> : null}
+
+                {!activeFolder ? (
+                  <div className="dd-drive-folders">
+                    {driveLoading ? (
+                      <p className="dd-highlights-hint">Searching Google Drive folders…</p>
+                    ) : driveFolders.length ? (
+                      driveFolders.map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          className="dd-drive-folder-row"
+                          onClick={() => loadFolderImages(f, false, '')}
+                        >
+                          <span>{f.name}</span>
+                          <small>Open →</small>
+                        </button>
+                      ))
+                    ) : (
+                      <p className="dd-highlights-hint">No matching folders found. Try typing part of the folder name or pasting the Drive link.</p>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="dd-drive-folder-bar">
+                      <strong>{activeFolder.name}</strong>
+                      <span>{selectedIds.length}/{remainingSlots} selected</span>
+                    </div>
+                    <div className="dd-drive-grid">
+                      {driveFiles.map((file) => {
+                        const selIdx = selectedIds.indexOf(file.id);
+                        const isSelected = selIdx >= 0;
+                        return (
+                          <button
+                            key={file.id}
+                            type="button"
+                            className={`dd-drive-item${isSelected ? ' is-selected' : ''}`}
+                            onClick={() => toggleDriveSelection(file.id)}
+                          >
+                            <img
+                              src={`/api/google-drive-file?id=${encodeURIComponent(file.id)}&variant=thumb`}
+                              alt={file.name}
+                              loading="lazy"
+                            />
+                            {isSelected ? <span className="dd-drive-badge">{selIdx + 1}</span> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {driveLoading ? <p className="dd-highlights-hint">Loading photos…</p> : null}
+                    {driveNextPage && !driveLoading ? (
+                      <button
+                        type="button"
+                        className="dd-highlights-btn"
+                        onClick={() => loadFolderImages(activeFolder, true, driveNextPage)}
+                      >
+                        Load More
+                      </button>
+                    ) : null}
+                    <div className="dd-drive-footer">
+                      <button
+                        type="button"
+                        className="dd-drive-connect-btn"
+                        disabled={!selectedIds.length}
+                        onClick={handleImportSelectedFromDrive}
+                      >
+                        Import {selectedIds.length || ''} to Hero
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>,
+        document.body,
+      ) : null}
     </section>
   );
 }

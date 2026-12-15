@@ -1,5 +1,10 @@
 import { buildDeliveryMessage, extractDeliveryPassword } from './src/features/deliveries/deliveryMessages.js';
 import { buildDbSearchHaystack, matchesDbSearch } from './src/utils/dbSearch.js';
+import {
+  buildDriveFolderSearchQuery,
+  normalizeDriveReturnTo,
+  parseGoogleDriveFolderId,
+} from './src/utils/googleDrive.js';
 
 const ALLOWED_ORIGINS = new Set([
   'https://sshots.pages.dev',
@@ -6771,6 +6776,510 @@ async function isAuthorizedCullCleanupRequest(request, env) {
 }
 
 
+
+const GOOGLE_DRIVE_STATE_COOKIE = 'ss_gdrive_oauth_state';
+const GOOGLE_DRIVE_TOKEN_PREFIX = 'ss_drive_enc:v1:';
+
+function getGoogleDriveOAuthConfig(env, requestUrl) {
+  const clientId = String(env?.GOOGLE_DRIVE_CLIENT_ID || '').trim();
+  const clientSecret = String(env?.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
+  const origin = requestUrl ? new URL(requestUrl).origin : 'https://sshots.pages.dev';
+  const redirectUri = `${origin}/api/google-drive-callback`;
+  return {
+    configured: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+    redirectUri,
+  };
+}
+
+async function encryptDriveToken(env, value = '') {
+  const clean = String(value || '').trim();
+  if (!clean) return '';
+  const keys = await deriveGalleryCipherKeys(env);
+  if (!keys.length) throw new Error('Encryption key unavailable.');
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const cipherBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    keys[0],
+    new TextEncoder().encode(clean),
+  );
+  return `${GOOGLE_DRIVE_TOKEN_PREFIX}${base64UrlEncode(iv)}.${base64UrlEncode(new Uint8Array(cipherBuffer))}`;
+}
+
+async function decryptDriveToken(env, token = '') {
+  const raw = String(token || '').trim();
+  if (!raw.startsWith(GOOGLE_DRIVE_TOKEN_PREFIX)) return '';
+  const body = raw.slice(GOOGLE_DRIVE_TOKEN_PREFIX.length);
+  const dot = body.indexOf('.');
+  if (dot <= 0) return '';
+  try {
+    const iv = base64UrlDecodeBytes(body.slice(0, dot));
+    const cipherBytes = base64UrlDecodeBytes(body.slice(dot + 1));
+    const keys = await deriveGalleryCipherKeys(env);
+    for (const key of keys) {
+      try {
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+        const decoded = new TextDecoder().decode(plain).trim();
+        if (decoded) return decoded;
+      } catch {
+        // try next key
+      }
+    }
+  } catch {
+    // malformed ciphertext
+  }
+  return '';
+}
+
+async function signDriveOAuthState(env, payload) {
+  const encoded = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = await hmacSign(getAdminSessionSigningSecret(env), `gdrive-state:${encoded}`);
+  return `${encoded}.${sig}`;
+}
+
+async function verifyDriveOAuthState(env, token) {
+  const raw = String(token || '').trim();
+  const dot = raw.indexOf('.');
+  if (dot <= 0) return null;
+  const encoded = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  const expected = await hmacSign(getAdminSessionSigningSecret(env), `gdrive-state:${encoded}`);
+  if (!timingSafeEqual(sig, expected)) return null;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecodeBytes(encoded)));
+    if (!parsed || !parsed.nonce || !Number.isFinite(Number(parsed.exp)) || Date.now() > Number(parsed.exp)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function loadGoogleDriveConnectionRow(env) {
+  try {
+    const rows = await supabaseFetch(
+      env,
+      '/rest/v1/google_drive_connections?select=id,email,access_token_enc,refresh_token_enc,expires_at,scope,updated_at&id=eq.default&limit=1',
+    );
+    return Array.isArray(rows) ? (rows[0] || null) : rows;
+  } catch (err) {
+    if (isSchemaError(err)) return { migrationMissing: true };
+    throw err;
+  }
+}
+
+async function getValidGoogleDriveSession(env, requestUrl) {
+  const cfg = getGoogleDriveOAuthConfig(env, requestUrl);
+  if (!cfg.configured) {
+    return { configured: false, connected: false, needsReconnect: false, email: '', accessToken: '' };
+  }
+  const row = await loadGoogleDriveConnectionRow(env);
+  if (row?.migrationMissing) {
+    return { configured: true, migrationMissing: true, connected: false, needsReconnect: false, email: '', accessToken: '' };
+  }
+  if (!row?.id) {
+    return { configured: true, connected: false, needsReconnect: false, email: '', accessToken: '' };
+  }
+
+  const email = String(row.email || '').trim();
+  const accessToken = await decryptDriveToken(env, row.access_token_enc);
+  const refreshToken = await decryptDriveToken(env, row.refresh_token_enc);
+  const expiresMs = row.expires_at ? Date.parse(row.expires_at) : 0;
+
+  if (accessToken && Number.isFinite(expiresMs) && expiresMs - Date.now() > 90 * 1000) {
+    return { configured: true, connected: true, needsReconnect: false, email, accessToken };
+  }
+
+  if (!refreshToken) {
+    return { configured: true, connected: false, needsReconnect: true, email, accessToken: '' };
+  }
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+    }),
+  });
+  const tokenJson = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenJson?.access_token) {
+    const invalidGrant = String(tokenJson?.error || '').toLowerCase() === 'invalid_grant';
+    return {
+      configured: true,
+      connected: false,
+      needsReconnect: invalidGrant || true,
+      email,
+      accessToken: '',
+    };
+  }
+
+  const newExpiresIso = new Date(Date.now() + Math.max(300, Number(tokenJson.expires_in || 3600)) * 1000).toISOString();
+  const newAccessEnc = await encryptDriveToken(env, tokenJson.access_token);
+  await supabaseFetch(env, '/rest/v1/google_drive_connections?id=eq.default', {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      access_token_enc: newAccessEnc,
+      expires_at: newExpiresIso,
+      updated_at: new Date().toISOString(),
+    }),
+  }).catch(() => {});
+
+  return {
+    configured: true,
+    connected: true,
+    needsReconnect: false,
+    email,
+    accessToken: tokenJson.access_token,
+  };
+}
+
+async function handleGoogleDriveStatus(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const session = await getValidGoogleDriveSession(env, request.url);
+    return json({
+      ok: true,
+      configured: Boolean(session.configured),
+      migrationMissing: Boolean(session.migrationMissing),
+      connected: Boolean(session.connected),
+      needsReconnect: Boolean(session.needsReconnect),
+      email: session.email || '',
+    });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-status', error, 'Could not check Google Drive status.') }, 500);
+  }
+}
+
+async function handleGoogleDriveAuth(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  const cfg = getGoogleDriveOAuthConfig(env, request.url);
+  if (!cfg.configured) {
+    return json({ error: 'Google Drive OAuth secrets are not configured in Cloudflare.' }, 503);
+  }
+  const url = new URL(request.url);
+  const returnTo = normalizeDriveReturnTo(url.searchParams.get('returnTo'));
+  const nonce = crypto.randomUUID();
+  const state = await signDriveOAuthState(env, {
+    nonce,
+    returnTo,
+    exp: Date.now() + 10 * 60 * 1000,
+  });
+
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', cfg.clientId);
+  authUrl.searchParams.set('redirect_uri', cfg.redirectUri);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('scope', 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email');
+  authUrl.searchParams.set('access_type', 'offline');
+  authUrl.searchParams.set('prompt', 'consent');
+  authUrl.searchParams.set('state', state);
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: authUrl.toString(),
+      'Set-Cookie': `${GOOGLE_DRIVE_STATE_COOKIE}=${nonce}; Path=/api/google-drive-callback; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
+    },
+  });
+}
+
+async function handleGoogleDriveCallback(request, env) {
+  const url = new URL(request.url);
+  const clearCookie = `${GOOGLE_DRIVE_STATE_COOKIE}=; Path=/api/google-drive-callback; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  const redirectWith = (targetPath, params) => {
+    const dest = new URL(targetPath, url.origin);
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v) dest.searchParams.set(k, v);
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: dest.toString(),
+        'Set-Cookie': clearCookie,
+      },
+    });
+  };
+
+  if (!(await verifyAdminSessionCookie(request, env))) {
+    return redirectWith('/db', { drive: 'error', reason: 'admin_required' });
+  }
+
+  const oauthErr = String(url.searchParams.get('error') || '').trim();
+  if (oauthErr) {
+    return redirectWith('/db', { drive: 'error', reason: oauthErr });
+  }
+
+  const code = String(url.searchParams.get('code') || '').trim();
+  const stateToken = String(url.searchParams.get('state') || '').trim();
+  const cookieHeader = String(request.headers.get('cookie') || '');
+  const cookieMatch = cookieHeader.match(new RegExp(`(?:^|;\s*)${GOOGLE_DRIVE_STATE_COOKIE}=([^;]+)`));
+  const cookieNonce = cookieMatch?.[1] ? decodeURIComponent(cookieMatch[1]) : '';
+
+  const parsedState = await verifyDriveOAuthState(env, stateToken);
+  if (!parsedState || !cookieNonce || !timingSafeEqual(parsedState.nonce, cookieNonce) || !code) {
+    return redirectWith('/db', { drive: 'error', reason: 'invalid_state' });
+  }
+
+  const returnTo = normalizeDriveReturnTo(parsedState.returnTo);
+  const cfg = getGoogleDriveOAuthConfig(env, request.url);
+  if (!cfg.configured) {
+    return redirectWith(returnTo, { drive: 'error', reason: 'not_configured' });
+  }
+
+  try {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        redirect_uri: cfg.redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokenJson = await tokenRes.json().catch(() => ({}));
+    if (!tokenRes.ok || !tokenJson?.access_token) {
+      return redirectWith(returnTo, { drive: 'error', reason: 'token_exchange_failed' });
+    }
+
+    let email = '';
+    const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+    }).catch(() => null);
+    if (userRes?.ok) {
+      const userJson = await userRes.json().catch(() => ({}));
+      email = String(userJson?.email || '').trim();
+    }
+
+    const existing = await loadGoogleDriveConnectionRow(env);
+    if (existing?.migrationMissing) {
+      return redirectWith(returnTo, { drive: 'error', reason: 'migration_missing' });
+    }
+
+    const accessEnc = await encryptDriveToken(env, tokenJson.access_token);
+    const refreshEnc = tokenJson.refresh_token
+      ? await encryptDriveToken(env, tokenJson.refresh_token)
+      : (existing?.refresh_token_enc || '');
+    const expiresIso = new Date(Date.now() + Math.max(300, Number(tokenJson.expires_in || 3600)) * 1000).toISOString();
+    const nowIso = new Date().toISOString();
+
+    await supabaseFetch(env, '/rest/v1/google_drive_connections?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({
+        id: 'default',
+        email: email || existing?.email || '',
+        access_token_enc: accessEnc,
+        refresh_token_enc: refreshEnc,
+        expires_at: expiresIso,
+        scope: String(tokenJson.scope || ''),
+        updated_at: nowIso,
+      }),
+    });
+
+    return redirectWith(returnTo, { drive: 'connected' });
+  } catch {
+    return redirectWith(returnTo, { drive: 'error', reason: 'callback_failed' });
+  }
+}
+
+async function handleGoogleDriveDisconnect(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const row = await loadGoogleDriveConnectionRow(env);
+    if (row?.access_token_enc) {
+      const token = await decryptDriveToken(env, row.access_token_enc);
+      if (token) {
+        await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+        }).catch(() => {});
+      }
+    }
+    await supabaseFetch(env, '/rest/v1/google_drive_connections?id=eq.default', {
+      method: 'DELETE',
+      headers: { Prefer: 'return=minimal' },
+    }).catch(() => {});
+    return json({ ok: true });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-disconnect', error, 'Could not disconnect Google Drive.') }, 500);
+  }
+}
+
+async function handleGoogleDriveFindFolder(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return json({ error: 'Google Drive is not connected.', needsConnect: true }, 401);
+    }
+
+    const url = new URL(request.url);
+    const folderUrl = String(url.searchParams.get('url') || '').trim();
+    const nameQuery = String(url.searchParams.get('name') || '').trim();
+    const directId = parseGoogleDriveFolderId(folderUrl);
+
+    if (directId) {
+      const metaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(directId)}?fields=id,name,mimeType,modifiedTime,webViewLink,trashed&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+        { headers: { Authorization: `Bearer ${session.accessToken}` } },
+      );
+      if (metaRes.ok) {
+        const meta = await metaRes.json().catch(() => null);
+        if (meta?.id && !meta.trashed && meta.mimeType === 'application/vnd.google-apps.folder') {
+          return json({
+            ok: true,
+            matchedBy: 'url',
+            folders: [{
+              id: meta.id,
+              name: meta.name || '',
+              modifiedTime: meta.modifiedTime || '',
+              webViewLink: meta.webViewLink || '',
+            }],
+          });
+        }
+      }
+    }
+
+    const q = buildDriveFolderSearchQuery(nameQuery);
+    const searchUrl = new URL('https://www.googleapis.com/drive/v3/files');
+    searchUrl.searchParams.set('q', q);
+    searchUrl.searchParams.set('fields', 'files(id,name,modifiedTime,webViewLink)');
+    searchUrl.searchParams.set('orderBy', 'modifiedTime desc');
+    searchUrl.searchParams.set('pageSize', '20');
+    searchUrl.searchParams.set('supportsAllDrives', 'true');
+    searchUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+
+    const res = await fetch(searchUrl.toString(), {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return json({ error: data?.error?.message || 'Could not search Google Drive folders.' }, res.status);
+    }
+    const folders = Array.isArray(data.files) ? data.files : [];
+    return json({ ok: true, matchedBy: nameQuery ? 'name' : 'recent', folders });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-find-folder', error, 'Could not search Google Drive.') }, 500);
+  }
+}
+
+async function handleGoogleDriveListImages(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return json({ error: 'Google Drive is not connected.', needsConnect: true }, 401);
+    }
+
+    const url = new URL(request.url);
+    const folderId = parseGoogleDriveFolderId(url.searchParams.get('folderId'));
+    const pageToken = String(url.searchParams.get('pageToken') || '').trim();
+    if (!folderId) return json({ error: 'Invalid or missing folderId.' }, 400);
+
+    const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
+    listUrl.searchParams.set(
+      'q',
+      `'${folderId}' in parents and trashed = false and (mimeType contains 'image/')`,
+    );
+    listUrl.searchParams.set(
+      'fields',
+      'nextPageToken,files(id,name,mimeType,size,imageMediaMetadata(time,width,height))',
+    );
+    listUrl.searchParams.set('orderBy', 'name');
+    listUrl.searchParams.set('pageSize', '60');
+    listUrl.searchParams.set('supportsAllDrives', 'true');
+    listUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+    if (pageToken) listUrl.searchParams.set('pageToken', pageToken);
+
+    const res = await fetch(listUrl.toString(), {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return json({ error: data?.error?.message || 'Could not list Drive images.' }, res.status);
+    }
+
+    const files = (Array.isArray(data.files) ? data.files : []).map((f) => ({
+      id: String(f.id || ''),
+      name: String(f.name || ''),
+      mimeType: String(f.mimeType || 'image/jpeg'),
+      size: Number(f.size || 0),
+      time: String(f.imageMediaMetadata?.time || ''),
+      width: Number(f.imageMediaMetadata?.width || 0),
+      height: Number(f.imageMediaMetadata?.height || 0),
+    }));
+    return json({ ok: true, files, nextPageToken: data.nextPageToken || '' });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-list-images', error, 'Could not list Drive images.') }, 500);
+  }
+}
+
+async function handleGoogleDriveFileGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return json({ error: 'Google Drive is not connected.', needsConnect: true }, 401);
+    }
+
+    const url = new URL(request.url);
+    const fileId = parseGoogleDriveFolderId(url.searchParams.get('id'));
+    const variant = String(url.searchParams.get('variant') || 'thumb').trim().toLowerCase();
+    if (!fileId) return json({ error: 'Invalid file id.' }, 400);
+
+    if (variant === 'thumb' || variant === 'preview') {
+      const metaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=thumbnailLink,mimeType&supportsAllDrives=true`,
+        { headers: { Authorization: `Bearer ${session.accessToken}` } },
+      );
+      if (metaRes.ok) {
+        const meta = await metaRes.json().catch(() => ({}));
+        if (meta?.thumbnailLink) {
+          const sizeFlag = variant === 'preview' ? '=s1600' : '=s480';
+          const sizedUrl = String(meta.thumbnailLink).replace(/=s\d+.*$/, sizeFlag);
+          const thumbRes = await fetch(sizedUrl, {
+            headers: { Authorization: `Bearer ${session.accessToken}` },
+          });
+          if (thumbRes.ok) {
+            return new Response(thumbRes.body, {
+              status: 200,
+              headers: {
+                'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
+                'Cache-Control': 'private, max-age=3600',
+              },
+            });
+          }
+        }
+      }
+    }
+
+    const mediaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${session.accessToken}` } },
+    );
+    if (!mediaRes.ok) {
+      return json({ error: 'Could not read file from Google Drive.' }, mediaRes.status);
+    }
+    return new Response(mediaRes.body, {
+      status: 200,
+      headers: {
+        'Content-Type': mediaRes.headers.get('Content-Type') || 'image/jpeg',
+        'Cache-Control': 'private, max-age=3600',
+      },
+    });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-file', error, 'Could not fetch Drive file.') }, 500);
+  }
+}
+
 async function handleDeliveryWorkspaceStatus(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   const url = new URL(request.url);
@@ -8293,6 +8802,13 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/cull-session-update') return await handleCullSessionUpdate(request, env);
       if (request.method === 'GET' && url.pathname === '/api/cull-photo-image') return await handleCullPhotoImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/cull-cleanup') return await handleCullCleanup(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/google-drive-status') return await handleGoogleDriveStatus(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/google-drive-auth') return await handleGoogleDriveAuth(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/google-drive-callback') return await handleGoogleDriveCallback(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/google-drive-disconnect') return await handleGoogleDriveDisconnect(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/google-drive-find-folder') return await handleGoogleDriveFindFolder(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/google-drive-list-images') return await handleGoogleDriveListImages(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/google-drive-file') return await handleGoogleDriveFileGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-workspace-status') return await handleDeliveryWorkspaceStatus(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-workspace-cleanup') return await handleDeliveryWorkspaceCleanup(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
