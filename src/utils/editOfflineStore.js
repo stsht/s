@@ -249,3 +249,26 @@ export async function clearSessionMediaOffline(photos) {
     if (p?.proxyUrl) await cache.delete(p.proxyUrl).catch(() => {});
   }
 }
+
+export async function clearOfflineSession(sessionId, photos = null, { removeSnapshot = false } = {}) {
+  const cleanId = String(sessionId || '').trim();
+  if (!cleanId) return;
+  let targetPhotos = Array.isArray(photos) ? photos : null;
+  const existing = await loadOfflineSessionSnapshot(cleanId);
+  if (!targetPhotos && Array.isArray(existing?.photos)) {
+    targetPhotos = existing.photos;
+  }
+  if (targetPhotos?.length) {
+    await clearSessionMediaOffline(targetPhotos);
+  }
+  if (removeSnapshot) {
+    await runTx(STORE_SNAPSHOTS, 'readwrite', (store) => store.delete(cleanId));
+  } else if (existing) {
+    await runTx(STORE_SNAPSHOTS, 'readwrite', (store) => store.put({
+      ...existing,
+      savedOffline: false,
+      cachedCount: 0,
+      updatedAt: Date.now(),
+    }));
+  }
+}
