@@ -630,25 +630,6 @@ function PublicInvoiceDocument({ invoice }) {
 function GalleryLinks({ payload }) {
   const slug = useMemo(() => deliverySlug(), []);
   const delivery = payload?.delivery || {};
-
-  useEffect(() => {
-    if (!delivery?.id || !guestCode) {
-      setDriveGalleryPhotos([]);
-      return undefined;
-    }
-    let active = true;
-    fetch(
-      `/api/public-drive-gallery?deliveryId=${encodeURIComponent(delivery.id)}&guestCode=${encodeURIComponent(guestCode)}`,
-      { credentials: 'same-origin' },
-    )
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active || !data?.ok) return;
-        setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [delivery?.id, guestCode]);
   const invoiceRenderRef = useRef(null);
   const copyResetRef = useRef(null);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
@@ -2872,6 +2853,26 @@ function GuestGalleryView({ guestCode }) {
   }, [guestCode]);
 
   const delivery = payload?.delivery || {};
+
+  useEffect(() => {
+    if (!delivery?.id || !guestCode) {
+      setDriveGalleryPhotos([]);
+      return undefined;
+    }
+    let active = true;
+    fetch(
+      `/api/public-drive-gallery?deliveryId=${encodeURIComponent(delivery.id)}&guestCode=${encodeURIComponent(guestCode)}`,
+      { credentials: 'same-origin' },
+    )
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [delivery?.id, guestCode]);
+
   const folderLabel = String(delivery.folderName || '').trim();
   const displayClientName = formatDeliveryGreetingName(delivery.clientName);
   const titleText = folderLabel || (displayClientName ? `${displayClientName}'s Gallery` : 'Photo Gallery');
