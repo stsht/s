@@ -1858,3 +1858,186 @@ html, body, #root {
   line-height: 1.35;
   color: rgba(255, 255, 255, 0.45);
 }
+
+/* Google Drive Import & Batch Rename modal in /edit */
+.edit-drive-modal {
+  width: min(560px, 94vw);
+  max-height: 86vh;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 18px;
+  overflow: hidden;
+}
+.edit-drive-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.edit-drive-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.edit-drive-sub {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+.edit-drive-error {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-size: 0.82rem;
+}
+.edit-drive-body {
+  display: grid;
+  gap: 12px;
+  overflow: auto;
+  min-height: 0;
+}
+.edit-drive-empty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.edit-drive-empty p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.75);
+}
+.edit-drive-search {
+  display: flex;
+  gap: 8px;
+}
+.edit-drive-search input,
+.edit-drive-field input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f4f4f5;
+  font: inherit;
+  font-size: 0.84rem;
+}
+.edit-drive-loading {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 0.84rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+.edit-drive-folders {
+  display: grid;
+  gap: 6px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.edit-drive-folder-row {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: #f4f4f5;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.edit-drive-folder-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.edit-drive-folder-row small {
+  color: rgba(255, 255, 255, 0.6);
+  font-weight: 600;
+}
+.edit-drive-form {
+  display: grid;
+  gap: 10px;
+}
+.edit-drive-field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+.edit-drive-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: rgba(255, 255, 255, 0.86);
+  cursor: pointer;
+}
+.edit-drive-plan {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+.edit-drive-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 0.82rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+.edit-drive-samples {
+  display: grid;
+  gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  max-height: 160px;
+  overflow: auto;
+}
+.edit-drive-sample-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.edit-drive-sample-row .is-old {
+  color: rgba(255, 255, 255, 0.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edit-drive-sample-row .is-new {
+  color: #86efac;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edit-drive-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+.edit-drive-result {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.1);
+  font-size: 0.84rem;
+}

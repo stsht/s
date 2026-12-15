@@ -40,6 +40,7 @@ import {
 import {
   applyPendingOpsToPhotos,
   cacheSessionMediaOffline,
+  clearOfflineSession,
   enqueuePendingPhotoEdit,
   getAllPendingPhotoEdits,
   listOfflineSavedSessionIds,
@@ -51,6 +52,7 @@ import {
 } from '../../utils/editOfflineStore.js';
 import { LrSlider } from './LrSlider.jsx';
 import { ToneCurveEditor } from './ToneCurveEditor.jsx';
+import { EditDriveModal } from './EditDriveModal.jsx';
 
 const EXPORT_CHUNK_SIZE = 50;
 
@@ -135,6 +137,9 @@ function mapCloudPhotoToState(row) {
     flag: row.status === 'picked' || row.status === 'rejected' ? row.status : 'unflagged',
     rating: Number.isFinite(Number(row.rating)) ? Number(row.rating) : 0,
     settings: cloneEditSettings(row.edit_settings),
+    driveFileId: row.driveFileId || null,
+    driveFolderId: row.driveFolderId || null,
+    capturedAt: row.captured_at || null,
     isCloud: true,
   };
 }
@@ -254,6 +259,7 @@ export function EditPage() {
   const [galleryHighlights, setGalleryHighlights] = useState([]);
   const [galleryMenuOpen, setGalleryMenuOpen] = useState(false);
   const [confirmShuffleHero, setConfirmShuffleHero] = useState(false);
+  const [driveModalMode, setDriveModalMode] = useState(null); // null | 'import' | 'rename'
   const [galleryUploading, setGalleryUploading] = useState(null); // { role, done, total }
   const galleryMenuRef = useRef(null);
   const [relinkVersion, setRelinkVersion] = useState(0);
@@ -669,6 +675,12 @@ export function EditPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const deletedTitle = deleteTarget.title || 'session';
+      clearOfflineSession(deleteTarget.id, null, { removeSnapshot: true }).catch(() => {});
+      setOfflineSavedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(String(deleteTarget.id));
+        return next;
+      });
       setDeleteTarget(null);
       notifyDbRefresh('edit-delete');
       await loadSessionsList();
@@ -837,6 +849,24 @@ export function EditPage() {
     const list = photosRef.current;
     if (!session?.id || !list.length || offlineCacheProgress) return;
     setError('');
+    if (offlineSavedIds.has(String(session.id))) {
+      const confirmed = window.confirm(
+        `Remove cached offline WebP previews (${list.length} photos) for "${session.title || 'this event'}" from this device?`,
+      );
+      if (!confirmed) return;
+      try {
+        await clearOfflineSession(session.id, list);
+        setOfflineSavedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(String(session.id));
+          return next;
+        });
+        showToast('Removed local offline WebP cache for this event');
+      } catch (err) {
+        setError(err?.message || 'Could not clear offline cache.');
+      }
+      return;
+    }
     setOfflineCacheProgress({ done: 0, total: list.length * 2 });
     try {
       const res = await cacheSessionMediaOffline(list, ({ done, total }) => {
@@ -853,7 +883,7 @@ export function EditPage() {
     } finally {
       setOfflineCacheProgress(null);
     }
-  }, [offlineCacheProgress, showToast]);
+  }, [offlineCacheProgress, offlineSavedIds, showToast]);
 
   // Cloud persistence helpers (with automatic IndexedDB offline queue fallback)
   const persistSinglePhotoCloud = useCallback(async (photoId, payload) => {
@@ -2081,12 +2111,17 @@ export function EditPage() {
     return photos;
   }, [exportScope, photos, activePhoto, selectedIds]);
 
+  const driveLinkedCount = useMemo(
+    () => photos.reduce((acc, p) => acc + (p?.driveFileId ? 1 : 0), 0),
+    [photos],
+  );
+
   const missingLocalOriginals = useMemo(() => {
     void relinkVersion;
     if (exportFormat !== 'jpeg') return [];
     const missing = [];
     for (const p of exportTargetPhotos) {
-      if (!findLinkedLocalFile(p)) missing.push(p);
+      if (!findLinkedLocalFile(p) && !p?.driveFileId) missing.push(p);
     }
     return missing;
   }, [exportFormat, exportTargetPhotos, findLinkedLocalFile, relinkVersion]);
@@ -2094,10 +2129,18 @@ export function EditPage() {
   const resolveSourceBlobForExport = async (item, format) => {
     const localFile = findLinkedLocalFile(item);
     if (format === 'jpeg') {
-      if (!localFile) {
-        throw new Error(`Original file "${item.name}" is not linked. Please relink your original folder first.`);
+      if (localFile) return localFile;
+      if (item?.driveFileId && item?.cloudId) {
+        const res = await fetch(
+          `/api/cull-photo-image?id=${encodeURIComponent(item.cloudId)}&variant=full`,
+          { credentials: 'include' },
+        );
+        if (!res.ok) {
+          throw new Error(`Could not fetch original JPEG from Google Drive for "${item.name}" (HTTP ${res.status}).`);
+        }
+        return res.blob();
       }
-      return localFile;
+      throw new Error(`Original file "${item.name}" is not linked. Please relink your original folder first.`);
     }
     if (localFile) return localFile;
     if (!item.proxyUrl) throw new Error(`Cloud preview unavailable for "${item.name}".`);
@@ -2828,7 +2871,25 @@ export function EditPage() {
           </div>
         ) : null}
 
-        {toast ? <div className="edit-toast">{toast}</div> : null}
+        {driveModalMode && activeSession ? (
+        <EditDriveModal
+          mode={driveModalMode}
+          session={activeSession}
+          driveLinkedCount={driveLinkedCount}
+          onClose={() => setDriveModalMode(null)}
+          onImported={(data, folder) => {
+            showToast(
+              `Imported ${data.importedCount} photos from Drive "${folder?.name || 'folder'}"${data.skippedCount ? ` (${data.skippedCount} skipped)` : ''}`,
+            );
+            openCloudSession(activeSession);
+          }}
+          onRenamed={(data) => {
+            showToast(`Drive batch rename: ${data.renamed} renamed, ${data.movedRejected} moved to _Rejected/`);
+            openCloudSession(activeSession);
+          }}
+        />
+      ) : null}
+      {toast ? <div className="edit-toast">{toast}</div> : null}
       </div>
     );
   }
@@ -2898,13 +2959,33 @@ export function EditPage() {
             </button>
           ) : (
             <>
+              {activeSession && (
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-ghost"
+                  onClick={() => setDriveModalMode('import')}
+                  title="Import JPEG Fine previews & EXIF from Google Drive FULL RAW folder"
+                >
+                  ☁ Drive
+                </button>
+              )}
+              {activeSession && driveLinkedCount > 0 && (
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-ghost"
+                  onClick={() => setDriveModalMode('rename')}
+                  title="Batch rename files in-place in Google Drive ordered by EXIF DateTimeOriginal"
+                >
+                  Rename Drive
+                </button>
+              )}
               {activeSession && photos.length > 0 && (
                 <button
                   type="button"
                   className={`edit-btn edit-btn-ghost${offlineSavedIds.has(String(activeSession.id)) ? ' is-offline-ready' : ''}`}
                   onClick={handleSaveEventOffline}
                   disabled={Boolean(offlineCacheProgress)}
-                  title="Cache WebP previews locally on this device for offline editing"
+                  title={offlineSavedIds.has(String(activeSession.id)) ? "Click to remove local offline WebP cache for this event" : "Cache WebP previews locally on this device for offline editing"}
                 >
                   {offlineCacheProgress
                     ? `Caching ${offlineCacheProgress.done}/${offlineCacheProgress.total}`

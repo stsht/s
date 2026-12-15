@@ -177,6 +177,7 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
       const qs = new URLSearchParams();
       if (customUrl) qs.set('url', customUrl);
       if (customQuery) qs.set('name', customQuery);
+      qs.set('rootFolder', '@starshots.id');
       const res = await fetch(`/api/google-drive-find-folder?${qs.toString()}`, {
         credentials: 'same-origin',
       });
