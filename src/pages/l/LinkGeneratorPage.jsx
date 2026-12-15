@@ -13,7 +13,9 @@ import {
   normalizeLinkUrl,
   normalizeInvoiceTitleValue,
   folderCodeFromEventDate,
+  eventDateFromFolderName,
   resolveAutoEventDate,
+  syncFolderNameWithEventDate,
   hasInvalidFolderDate,
 } from './linkHelpers.js';
 import {
@@ -325,7 +327,13 @@ export function LinkGeneratorPage() {
   }
 
   function handleFolderNameChange(event) {
-    setFolderName(event.target.value);
+    const nextFolder = event.target.value;
+    setFolderName(nextFolder);
+    const parsedDate = eventDateFromFolderName(nextFolder);
+    if (parsedDate) {
+      dateSourceRef.current = 'folder';
+      setEventDateHandoff(parsedDate);
+    }
     markDirty();
   }
 
@@ -629,7 +637,12 @@ export function LinkGeneratorPage() {
         <label>
           Event Date
           <DateTimeField value={eventDateHandoff} onChange={(value) => {
-            dateSourceRef.current = 'manual'; setEventDateHandoff(value); markDirty();
+            dateSourceRef.current = 'manual';
+            setEventDateHandoff(value);
+            if (value) {
+              setFolderName((prev) => syncFolderNameWithEventDate(prev, value));
+            }
+            markDirty();
           }} ariaLabel="Event date" />
         </label>
       </div>
