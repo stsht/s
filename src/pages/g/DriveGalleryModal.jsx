@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { buildZipArchive } from '../../utils/cullMedia.js';
 import { chunkGalleryDownloadParts } from '../../utils/googleDrive.js';
@@ -29,6 +29,22 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+function getColumnCount(width, density) {
+  if (width <= 560) {
+    if (density === 's') return 3;
+    if (density === 'l') return 1;
+    return 2;
+  }
+  if (width <= 1024) {
+    if (density === 's') return 4;
+    if (density === 'l') return 2;
+    return 3;
+  }
+  if (density === 's') return 6;
+  if (density === 'l') return 3;
+  return 4;
+}
+
 export function DriveGalleryModal({
   open,
   onClose,
@@ -36,13 +52,19 @@ export function DriveGalleryModal({
   folderLabel = 'StarShots Gallery',
 }) {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [viewMode, setViewMode] = useState('square'); // 'square' | 'natural'
+  const [gridDensity, setGridDensity] = useState('m'); // 's' | 'm' | 'l'
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1200));
   const [lightboxIdx, setLightboxIdx] = useState(-1);
+  const [slideDir, setSlideDir] = useState('none'); // 'none' | 'next' | 'prev'
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [activeReadyUrl, setActiveReadyUrl] = useState('');
   const [partsOpen, setPartsOpen] = useState(false);
   const [zipState, setZipState] = useState(null); // { label, done, total } | null
   const [zipError, setZipError] = useState('');
   const cancelRef = useRef(false);
   const preloadedRef = useRef(new Map());
-  const touchStartXRef = useRef(null);
+  const touchStartRef = useRef(null);
 
   const downloadParts = useMemo(() => chunkGalleryDownloadParts(photos, 80, 350 * 1024 * 1024), [photos]);
   const selectedPhotos = useMemo(
@@ -50,29 +72,67 @@ export function DriveGalleryModal({
     [photos, selectedIds],
   );
   const activeLightboxPhoto = lightboxIdx >= 0 && lightboxIdx < photos.length ? photos[lightboxIdx] : null;
+  const colCount = useMemo(() => getColumnCount(viewportWidth, gridDensity), [viewportWidth, gridDensity]);
+
+  const naturalColumns = useMemo(() => {
+    if (viewMode !== 'natural') return [];
+    const cols = Array.from({ length: colCount }, () => []);
+    photos.forEach((photo, idx) => {
+      cols[idx % colCount].push({ photo, idx });
+    });
+    return cols;
+  }, [photos, viewMode, colCount]);
 
   useEffect(() => {
-    if (!open || lightboxIdx < 0 || !photos.length) return;
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const navigateLightbox = useCallback((nextIndex, dir) => {
+    setLightboxIdx((prev) => {
+      if (nextIndex < 0 || nextIndex >= photos.length || nextIndex === prev) return prev;
+      setSlideDir(dir || (nextIndex > prev ? 'next' : 'prev'));
+      setDragOffsetX(0);
+      return nextIndex;
+    });
+  }, [photos.length]);
+
+  const activePreviewUrl = activeLightboxPhoto?.previewUrl || '';
+  const isActivePreviewReady = Boolean(
+    activePreviewUrl
+    && (activeReadyUrl === activePreviewUrl || preloadedRef.current.get(activePreviewUrl)?.complete),
+  );
+
+  // Active-first preloading: wait until the active photo finishes loading before preloading neighbors
+  useEffect(() => {
+    if (!open || lightboxIdx < 0 || !photos.length || !isActivePreviewReady) return undefined;
     const cache = preloadedRef.current;
     const offsets = [1, 2, -1, 3, 4, 5, -2];
-    for (const offset of offsets) {
-      const target = photos[lightboxIdx + offset];
-      const url = target?.previewUrl;
-      if (!url || cache.has(url)) continue;
-      if (cache.size >= 120) {
-        const oldestKey = cache.keys().next().value;
-        if (oldestKey) cache.delete(oldestKey);
+    const timer = setTimeout(() => {
+      for (const offset of offsets) {
+        const target = photos[lightboxIdx + offset];
+        const url = target?.previewUrl;
+        if (!url || cache.has(url)) continue;
+        if (cache.size >= 120) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey) cache.delete(oldestKey);
+        }
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+        cache.set(url, img);
       }
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      cache.set(url, img);
-    }
-  }, [open, lightboxIdx, photos]);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [open, lightboxIdx, photos, isActivePreviewReady]);
 
   useEffect(() => {
     if (!open) {
       setLightboxIdx(-1);
+      setSlideDir('none');
+      setDragOffsetX(0);
       setPartsOpen(false);
       setZipError('');
       return undefined;
@@ -90,18 +150,19 @@ export function DriveGalleryModal({
       if (e.key === 'Escape') {
         if (lightboxIdx >= 0) {
           setLightboxIdx(-1);
+          setSlideDir('none');
         } else if (!zipState) {
           onClose?.();
         }
       } else if (lightboxIdx >= 0 && e.key === 'ArrowLeft') {
-        setLightboxIdx((i) => (i > 0 ? i - 1 : i));
+        navigateLightbox(Math.max(0, lightboxIdx - 1), 'prev');
       } else if (lightboxIdx >= 0 && e.key === 'ArrowRight') {
-        setLightboxIdx((i) => (i < photos.length - 1 ? i + 1 : i));
+        navigateLightbox(Math.min(photos.length - 1, lightboxIdx + 1), 'next');
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, lightboxIdx, photos.length, zipState, onClose]);
+  }, [open, lightboxIdx, photos.length, zipState, onClose, navigateLightbox]);
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -177,6 +238,56 @@ export function DriveGalleryModal({
     }
   }
 
+  function renderPhotoCard(photo, idx) {
+    const isSelected = selectedIds.has(photo.id);
+    const cardRatio = viewMode === 'natural' && photo.width > 0 && photo.height > 0
+      ? { aspectRatio: `${photo.width} / ${photo.height}` }
+      : undefined;
+    return (
+      <div
+        key={photo.id}
+        className={`pg-drive-card pg-drive-card--${viewMode}${isSelected ? ' is-selected' : ''}`}
+        style={cardRatio}
+      >
+        <button
+          type="button"
+          className="pg-drive-thumb-btn"
+          onClick={() => {
+            setSlideDir('none');
+            setDragOffsetX(0);
+            setLightboxIdx(idx);
+          }}
+          aria-label={`View ${photo.name}`}
+        >
+          <img
+            src={photo.thumbUrl}
+            alt={photo.name}
+            loading="lazy"
+            decoding="async"
+          />
+        </button>
+        <button
+          type="button"
+          className={`pg-drive-check${isSelected ? ' is-checked' : ''}`}
+          onClick={() => toggleSelect(photo.id)}
+          aria-label={isSelected ? `Deselect ${photo.name}` : `Select ${photo.name}`}
+        >
+          {isSelected ? '✓' : ''}
+        </button>
+        <a
+          className="pg-drive-dl-icon"
+          href={photo.downloadUrl}
+          download={photo.name}
+          aria-label={`Download ${photo.name}`}
+          title="Download original photo"
+          onClick={(e) => e.stopPropagation()}
+        >
+          ↓
+        </a>
+      </div>
+    );
+  }
+
   const safeBase = sanitizeZipFilename(folderLabel);
 
   return createPortal(
@@ -197,20 +308,64 @@ export function DriveGalleryModal({
           </div>
           <div className="pg-drive-actions">
             {photos.length > 0 && (
-              <button
-                type="button"
-                className="pg-drive-btn pg-drive-btn--ghost"
-                disabled={Boolean(zipState)}
-                onClick={() => {
-                  if (selectedIds.size === photos.length) {
-                    setSelectedIds(new Set());
-                  } else {
-                    setSelectedIds(new Set(photos.map((p) => p.id)));
-                  }
-                }}
-              >
-                {selectedIds.size === photos.length ? 'Deselect All' : 'Select All'}
-              </button>
+              <>
+                <div className="pg-drive-seg" role="group" aria-label="Thumbnail crop style">
+                  <button
+                    type="button"
+                    className={viewMode === 'square' ? 'is-active' : ''}
+                    onClick={() => setViewMode('square')}
+                  >
+                    Square
+                  </button>
+                  <button
+                    type="button"
+                    className={viewMode === 'natural' ? 'is-active' : ''}
+                    onClick={() => setViewMode('natural')}
+                  >
+                    Natural
+                  </button>
+                </div>
+                <div className="pg-drive-seg" role="group" aria-label="Grid size">
+                  <button
+                    type="button"
+                    className={gridDensity === 's' ? 'is-active' : ''}
+                    onClick={() => setGridDensity('s')}
+                    title="Compact grid"
+                  >
+                    S
+                  </button>
+                  <button
+                    type="button"
+                    className={gridDensity === 'm' ? 'is-active' : ''}
+                    onClick={() => setGridDensity('m')}
+                    title="Standard grid"
+                  >
+                    M
+                  </button>
+                  <button
+                    type="button"
+                    className={gridDensity === 'l' ? 'is-active' : ''}
+                    onClick={() => setGridDensity('l')}
+                    title="Large grid"
+                  >
+                    L
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="pg-drive-btn pg-drive-btn--ghost"
+                  disabled={Boolean(zipState)}
+                  onClick={() => {
+                    if (selectedIds.size === photos.length) {
+                      setSelectedIds(new Set());
+                    } else {
+                      setSelectedIds(new Set(photos.map((p) => p.id)));
+                    }
+                  }}
+                >
+                  {selectedIds.size === photos.length ? 'Deselect All' : 'Select All'}
+                </button>
+              </>
             )}
             {selectedIds.size > 0 ? (
               <>
@@ -316,53 +471,22 @@ export function DriveGalleryModal({
         {zipError && <div className="pg-drive-error">{zipError}</div>}
 
         <div className="pg-drive-grid-scroll">
-          <div className="pg-drive-grid">
-            {photos.map((photo, idx) => {
-              const isSelected = selectedIds.has(photo.id);
-              const cardRatio = photo.width > 0 && photo.height > 0
-                ? { aspectRatio: `${photo.width} / ${photo.height}` }
-                : undefined;
-              return (
-                <div
-                  key={photo.id}
-                  className={`pg-drive-card${isSelected ? ' is-selected' : ''}`}
-                  style={cardRatio}
-                >
-                  <button
-                    type="button"
-                    className="pg-drive-thumb-btn"
-                    onClick={() => setLightboxIdx(idx)}
-                    aria-label={`View ${photo.name}`}
-                  >
-                    <img
-                      src={photo.thumbUrl}
-                      alt={photo.name}
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    className={`pg-drive-check${isSelected ? ' is-checked' : ''}`}
-                    onClick={() => toggleSelect(photo.id)}
-                    aria-label={isSelected ? `Deselect ${photo.name}` : `Select ${photo.name}`}
-                  >
-                    {isSelected ? '✓' : ''}
-                  </button>
-                  <a
-                    className="pg-drive-dl-icon"
-                    href={photo.downloadUrl}
-                    download={photo.name}
-                    aria-label={`Download ${photo.name}`}
-                    title="Download original photo"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    ↓
-                  </a>
+          {viewMode === 'square' ? (
+            <div
+              className="pg-drive-grid pg-drive-grid--square"
+              style={{ '--pg-cols': colCount }}
+            >
+              {photos.map((photo, idx) => renderPhotoCard(photo, idx))}
+            </div>
+          ) : (
+            <div className="pg-drive-masonry">
+              {naturalColumns.map((col, colIdx) => (
+                <div key={colIdx} className="pg-drive-masonry-col">
+                  {col.map(({ photo, idx }) => renderPhotoCard(photo, idx))}
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -370,7 +494,10 @@ export function DriveGalleryModal({
         <div
           className="pg-drive-lightbox"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setLightboxIdx(-1);
+            if (e.target === e.currentTarget) {
+              setLightboxIdx(-1);
+              setSlideDir('none');
+            }
           }}
         >
           <div className="pg-drive-lb-top">
@@ -395,7 +522,10 @@ export function DriveGalleryModal({
               <button
                 type="button"
                 className="pg-drive-close"
-                onClick={() => setLightboxIdx(-1)}
+                onClick={() => {
+                  setLightboxIdx(-1);
+                  setSlideDir('none');
+                }}
                 aria-label="Close photo"
               >
                 ×
@@ -405,18 +535,33 @@ export function DriveGalleryModal({
           <div
             className="pg-drive-lb-stage"
             onTouchStart={(e) => {
-              touchStartXRef.current = e.touches?.[0]?.clientX ?? null;
+              const t = e.touches?.[0];
+              touchStartRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+              setDragOffsetX(0);
+            }}
+            onTouchMove={(e) => {
+              const start = touchStartRef.current;
+              const t = e.touches?.[0];
+              if (!start || !t) return;
+              const dx = t.clientX - start.x;
+              const dy = t.clientY - start.y;
+              if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+                setDragOffsetX(Math.max(-140, Math.min(140, dx)));
+              }
             }}
             onTouchEnd={(e) => {
-              const startX = touchStartXRef.current;
-              touchStartXRef.current = null;
-              const endX = e.changedTouches?.[0]?.clientX;
-              if (startX == null || endX == null) return;
-              const dx = endX - startX;
+              const start = touchStartRef.current;
+              touchStartRef.current = null;
+              const t = e.changedTouches?.[0];
+              setDragOffsetX(0);
+              if (!start || !t) return;
+              const dx = t.clientX - start.x;
+              const dy = t.clientY - start.y;
+              if (Math.abs(dx) <= Math.abs(dy)) return;
               if (dx <= -48 && lightboxIdx < photos.length - 1) {
-                setLightboxIdx((i) => Math.min(photos.length - 1, i + 1));
+                navigateLightbox(lightboxIdx + 1, 'next');
               } else if (dx >= 48 && lightboxIdx > 0) {
-                setLightboxIdx((i) => Math.max(0, i - 1));
+                navigateLightbox(lightboxIdx - 1, 'prev');
               }
             }}
           >
@@ -424,22 +569,45 @@ export function DriveGalleryModal({
               <button
                 type="button"
                 className="pg-drive-lb-nav is-prev"
-                onClick={() => setLightboxIdx((i) => Math.max(0, i - 1))}
+                onClick={() => navigateLightbox(lightboxIdx - 1, 'prev')}
                 aria-label="Previous photo"
               >
                 ‹
               </button>
             )}
-            <img
-              src={activeLightboxPhoto.previewUrl}
-              alt={activeLightboxPhoto.name}
-              decoding="async"
-            />
+            <div
+              key={activeLightboxPhoto.id}
+              className={`pg-drive-lb-frame${slideDir === 'next' ? ' is-slide-next' : (slideDir === 'prev' ? ' is-slide-prev' : '')}`}
+              style={dragOffsetX ? { transform: `translate3d(${dragOffsetX}px, 0, 0)`, transition: 'none' } : undefined}
+            >
+              {activeLightboxPhoto.thumbUrl && !isActivePreviewReady && (
+                <img
+                  className="pg-drive-lb-img pg-drive-lb-img--thumb"
+                  src={activeLightboxPhoto.thumbUrl}
+                  alt=""
+                  aria-hidden="true"
+                />
+              )}
+              <img
+                className={`pg-drive-lb-img pg-drive-lb-img--hd${isActivePreviewReady ? ' is-ready' : ''}`}
+                src={activeLightboxPhoto.previewUrl}
+                alt={activeLightboxPhoto.name}
+                fetchPriority="high"
+                decoding="async"
+                onLoad={(e) => {
+                  const url = activeLightboxPhoto.previewUrl;
+                  if (url) {
+                    preloadedRef.current.set(url, e.currentTarget);
+                    setActiveReadyUrl(url);
+                  }
+                }}
+              />
+            </div>
             {lightboxIdx < photos.length - 1 && (
               <button
                 type="button"
                 className="pg-drive-lb-nav is-next"
-                onClick={() => setLightboxIdx((i) => Math.min(photos.length - 1, i + 1))}
+                onClick={() => navigateLightbox(lightboxIdx + 1, 'next')}
                 aria-label="Next photo"
               >
                 ›
