@@ -141,3 +141,43 @@ test('normalizeHeroHighlights unifies legacy cover + peeks into one list capped 
   assert.equal(hero.length, MAX_HERO_HIGHLIGHTS);
   assert.deepEqual(hero.map((h) => h.id), ['c1', 'p1', 'p2', 'p3', 'p4', 'p5']);
 });
+
+test('pickEditShuffleCandidates stays strictly inside [P] even when fewer than 6 picked exist', () => {
+  const photos = [
+    { id: 'p1', flag: 'picked', rating: 3 },
+    { id: 'p2', flag: 'picked', rating: 2 },
+    { id: 'p3', flag: 'picked', rating: 5 },
+    { id: 'r1', flag: 'unflagged', rating: 5 },
+    { id: 'r2', flag: 'unflagged', rating: 3 },
+    { id: 'r3', flag: 'unflagged', rating: 2 },
+  ];
+  const res = pickEditShuffleCandidates(photos, 6, () => 0.4);
+  assert.equal(res.source, 'picked');
+  assert.equal(res.batch.length, 3);
+  assert.deepEqual(res.batch.map((p) => p.id).sort(), ['p1', 'p2', 'p3']);
+});
+
+test('pickEditShuffleCandidates builds a balanced storytelling mix from stars when [P] is empty', () => {
+  const photos = [
+    { id: 's1a', flag: 'unflagged', rating: 1 },
+    { id: 's1b', flag: 'unflagged', rating: 1 },
+    { id: 's1c', flag: 'unflagged', rating: 1 },
+    { id: 's2a', flag: 'unflagged', rating: 2 },
+    { id: 's2b', flag: 'unflagged', rating: 2 },
+    { id: 's3a', flag: 'unflagged', rating: 3 },
+    { id: 's3b', flag: 'unflagged', rating: 3 },
+    { id: 's4a', flag: 'unflagged', rating: 4 },
+    { id: 's4b', flag: 'unflagged', rating: 4 },
+    { id: 's5a', flag: 'unflagged', rating: 5 },
+    { id: 's5b', flag: 'unflagged', rating: 5 },
+    { id: 'rej', flag: 'rejected', rating: 5 },
+  ];
+  const res = pickEditShuffleCandidates(photos, 6, () => 0.5);
+  assert.equal(res.source, 'stars');
+  assert.equal(res.batch.length, 6);
+  assert.equal(res.batch.some((p) => p.id === 'rej'), false);
+  const countStar = (n) => res.batch.filter((p) => p.rating === n).length;
+  assert.equal(countStar(1), 1, 'caps decor (★1) at 1 when core stars exist');
+  assert.equal(countStar(4), 1, 'caps MC/entertainment (★4) at 1 when core stars exist');
+  assert.ok(countStar(3) >= 1 && countStar(2) >= 1 && countStar(5) >= 1, 'includes ★3, ★2, and ★5');
+});

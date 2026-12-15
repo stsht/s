@@ -16,6 +16,7 @@ import { DeliveryPasswordTools } from './DeliveryPasswordTools.jsx';
 import { DeliveryLinkEditor } from './DeliveryLinkEditor.jsx';
 import { DeliveryMessageBox } from './DeliveryMessageBox.jsx';
 import { DeliveryHighlightsSection } from './DeliveryHighlightsSection.jsx';
+import { DeliveryStorageSection } from './DeliveryStorageSection.jsx';
 import { DeliveryGuestShareSection } from './DeliveryGuestShareSection.jsx';
 import { DeliveryVaultSection } from './DeliveryVaultSection.jsx';
 import { DeliveryAccessLogs } from './DeliveryAccessLogs.jsx';
@@ -608,6 +609,7 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
                   }}
                 />
               ) : null}
+              <DeliveryStorageSection deliveryId={currentDelivery.id} />
             </>
           ) : null}
           <DeliveryMessageBox
