@@ -151,3 +151,22 @@ export function resolveAutoEventDate({ source, current, folder }) {
   if (source === 'auto') return { value: '', source: '' };
   return { value: current, source };
 }
+
+// Sync a folder name's leading YYMMDD prefix with an ISO YYYY-MM-DD event date:
+//   - Empty folderName + "2026-12-19" -> "261219 " (ready for typing the name)
+//   - "261215 Client" + "2026-12-19"  -> "261219 Client"
+//   - "Client" + "2026-12-19"         -> "261219 Client"
+//   - Invalid/empty eventDate         -> current folderName unchanged
+export function syncFolderNameWithEventDate(currentFolderName, eventDate) {
+  const code = folderCodeFromEventDate(eventDate);
+  const raw = String(currentFolderName || '');
+  if (!code) return raw;
+  const trimmedStart = raw.trimStart();
+  if (!trimmedStart) return `${code} `;
+  const prefixMatch = trimmedStart.match(/^(\d{6}|\d{8})(?:(\s+)(.*))?$/);
+  if (prefixMatch) {
+    const rest = prefixMatch[3] || '';
+    return rest ? `${code} ${rest}` : `${code} `;
+  }
+  return `${code} ${trimmedStart}`;
+}

@@ -1,6 +1,6 @@
 import { DateTimeField } from '../../../components/ui/index.js';
 import { SERVICE_LABELS } from './deliveryHelpers.js';
-import { normalizeFolderName } from '../../l/linkHelpers.js';
+import { eventDateFromFolderName, normalizeFolderName, syncFolderNameWithEventDate } from '../../l/linkHelpers.js';
 
 export function DeliveryLinkEditor({
   linkDraft,
@@ -31,11 +31,24 @@ export function DeliveryLinkEditor({
                   <input
                     type="text"
                     value={linkDraft.folderName || ''}
-                    onChange={(event) => setLinkDraft((draft) => ({ ...draft, folderName: event.target.value }))}
+                    onChange={(event) => {
+                      const nextFolder = event.target.value;
+                      const parsedDate = eventDateFromFolderName(nextFolder);
+                      setLinkDraft((draft) => ({
+                        ...draft,
+                        folderName: nextFolder,
+                        ...(parsedDate ? { eventDate: parsedDate } : {}),
+                      }));
+                    }}
                     onBlur={(event) => {
                       const next = normalizeFolderName(event.target.value);
-                      if (next !== (linkDraft.folderName || '')) {
-                        setLinkDraft((draft) => ({ ...draft, folderName: next }));
+                      const parsedDate = eventDateFromFolderName(next);
+                      if (next !== (linkDraft.folderName || '') || (parsedDate && parsedDate !== (linkDraft.eventDate || ''))) {
+                        setLinkDraft((draft) => ({
+                          ...draft,
+                          folderName: next,
+                          ...(parsedDate ? { eventDate: parsedDate } : {}),
+                        }));
                       }
                     }}
                     placeholder="e.g. 260524 Sahputra, Mr. ( Birthday )"
@@ -45,7 +58,13 @@ export function DeliveryLinkEditor({
                   <span>Event Date</span>
                   <DateTimeField
                     value={linkDraft.eventDate || ''}
-                    onChange={(value) => setLinkDraft((draft) => ({ ...draft, eventDate: value }))}
+                    onChange={(value) => setLinkDraft((draft) => ({
+                      ...draft,
+                      eventDate: value,
+                      folderName: value
+                        ? syncFolderNameWithEventDate(draft.folderName, value)
+                        : draft.folderName,
+                    }))}
                     ariaLabel="Event date"
                   />
                 </label>
