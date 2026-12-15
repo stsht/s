@@ -1923,3 +1923,166 @@
     font-size:1.2rem;
   }
 }
+
+/* Google Drive Picker Modal */
+.dd-drive-overlay{
+  position:fixed;
+  inset:0;
+  z-index:10020;
+  display:grid;
+  place-items:center;
+  padding:16px;
+  background:rgba(10,12,16,.68);
+  backdrop-filter:blur(6px);
+}
+.dd-drive-modal{
+  width:min(640px,100%);
+  max-height:86vh;
+  display:grid;
+  grid-template-rows:auto auto minmax(0,1fr);
+  gap:12px;
+  padding:18px;
+  border-radius:18px;
+  border:1px solid var(--line);
+  background:var(--card,#ffffff);
+  color:var(--ink);
+  box-shadow:0 24px 60px rgba(0,0,0,.32);
+  overflow:hidden;
+}
+.dd-drive-head{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:12px;
+}
+.dd-drive-head h3{
+  margin:0;
+  font-size:1rem;
+  font-weight:700;
+}
+.dd-drive-empty{
+  display:grid;
+  justify-items:start;
+  gap:12px;
+  padding:16px;
+  border-radius:12px;
+  border:1px solid var(--line);
+  font-size:0.84rem;
+  line-height:1.45;
+}
+.dd-drive-empty p{margin:0;color:var(--muted);}
+.dd-drive-connect-btn{
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:36px;
+  padding:0 16px;
+  border:0;
+  border-radius:10px;
+  background:var(--ink);
+  color:var(--card,#ffffff);
+  font:inherit;
+  font-size:0.8rem;
+  font-weight:650;
+  text-decoration:none;
+  cursor:pointer;
+}
+.dd-drive-connect-btn:disabled{opacity:.45;cursor:default;}
+.dd-drive-search{
+  display:flex;
+  gap:8px;
+}
+.dd-drive-search input{
+  flex:1;
+  min-width:0;
+  height:34px;
+  padding:0 10px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:transparent;
+  color:var(--ink);
+  font:inherit;
+  font-size:0.82rem;
+}
+.dd-drive-folders{
+  display:grid;
+  gap:6px;
+  overflow:auto;
+  max-height:50vh;
+}
+.dd-drive-folder-row{
+  appearance:none;
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:10px 12px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:transparent;
+  color:var(--ink);
+  font:inherit;
+  font-size:0.82rem;
+  font-weight:600;
+  text-align:left;
+  cursor:pointer;
+}
+.dd-drive-folder-row:hover{background:rgba(15,23,42,.04);}
+.dd-drive-folder-row small{color:var(--muted);font-weight:600;}
+.dd-drive-folder-bar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  font-size:0.8rem;
+}
+.dd-drive-folder-bar span{color:var(--muted);font-weight:600;}
+.dd-drive-grid{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  overflow:auto;
+  max-height:46vh;
+}
+.dd-drive-item{
+  position:relative;
+  aspect-ratio:1/1;
+  padding:0;
+  border:2px solid transparent;
+  border-radius:10px;
+  overflow:hidden;
+  background:rgba(15,23,42,.08);
+  cursor:pointer;
+}
+.dd-drive-item.is-selected{
+  border-color:#2563eb;
+}
+.dd-drive-item img{
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  display:block;
+}
+.dd-drive-badge{
+  position:absolute;
+  top:6px;
+  right:6px;
+  width:22px;
+  height:22px;
+  border-radius:999px;
+  background:#2563eb;
+  color:#ffffff;
+  font-size:0.72rem;
+  font-weight:700;
+  display:grid;
+  place-items:center;
+}
+.dd-drive-footer{
+  display:flex;
+  justify-content:flex-end;
+  padding-top:6px;
+}
+@media (max-width:560px){
+  .dd-drive-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+}
