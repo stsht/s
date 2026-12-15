@@ -613,7 +613,11 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
                   }}
                 />
               ) : null}
-              <DeliveryStorageSection deliveryId={currentDelivery.id} />
+              <DeliveryStorageSection
+                deliveryId={currentDelivery.id}
+                folderName={folder}
+                onDriveSynced={() => onRepaired?.(currentDelivery)}
+              />
             </>
           ) : null}
           <DeliveryMessageBox

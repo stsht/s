@@ -4,6 +4,7 @@ import {
   buildDriveBatchRenamePlan,
   buildDriveExactFolderQuery,
   buildDriveFolderSearchQuery,
+  escapeDriveQueryLiteral,
   normalizeDriveReturnTo,
   parseExifDateTimeOriginal,
   parseGoogleDriveFolderId,
@@ -2334,6 +2335,15 @@ async function handleSave(request, env) {
   // display key — all link reads are by delivery_id, and public
   // routing resolves via deliveries.base_slug / short_code — so the
   // stored value is free to change without affecting any route.
+  let driveFolders = null;
+  if (isClientDelivery && folderName) {
+    try {
+      driveFolders = await ensureEventDriveFolders(env, request.url, folderName);
+    } catch (driveErr) {
+      console.warn('[deliveries-save] auto Drive folder sync skipped:', driveErr?.message || driveErr);
+    }
+  }
+
   const linkSlug = `${baseSlug}-${shortCode}`;
   const rows = cleanLinks.map((link) => ({
     delivery_id: delivery.id,
@@ -2343,6 +2353,20 @@ async function handleSave(request, env) {
     short_path: `/${shortCode}`,
     link_done: link.link_done
   }));
+  const hasGdLink = rows.some((r) => {
+    const s = String(r.service || '').toLowerCase();
+    return s === 'gd' || s === 'drive' || s === 'google drive';
+  });
+  if (!hasGdLink && driveFolders?.editedFolder?.webViewLink) {
+    rows.push({
+      delivery_id: delivery.id,
+      service: 'gd',
+      original_url: driveFolders.editedFolder.webViewLink,
+      slug: linkSlug,
+      short_path: `/${shortCode}`,
+      link_done: Boolean(body?.linkDone)
+    });
+  }
 
   if (rows.length) {
     try {
@@ -2437,6 +2461,7 @@ async function handleSave(request, env) {
     password,
     generatedText,
     savedLinks: rows.length,
+    ...(driveFolders ? { driveFolders } : {}),
     ...(eventColumnsMissing ? { migrationMissing: 'deliveries.event_key' } : {}),
     ...(sessionColumnMissing ? { sessionMigrationMissing: 'deliveries.session_id' } : {})
   });
@@ -7478,6 +7503,245 @@ async function handleCullImportDrive(request, env) {
   }
 }
 
+async function findExactDriveFolder(accessToken, folderName, parentId = '') {
+  const findUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  findUrl.searchParams.set('q', buildDriveExactFolderQuery(folderName, parentId));
+  findUrl.searchParams.set('fields', 'files(id,name,webViewLink)');
+  findUrl.searchParams.set('pageSize', '1');
+  findUrl.searchParams.set('supportsAllDrives', 'true');
+  findUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+  const findRes = await fetch(findUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!findRes.ok) return null;
+  const found = await findRes.json().catch(() => ({}));
+  const hit = Array.isArray(found?.files) ? found.files[0] : null;
+  return hit?.id ? { id: String(hit.id), name: String(hit.name || folderName), webViewLink: String(hit.webViewLink || '') } : null;
+}
+
+async function ensureDriveSubfolderInfo(accessToken, parentId, folderName) {
+  const existing = await findExactDriveFolder(accessToken, folderName, parentId);
+  if (existing) {
+    return { ...existing, created: false };
+  }
+  const createRes = await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,webViewLink', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: folderName,
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: [parentId],
+    }),
+  });
+  const created = await createRes.json().catch(() => ({}));
+  if (!createRes.ok || !created?.id) {
+    throw new Error(created?.error?.message || `Could not create ${folderName} folder in Google Drive.`);
+  }
+  return {
+    id: String(created.id),
+    name: String(created.name || folderName),
+    webViewLink: String(created.webViewLink || `https://drive.google.com/drive/folders/${created.id}`),
+    created: true,
+  };
+}
+
+async function ensureEventDriveFolders(env, requestUrl, folderName) {
+  const cleanName = String(folderName || '').trim();
+  if (!cleanName) return { connected: false, editedFolder: null, rawFolder: null };
+  const session = await getValidGoogleDriveSession(env, requestUrl);
+  if (!session.connected || !session.accessToken) {
+    return { connected: false, editedFolder: null, rawFolder: null };
+  }
+  const [stsRoot, rawRoot] = await Promise.all([
+    findExactDriveFolder(session.accessToken, '@starshots.id'),
+    findExactDriveFolder(session.accessToken, 'FULL RAW'),
+  ]);
+  const [editedFolder, rawFolder] = await Promise.all([
+    stsRoot?.id ? ensureDriveSubfolderInfo(session.accessToken, stsRoot.id, cleanName).catch(() => null) : Promise.resolve(null),
+    rawRoot?.id ? ensureDriveSubfolderInfo(session.accessToken, rawRoot.id, cleanName).catch(() => null) : Promise.resolve(null),
+  ]);
+  return {
+    connected: true,
+    stsRootFound: Boolean(stsRoot?.id),
+    rawRootFound: Boolean(rawRoot?.id),
+    editedFolder,
+    rawFolder,
+  };
+}
+
+async function handleGoogleDriveSyncFolders(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body?.deliveryId || '').trim();
+    let folderName = String(body?.folderName || '').trim();
+    let delivery = null;
+    if (deliveryId) {
+      delivery = await getDeliveryById(env, deliveryId);
+      if (!folderName && delivery?.folder_name) {
+        folderName = String(delivery.folder_name).trim();
+      }
+    }
+    if (!folderName) {
+      return json({ error: 'Missing folderName.' }, 400);
+    }
+
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return json({ error: 'Google Drive is not connected.', needsConnect: true }, 401);
+    }
+
+    const result = await ensureEventDriveFolders(env, request.url, folderName);
+    let linkedDriveUrl = '';
+
+    if (delivery?.id && result.editedFolder?.webViewLink) {
+      const existingLinks = await getLinksByDeliveryId(env, delivery.id);
+      const hasGd = existingLinks.some((l) => {
+        const s = String(l?.service || '').toLowerCase();
+        return (s === 'gd' || s === 'drive' || s === 'google drive') && String(l?.original_url || '').trim();
+      });
+      if (!hasGd) {
+        const shortCode = explicitShortCode(delivery) || deliveryShortCode(delivery) || randomShortCode();
+        const baseSlug = String(delivery.base_slug || cleanSlug(folderName) || 'gallery').trim();
+        await supabaseFetch(env, '/rest/v1/delivery_links', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify([{
+            delivery_id: delivery.id,
+            service: 'gd',
+            original_url: result.editedFolder.webViewLink,
+            slug: `${baseSlug}-${shortCode}`,
+            short_path: `/${shortCode}`,
+            link_done: Boolean(delivery.delivery_done),
+          }]),
+        }).catch(() => {});
+        linkedDriveUrl = result.editedFolder.webViewLink;
+      }
+    }
+
+    return json({
+      ok: true,
+      folderName,
+      ...result,
+      linkedDriveUrl,
+    });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-sync-folders', error, 'Could not sync Google Drive folders.') }, 500);
+  }
+}
+
+async function handleGoogleDriveUploadPhoto(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const form = await request.formData();
+    const file = form.get('file');
+    const filename = String(form.get('filename') || (file && file.name) || 'photo.jpg').trim();
+    const folderName = String(form.get('folderName') || '').trim();
+    let folderId = parseGoogleDriveFolderId(form.get('folderId'));
+
+    if (!file || typeof file.arrayBuffer !== 'function') {
+      return json({ error: 'Missing image file.' }, 400);
+    }
+
+    const session = await getValidGoogleDriveSession(env, request.url);
+    if (!session.connected || !session.accessToken) {
+      return json({ error: 'Google Drive is not connected.', needsConnect: true }, 401);
+    }
+
+    if (!folderId) {
+      if (!folderName) return json({ error: 'Missing target folderName or folderId.' }, 400);
+      const stsRoot = await findExactDriveFolder(session.accessToken, '@starshots.id');
+      if (!stsRoot?.id) {
+        return json({ error: 'Root folder "@starshots.id" not found in Google Drive.' }, 404);
+      }
+      const ensured = await ensureDriveSubfolderInfo(session.accessToken, stsRoot.id, folderName);
+      folderId = ensured.id;
+    }
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const contentType = String(file.type || (filename.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg'));
+
+    // Check if file with same name already exists inside folderId -> overwrite in-place
+    const findUrl = new URL('https://www.googleapis.com/drive/v3/files');
+    findUrl.searchParams.set(
+      'q',
+      `'${folderId}' in parents and trashed = false and name = '${escapeDriveQueryLiteral(filename)}'`,
+    );
+    findUrl.searchParams.set('fields', 'files(id,name)');
+    findUrl.searchParams.set('pageSize', '1');
+    findUrl.searchParams.set('supportsAllDrives', 'true');
+    findUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+    const findRes = await fetch(findUrl.toString(), {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    const findData = findRes.ok ? await findRes.json().catch(() => ({})) : {};
+    const existingId = String(findData?.files?.[0]?.id || '').trim();
+
+    if (existingId) {
+      const patchRes = await fetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingId)}?uploadType=media&supportsAllDrives=true&fields=id,name`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            'Content-Type': contentType,
+          },
+          body: bytes,
+        },
+      );
+      const patched = await patchRes.json().catch(() => ({}));
+      if (!patchRes.ok || !patched?.id) {
+        return json({ error: patched?.error?.message || 'Could not update photo in Google Drive.' }, patchRes.status || 500);
+      }
+      return json({ ok: true, fileId: String(patched.id), name: String(patched.name || filename), folderId, updated: true });
+    }
+
+    const boundary = `ss_drive_${randomToken(12)}`;
+    const encoder = new TextEncoder();
+    const metaPart = encoder.encode(
+      `--${boundary}
+Content-Type: application/json; charset=UTF-8
+
+${JSON.stringify({
+        name: filename,
+        parents: [folderId],
+      })}
+--${boundary}
+Content-Type: ${contentType}
+
+`,
+    );
+    const endPart = encoder.encode(`
+--${boundary}--`);
+    const body = new Uint8Array(metaPart.length + bytes.length + endPart.length);
+    body.set(metaPart, 0);
+    body.set(bytes, metaPart.length);
+    body.set(endPart, metaPart.length + bytes.length);
+
+    const uploadRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body,
+      },
+    );
+    const uploaded = await uploadRes.json().catch(() => ({}));
+    if (!uploadRes.ok || !uploaded?.id) {
+      return json({ error: uploaded?.error?.message || 'Could not upload photo to Google Drive.' }, uploadRes.status || 500);
+    }
+    return json({ ok: true, fileId: String(uploaded.id), name: String(uploaded.name || filename), folderId, updated: false });
+  } catch (error) {
+    return json({ error: publicServerError('google-drive-upload-photo', error, 'Could not upload photo to Google Drive.') }, 500);
+  }
+}
+
 async function ensureDriveSubfolder(accessToken, parentId, folderName) {
   const findUrl = new URL('https://www.googleapis.com/drive/v3/files');
   findUrl.searchParams.set('q', buildDriveExactFolderQuery(folderName, parentId));
@@ -9411,6 +9675,8 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/google-drive-batch-rename') return await handleGoogleDriveBatchRename(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-drive-gallery') return await handlePublicDriveGalleryGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-drive-file') return await handlePublicDriveFileGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/google-drive-sync-folders') return await handleGoogleDriveSyncFolders(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/google-drive-upload-photo') return await handleGoogleDriveUploadPhoto(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-workspace-status') return await handleDeliveryWorkspaceStatus(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-workspace-cleanup') return await handleDeliveryWorkspaceCleanup(request, env);
       if (request.method === 'POST' && url.pathname === '/api/save') return await handleSave(request, env);
