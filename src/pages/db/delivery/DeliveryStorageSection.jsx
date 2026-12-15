@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export function DeliveryStorageSection({ deliveryId, folderName = '', onDriveSynced = null }) {
+export function DeliveryStorageSection({ deliveryId }) {
   const [status, setStatus] = useState(null);
   const [busyTarget, setBusyTarget] = useState('');
   const [confirmTarget, setConfirmTarget] = useState('');
@@ -22,6 +22,7 @@ export function DeliveryStorageSection({ deliveryId, folderName = '', onDriveSyn
   }, [deliveryId]);
 
   useEffect(() => {
+    setStatus(null);
     setConfirmTarget('');
     setFeedback('');
     loadStatus();
@@ -46,6 +47,11 @@ export function DeliveryStorageSection({ deliveryId, folderName = '', onDriveSyn
   const editCacheCount = Number(status?.editActiveCacheCount || 0);
   const heroCount = Number(status?.heroHighlightCount || 0);
   const hasCleanable = printCount > 0 || editCacheCount > 0;
+
+  // Auto-hide Storage & Cleanup for Drive-backed deliveries with 0 cleanable R2 cache
+  if (!status || (!hasCleanable && !feedback)) {
+    return null;
+  }
 
   async function handleCleanup(target) {
     if (!deliveryId || busyTarget) return;
@@ -84,47 +90,12 @@ export function DeliveryStorageSection({ deliveryId, folderName = '', onDriveSyn
     }
   }
 
-  async function handleSyncDriveFolders() {
-    if (!deliveryId || !folderName || busyTarget) return;
-    setConfirmTarget('');
-    setBusyTarget('drive-sync');
-    setFeedback('');
-    try {
-      const res = await fetch('/api/google-drive-sync-folders', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deliveryId, folderName }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || 'Could not sync Google Drive folders.');
-      }
-      const bits = [];
-      if (data.editedFolder?.id) {
-        bits.push(`@starshots.id/${folderName} ${data.editedFolder.created ? '(created)' : '(ready)'}`);
-      }
-      if (data.rawFolder?.id) {
-        bits.push(`FULL RAW/${folderName} ${data.rawFolder.created ? '(created)' : '(ready)'}`);
-      }
-      if (data.linkedDriveUrl) {
-        bits.push(data.updatedDriveLink ? 'updated GD link' : 'auto-linked GD');
-        onDriveSynced?.(data.linkedDriveUrl);
-      }
-      setFeedback(bits.length ? `Drive synced: ${bits.join(' · ')} ✓` : 'Checked Drive root folders.');
-    } catch (err) {
-      setFeedback(err?.message || 'Could not sync Google Drive folders.');
-    } finally {
-      setBusyTarget('');
-    }
-  }
-
   return (
     <section className="dd-highlights" aria-label="Workspace storage cleanup">
       <div className="dd-highlights-head">
         <span className="dd-eyebrow">Storage &amp; Cleanup</span>
         <span className={`dd-highlights-pill${hasCleanable ? '' : ' is-set'}`}>
-          {!status ? 'Checking…' : (hasCleanable ? 'Active Cache' : 'Clean')}
+          {hasCleanable ? 'Active Cache' : 'Clean'}
         </span>
       </div>
       <p className="dd-highlights-hint">
@@ -170,17 +141,6 @@ export function DeliveryStorageSection({ deliveryId, folderName = '', onDriveSyn
               ? 'Confirm Clean Workspace?'
               : 'Clean Workspace (Keep Hero)'}
         </button>
-        {folderName ? (
-          <button
-            type="button"
-            className="dd-highlights-btn"
-            disabled={Boolean(busyTarget)}
-            onClick={handleSyncDriveFolders}
-            title="Ensure YYMMDD Client folder exists in @starshots.id & FULL RAW (skips if already exists) and auto-link GD"
-          >
-            {busyTarget === 'drive-sync' ? 'Syncing Drive…' : 'Sync Drive Folders'}
-          </button>
-        ) : null}
       </div>
       {feedback ? <p className="dd-highlights-status" role="status">{feedback}</p> : null}
     </section>

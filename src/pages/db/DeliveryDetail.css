@@ -2103,3 +2103,68 @@
     background:rgba(255,255,255,.06);
   }
 }
+
+/* Drive Folders status card inside .dd-services (right next to GD link, under Password) */
+@keyframes ddSyncSpin{
+  from{transform:rotate(0deg)}
+  to{transform:rotate(360deg)}
+}
+.dd-drive-status-card{
+  justify-content:space-between;
+  gap:8px;
+}
+.dd-drive-status-head{
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.dd-drive-sync-btn{
+  position:static;
+  width:26px;
+  height:26px;
+  border-radius:8px;
+  flex:none;
+}
+.dd-drive-sync-btn.is-spinning svg{
+  animation:ddSyncSpin .8s linear infinite;
+}
+.dd-drive-status-rows{
+  width:100%;
+  display:grid;
+  gap:5px;
+}
+.dd-drive-status-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:0.78rem;
+  line-height:1.25;
+}
+.dd-drive-status-label{
+  color:var(--muted);
+  font-weight:600;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.dd-drive-status-badge{
+  font-size:0.72rem;
+  font-weight:750;
+  white-space:nowrap;
+  color:var(--muted);
+}
+.dd-drive-status-badge.is-ok{
+  color:#22c55e;
+}
+.dd-drive-status-badge.is-missing{
+  color:var(--muted);
+  opacity:.78;
+}
+.dd-drive-status-note{
+  font-size:0.7rem;
+  color:var(--muted);
+  line-height:1.25;
+}

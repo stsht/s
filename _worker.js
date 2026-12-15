@@ -7560,7 +7560,18 @@ async function ensureDriveSubfolderInfo(accessToken, parentId, folderName) {
   };
 }
 
-async function ensureEventDriveFolders(env, requestUrl, folderName) {
+async function findDriveSubfolderInfo(accessToken, parentId, folderName) {
+  const existing = await findExactDriveFolder(accessToken, folderName, parentId);
+  if (!existing?.id) return null;
+  return {
+    id: existing.id,
+    name: existing.name || folderName,
+    webViewLink: String(existing.webViewLink || `https://drive.google.com/drive/folders/${existing.id}`),
+    created: false,
+  };
+}
+
+async function ensureEventDriveFolders(env, requestUrl, folderName, { createMissing = false } = {}) {
   const cleanName = String(folderName || '').trim();
   if (!cleanName) return { connected: false, editedFolder: null, rawFolder: null };
   const session = await getValidGoogleDriveSession(env, requestUrl);
@@ -7571,9 +7582,10 @@ async function ensureEventDriveFolders(env, requestUrl, folderName) {
     findExactDriveFolder(session.accessToken, '@starshots.id'),
     findExactDriveFolder(session.accessToken, 'FULL RAW'),
   ]);
+  const resolver = createMissing ? ensureDriveSubfolderInfo : findDriveSubfolderInfo;
   const [editedFolder, rawFolder] = await Promise.all([
-    stsRoot?.id ? ensureDriveSubfolderInfo(session.accessToken, stsRoot.id, cleanName).catch(() => null) : Promise.resolve(null),
-    rawRoot?.id ? ensureDriveSubfolderInfo(session.accessToken, rawRoot.id, cleanName).catch(() => null) : Promise.resolve(null),
+    stsRoot?.id ? resolver(session.accessToken, stsRoot.id, cleanName).catch(() => null) : Promise.resolve(null),
+    rawRoot?.id ? resolver(session.accessToken, rawRoot.id, cleanName).catch(() => null) : Promise.resolve(null),
   ]);
   return {
     connected: true,
@@ -7606,7 +7618,8 @@ async function handleGoogleDriveSyncFolders(request, env) {
       return json({ error: 'Google Drive is not connected.', needsConnect: true }, 401);
     }
 
-    const result = await ensureEventDriveFolders(env, request.url, folderName);
+    const createMissing = Boolean(body?.createMissing);
+    const result = await ensureEventDriveFolders(env, request.url, folderName, { createMissing });
     let linkedDriveUrl = '';
 
     let updatedDriveLink = false;
