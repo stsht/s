@@ -215,6 +215,7 @@ export function EditPage() {
   const [offlineSavedIds, setOfflineSavedIds] = useState(() => new Set());
   const [offlineCacheProgress, setOfflineCacheProgress] = useState(null); // { done, total } | null
   const flushingOfflineRef = useRef(false);
+  const preloadedImageCacheRef = useRef(new Map()); // url -> decoded HTMLImageElement (capped at 160)
 
   // Editor & Culling state
   const [photos, setPhotos] = useState([]);
@@ -728,6 +729,7 @@ export function EditPage() {
     saveTimersRef.current.clear();
     revokeLocalObjectUrls(photosRef.current);
     setActiveSession(null);
+    preloadedImageCacheRef.current.clear();
     setPhotos([]);
     setActiveId(null);
     setCompareRightId(null);
@@ -1068,31 +1070,71 @@ export function EditPage() {
   useEffect(() => {
     if (viewMode !== 'single' || !activePhoto?.proxyUrl || !canvasRef.current) return undefined;
     let cancelled = false;
+    const cache = preloadedImageCacheRef.current;
+    const url = activePhoto.proxyUrl;
 
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
+    const renderDecoded = (decodedImg) => {
       if (cancelled || !canvasRef.current) return;
       try {
         if (!rendererRef.current) {
           rendererRef.current = new WebGLPhotoRenderer(canvasRef.current);
         }
-        activeImageRef.current = img;
-        rendererRef.current.setImage(img);
+        activeImageRef.current = decodedImg;
+        rendererRef.current.setImage(decodedImg);
         rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
       } catch (err) {
         setError(err?.message || 'WebGL initialization failed.');
       }
     };
+
+    const cached = cache.get(url);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      renderDecoded(cached);
+      return () => { cancelled = true; };
+    }
+
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (cache.size >= 160) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      cache.set(url, img);
+      renderDecoded(img);
+    };
     img.onerror = () => {
       if (!cancelled) setError(`Could not load preview for ${activePhoto.name}.`);
     };
-    img.src = activePhoto.proxyUrl;
+    img.src = url;
 
     return () => {
       cancelled = true;
     };
   }, [activePhoto?.id, activePhoto?.proxyUrl, viewMode]);
+
+  // Silent background preload (+6 ahead, -2 behind) + persistent in-memory cache so left/right swiping is instant
+  useEffect(() => {
+    if (workspaceMode === 'home' || !activePhoto?.id || !filteredPhotos.length) return;
+    const idx = filteredPhotos.findIndex((p) => p.id === activePhoto.id);
+    if (idx < 0) return;
+
+    const cache = preloadedImageCacheRef.current;
+    const offsets = [1, 2, 3, -1, 4, 5, 6, -2];
+    for (const offset of offsets) {
+      const target = filteredPhotos[idx + offset];
+      const url = target?.proxyUrl;
+      if (!url || cache.has(url)) continue;
+      if (cache.size >= 160) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      const preImg = new Image();
+      preImg.decoding = 'async';
+      preImg.src = url;
+      cache.set(url, preImg);
+    }
+  }, [activePhoto?.id, filteredPhotos, workspaceMode]);
 
   useEffect(() => {
     if (viewMode !== 'single' || !activePhoto || !rendererRef.current) return;

@@ -41,6 +41,7 @@ export function DriveGalleryModal({
   const [zipState, setZipState] = useState(null); // { label, done, total } | null
   const [zipError, setZipError] = useState('');
   const cancelRef = useRef(false);
+  const preloadedRef = useRef(new Map());
 
   const downloadParts = useMemo(() => chunkGalleryDownloadParts(photos, 80, 350 * 1024 * 1024), [photos]);
   const selectedPhotos = useMemo(
@@ -48,6 +49,25 @@ export function DriveGalleryModal({
     [photos, selectedIds],
   );
   const activeLightboxPhoto = lightboxIdx >= 0 && lightboxIdx < photos.length ? photos[lightboxIdx] : null;
+
+  useEffect(() => {
+    if (!open || lightboxIdx < 0 || !photos.length) return;
+    const cache = preloadedRef.current;
+    const offsets = [1, 2, -1, 3, 4, 5, -2];
+    for (const offset of offsets) {
+      const target = photos[lightboxIdx + offset];
+      const url = target?.previewUrl;
+      if (!url || cache.has(url)) continue;
+      if (cache.size >= 120) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      cache.set(url, img);
+    }
+  }, [open, lightboxIdx, photos]);
 
   useEffect(() => {
     if (!open) {

@@ -7300,7 +7300,7 @@ async function handleGoogleDriveFileGet(request, env) {
               status: 200,
               headers: {
                 'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
-                'Cache-Control': 'private, max-age=3600',
+                'Cache-Control': 'private, max-age=86400',
               },
             });
           }
@@ -7319,7 +7319,7 @@ async function handleGoogleDriveFileGet(request, env) {
       status: 200,
       headers: {
         'Content-Type': mediaRes.headers.get('Content-Type') || 'image/jpeg',
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': 'private, max-age=86400',
       },
     });
   } catch (error) {
@@ -7346,7 +7346,7 @@ async function streamGoogleDriveFileResponse(accessToken, fileId, variant = 'pre
             status: 200,
             headers: {
               'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
-              'Cache-Control': 'private, max-age=3600',
+              'Cache-Control': 'private, max-age=86400',
               'X-Content-Type-Options': 'nosniff',
             },
           });
@@ -7365,7 +7365,7 @@ async function streamGoogleDriveFileResponse(accessToken, fileId, variant = 'pre
     status: 200,
     headers: {
       'Content-Type': mediaRes.headers.get('Content-Type') || 'image/jpeg',
-      'Cache-Control': 'private, max-age=3600',
+      'Cache-Control': 'private, max-age=86400',
       'X-Content-Type-Options': 'nosniff',
     },
   });
@@ -8098,7 +8098,7 @@ async function handlePublicDriveFileGet(request, env) {
           status: 200,
           headers: {
             'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
-            'Cache-Control': 'private, max-age=3600',
+            'Cache-Control': 'private, max-age=86400',
             'X-Content-Type-Options': 'nosniff',
           },
         });
@@ -8113,7 +8113,7 @@ async function handlePublicDriveFileGet(request, env) {
 
     const headers = {
       'Content-Type': mediaRes.headers.get('Content-Type') || meta.mimeType || 'image/jpeg',
-      'Cache-Control': 'private, max-age=3600',
+      'Cache-Control': 'private, max-age=86400',
       'X-Content-Type-Options': 'nosniff',
     };
     if (forceDownload) {
