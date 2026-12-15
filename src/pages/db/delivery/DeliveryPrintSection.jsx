@@ -44,9 +44,6 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
     return () => clearTimeout(t);
   }, [confirmShuffle]);
 
-  useEffect(() => {
-    setConfirmShuffle(false);
-  }, [deliveryId, selectedPhotos.length]);
   const [lightboxFeedback, setLightboxFeedback] = useState('');
   const fileInputRef = useRef(null);
 
@@ -89,6 +86,10 @@ export function DeliveryPrintSection({ deliveryId, delivery = null }) {
 
   const sortedPhotos = useMemo(() => sortPrintPhotos(photos), [photos]);
   const selectedPhotos = useMemo(() => sortedPhotos.filter((p) => p.selected), [sortedPhotos]);
+
+  useEffect(() => {
+    setConfirmShuffle(false);
+  }, [deliveryId, selectedPhotos.length]);
   const groupedSelected = useMemo(() => groupSelectedPrintPhotos(sortedPhotos), [sortedPhotos]);
   const copyText = useMemo(() => formatPrintCopyList(sortedPhotos), [sortedPhotos]);
   const regexText = useMemo(() => formatPrintRegexSearch(sortedPhotos), [sortedPhotos]);
