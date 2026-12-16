@@ -1599,10 +1599,10 @@ button.public-delivery-invoice{
   appearance:none;
   display:inline-flex;
   align-items:center;
-  gap:5px;
-  padding:5px 8px;
+  gap:6px;
+  padding:6px 10px;
   border:0;
-  border-radius:999px;
+  border-radius:10px;
   background:transparent;
   color:var(--muted);
   font:inherit;
@@ -1620,9 +1620,10 @@ button.public-delivery-invoice{
   color:#dc2626;
 }
 .public-utility-link.is-security{
-  padding:5px 11px;
+  padding:7px 13px;
+  border-radius:10px;
   border:1px solid rgba(220,38,38,.22);
-  background:rgba(220,38,38,.06);
+  background:rgba(220,38,38,.055);
   color:#b91c1c;
 }
 .public-utility-link.is-security:hover:not(:disabled){
@@ -1904,14 +1905,13 @@ button.public-delivery-invoice{
 .public-vault-badge{
   display:inline-flex;
   align-items:center;
-  height:24px;
-  padding:0 11px;
-  border-radius:999px;
-  background:#18181b;
-  color:#f6f8ff;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--muted);
   font-size:10px;
-  font-weight:700;
-  letter-spacing:.14em;
+  font-weight:600;
+  letter-spacing:.22em;
   text-transform:uppercase;
 }
 .public-vault-form{
@@ -1927,22 +1927,17 @@ button.public-delivery-invoice{
   color:var(--muted);
 }
 .public-vault-toolbar{
-  margin-top:6px;
+  margin-top:10px;
   display:flex;
   align-items:center;
   justify-content:center;
-  flex-wrap:wrap;
-  gap:10px 14px;
-}
-.public-vault-toolbar .public-delivery-subcopy{
-  margin:0;
 }
 .public-vault-view-toggle{
   display:inline-flex;
   align-items:center;
-  gap:2px;
+  gap:3px;
   padding:3px;
-  border-radius:999px;
+  border-radius:10px;
   border:1px solid rgba(20,20,20,.08);
   background:rgba(20,20,20,.035);
 }
@@ -1951,10 +1946,10 @@ button.public-delivery-invoice{
   display:inline-flex;
   align-items:center;
   gap:5px;
-  height:26px;
-  padding:0 10px;
+  height:28px;
+  padding:0 11px;
   border:0;
-  border-radius:999px;
+  border-radius:7px;
   background:transparent;
   color:var(--muted);
   font:inherit;
@@ -2070,8 +2065,8 @@ button.public-delivery-invoice{
   align-items:center;
   flex:none;
   height:22px;
-  padding:0 9px;
-  border-radius:999px;
+  padding:0 8px;
+  border-radius:7px;
   font-size:9.5px;
   font-weight:700;
   letter-spacing:.07em;
@@ -2121,8 +2116,8 @@ button.public-delivery-invoice{
   display:inline-flex;
   align-items:center;
   height:22px;
-  padding:0 9px;
-  border-radius:999px;
+  padding:0 8px;
+  border-radius:7px;
   font-size:10px;
   font-weight:700;
   letter-spacing:.08em;
@@ -2182,8 +2177,8 @@ button.public-delivery-invoice{
 }
 @media(prefers-color-scheme:dark){
   .public-vault-badge{
-    background:#f6f8ff;
-    color:#111216;
+    background:transparent;
+    color:rgba(246,248,255,.55);
   }
   .public-vault-view-toggle{
     border-color:rgba(255,255,255,.10);
@@ -2484,7 +2479,7 @@ button.public-delivery-invoice{
   gap:6px;
   height:32px;
   padding:0 13px;
-  border-radius:999px;
+  border-radius:10px;
   font:inherit;
   font-size:0.76rem;
   font-weight:600;
@@ -2532,7 +2527,7 @@ button.public-delivery-invoice{
   display:grid;
   place-items:center;
   border:1px solid rgba(255,255,255,.1);
-  border-radius:999px;
+  border-radius:10px;
   background:rgba(255,255,255,.06);
   color:rgba(244,244,245,.88);
   cursor:pointer;
@@ -2623,7 +2618,7 @@ button.public-delivery-invoice{
   display:inline-flex;
   align-items:center;
   padding:2px;
-  border-radius:999px;
+  border-radius:10px;
   background:rgba(255,255,255,.055);
   border:1px solid rgba(255,255,255,.1);
   gap:2px;
@@ -2633,7 +2628,7 @@ button.public-delivery-invoice{
   height:26px;
   padding:0 10px;
   border:0;
-  border-radius:999px;
+  border-radius:7px;
   background:transparent;
   color:rgba(244,244,245,.62);
   font:inherit;
