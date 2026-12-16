@@ -34,6 +34,8 @@ export function readUseLastNamePref(keys = []) {
   return false;
 }
 
+export const SALUTATION_PREF_EVENT = 'ss:salutation-pref-changed';
+
 export function writeUseLastNamePref(keys = [], enabled = false) {
   const list = normalizeKeys(keys);
   if (!list.length) return;
@@ -41,4 +43,7 @@ export function writeUseLastNamePref(keys = [], enabled = false) {
   const value = Boolean(enabled);
   for (const key of list) map[key] = value;
   writeMap(map);
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(SALUTATION_PREF_EVENT, { detail: { keys: list, enabled: value } }));
+  }
 }

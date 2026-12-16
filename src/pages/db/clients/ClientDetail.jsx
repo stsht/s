@@ -4,6 +4,7 @@ import { generateEventKey, createRecordUrl, stripVendorName } from './clientEven
 import { ClientHeader } from './ClientHeader.jsx';
 import { ClientDetailRows } from './ClientDetailRows.jsx';
 import { ClientEventList } from './ClientEventList.jsx';
+import { ClientVaultSection } from './ClientVaultSection.jsx';
 
 function invoiceType(invoice = {}) {
   const data = invoice?.invoice_data && typeof invoice.invoice_data === 'object' ? invoice.invoice_data : {};
@@ -164,6 +165,11 @@ export function ClientDetail({ client, invoices, deliveries, cullSessions = [], 
       >
         <ClientDetailRows contact={contact} />
       </ClientHeader>
+      <ClientVaultSection
+        client={client}
+        sessionCount={records.length}
+        onRefresh={onRefresh}
+      />
       <ClientEventList
         records={records}
         cullSessions={cullSessions}
