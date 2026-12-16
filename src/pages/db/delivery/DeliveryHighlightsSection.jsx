@@ -74,6 +74,8 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
 
   const heroPhotos = useMemo(() => normalizeHeroHighlights(highlights), [highlights]);
   const remainingSlots = Math.max(0, MAX_HERO_HIGHLIGHTS - heroPhotos.length);
+  const isReplaceMode = remainingSlots <= 0;
+  const pickLimit = isReplaceMode ? MAX_HERO_HIGHLIGHTS : remainingSlots;
 
   async function uploadSingleHighlight(file) {
     const compressed = await compressHighlightImage(file, 'peek');
@@ -210,7 +212,7 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
   }
 
   async function openDrivePicker() {
-    if (uploading || remainingSlots <= 0) return;
+    if (uploading) return;
     setDriveOpen(true);
     setDriveError('');
     setDriveFolders([]);
@@ -240,23 +242,29 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
   function toggleDriveSelection(fileId) {
     setSelectedIds((prev) => {
       if (prev.includes(fileId)) return prev.filter((id) => id !== fileId);
-      if (prev.length >= remainingSlots) return prev;
+      if (prev.length >= pickLimit) return prev;
       return [...prev, fileId];
     });
   }
 
   async function handleImportSelectedFromDrive() {
     if (!selectedIds.length || uploading) return;
-    const chosen = driveFiles.filter((f) => selectedIds.includes(f.id)).slice(0, remainingSlots);
+    const replacing = isReplaceMode;
+    const chosen = selectedIds
+      .map((id) => driveFiles.find((f) => f.id === id))
+      .filter(Boolean)
+      .slice(0, pickLimit);
+    if (!chosen.length) return;
     setDriveOpen(false);
     setUploading(true);
     let uploadedCount = 0;
     let failedCount = 0;
 
     try {
+      const stagedFiles = [];
       for (let i = 0; i < chosen.length; i += 1) {
         const item = chosen[i];
-        setStatusMsg(`Importing from Drive ${i + 1} / ${chosen.length} (1600px WebP)…`);
+        setStatusMsg(`Preparing from Drive ${i + 1} / ${chosen.length}…`);
         try {
           const res = await fetch(
             `/api/google-drive-file?id=${encodeURIComponent(item.id)}&variant=preview`,
@@ -264,20 +272,49 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
           );
           if (!res.ok) throw new Error('Drive fetch failed');
           const blob = await res.blob();
-          const file = new File([blob], item.name || `drive-${i + 1}.jpg`, {
+          stagedFiles.push(new File([blob], item.name || `drive-${i + 1}.jpg`, {
             type: blob.type || item.mimeType || 'image/jpeg',
-          });
-          const uploaded = await uploadSingleHighlight(file);
+          }));
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      if (!stagedFiles.length) {
+        setStatusMsg('Could not load selected photos from Drive.');
+        return;
+      }
+
+      if (replacing && heroPhotos.length > 0) {
+        setStatusMsg('Replacing existing Hero Highlights…');
+        await Promise.all(
+          heroPhotos.map((item) =>
+            fetch('/api/delivery-highlight-delete', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ deliveryId, id: item.id }),
+            }).catch(() => null),
+          ),
+        );
+        setHighlights([]);
+      }
+
+      for (let i = 0; i < stagedFiles.length; i += 1) {
+        setStatusMsg(`${replacing ? 'Replacing' : 'Importing'} Hero ${i + 1} / ${stagedFiles.length} (1600px WebP)…`);
+        try {
+          const uploaded = await uploadSingleHighlight(stagedFiles[i]);
           uploadedCount += 1;
           setHighlights((prev) => [...prev, uploaded]);
         } catch {
           failedCount += 1;
         }
       }
+      window.dispatchEvent(new CustomEvent('ss:highlights-updated', { detail: { deliveryId } }));
       if (failedCount > 0) {
-        setStatusMsg(`Imported ${uploadedCount} from Drive, ${failedCount} failed.`);
+        setStatusMsg(`${replacing ? 'Replaced' : 'Imported'} ${uploadedCount} from Drive, ${failedCount} failed.`);
       } else {
-        setStatusMsg(`Imported ${uploadedCount} hero ${uploadedCount === 1 ? 'photo' : 'photos'} from Drive ✓`);
+        setStatusMsg(`${replacing ? 'Replaced' : 'Imported'} ${uploadedCount} hero ${uploadedCount === 1 ? 'photo' : 'photos'} from Drive ✓`);
       }
     } finally {
       setUploading(false);
@@ -416,9 +453,9 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
             <button
               type="button"
               className="dd-highlights-btn"
-              disabled={uploading || loading || remainingSlots <= 0}
+              disabled={uploading || loading}
               onClick={openDrivePicker}
-              title={remainingSlots <= 0 ? 'Hero is full (6/6)' : 'Pick photos directly from Google Drive'}
+              title={isReplaceMode ? 'Pick 1–6 photos from Google Drive to replace current Hero' : 'Pick photos directly from Google Drive'}
             >
               Pick from Drive
             </button>
@@ -568,7 +605,7 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
                   <>
                     <div className="dd-drive-folder-bar">
                       <strong>{activeFolder.name}</strong>
-                      <span>{selectedIds.length}/{remainingSlots} selected</span>
+                      <span>{selectedIds.length}/{pickLimit} selected{isReplaceMode ? ' · replaces current Hero' : ''}</span>
                     </div>
                     <div className="dd-drive-grid">
                       {driveFiles.map((file) => {
@@ -608,7 +645,9 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
                         disabled={!selectedIds.length}
                         onClick={handleImportSelectedFromDrive}
                       >
-                        Import {selectedIds.length || ''} to Hero
+                        {isReplaceMode
+                          ? `Replace Hero (${selectedIds.length || 0})`
+                          : `Import ${selectedIds.length || ''} to Hero`}
                       </button>
                     </div>
                   </>
