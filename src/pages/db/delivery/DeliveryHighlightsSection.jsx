@@ -27,6 +27,9 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
   const [driveNextPage, setDriveNextPage] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
   const [confirmDriveShuffle, setConfirmDriveShuffle] = useState(false);
+  const [focalStatusById, setFocalStatusById] = useState({}); // { [id]: 'saving' | 'saved' | 'error' }
+  const [draggingId, setDraggingId] = useState('');
+  const panStateRef = useRef(null);
 
   useEffect(() => {
     if (!confirmDriveShuffle) return undefined;
@@ -131,6 +134,87 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
     } finally {
       setUploading(false);
     }
+  }
+
+  async function saveHeroFocal(itemId, focalX, focalY) {
+    if (!deliveryId || !itemId) return;
+    setFocalStatusById((prev) => ({ ...prev, [itemId]: 'saving' }));
+    try {
+      const res = await fetch('/api/delivery-highlight-focal', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deliveryId, id: itemId, focalX, focalY }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Could not save framing.');
+      }
+      setFocalStatusById((prev) => ({ ...prev, [itemId]: 'saved' }));
+    } catch (err) {
+      setFocalStatusById((prev) => ({ ...prev, [itemId]: 'error' }));
+      setStatusMsg(err?.message || 'Could not save photo framing.');
+    }
+  }
+
+  function handleThumbPointerDown(e, item) {
+    if (e.target.closest('.dd-highlights-thumb-remove')) return;
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const startX = Number.isFinite(Number(item.focalX)) ? Number(item.focalX) : 50;
+    const startY = Number.isFinite(Number(item.focalY)) ? Number(item.focalY) : 50;
+    panStateRef.current = {
+      id: item.id,
+      pointerId: e.pointerId,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startX,
+      startY,
+      nextX: startX,
+      nextY: startY,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+    };
+    setDraggingId(item.id);
+  }
+
+  function handleThumbPointerMove(e, item) {
+    const pan = panStateRef.current;
+    if (!pan || pan.id !== item.id || pan.pointerId !== e.pointerId) return;
+    const dx = e.clientX - pan.clientX;
+    const dy = e.clientY - pan.clientY;
+    if (!pan.moved && Math.hypot(dx, dy) < 3) return;
+    pan.moved = true;
+    const nextX = Math.max(0, Math.min(100, Math.round(pan.startX - (dx / pan.width) * 120)));
+    const nextY = Math.max(0, Math.min(100, Math.round(pan.startY - (dy / pan.height) * 120)));
+    if (nextX === pan.nextX && nextY === pan.nextY) return;
+    pan.nextX = nextX;
+    pan.nextY = nextY;
+    setHighlights((prev) => prev.map((h) => (
+      h.id === item.id ? { ...h, focalX: nextX, focalY: nextY } : h
+    )));
+  }
+
+  function handleThumbPointerUp(e, item) {
+    const pan = panStateRef.current;
+    if (!pan || pan.id !== item.id || pan.pointerId !== e.pointerId) return;
+    panStateRef.current = null;
+    setDraggingId('');
+    if (pan.moved && (pan.nextX !== pan.startX || pan.nextY !== pan.startY)) {
+      saveHeroFocal(item.id, pan.nextX, pan.nextY);
+    }
+  }
+
+  function handleThumbDoubleClick(e, item) {
+    if (e.target.closest('.dd-highlights-thumb-remove')) return;
+    if ((item.focalX ?? 50) === 50 && (item.focalY ?? 50) === 50) return;
+    setHighlights((prev) => prev.map((h) => (
+      h.id === item.id ? { ...h, focalX: 50, focalY: 50 } : h
+    )));
+    saveHeroFocal(item.id, 50, 50);
   }
 
   async function handleDelete(item) {
@@ -462,25 +546,74 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
           </div>
         </div>
         <div className="dd-highlights-grid">
-          {heroPhotos.map((item, idx) => (
-            <div key={item.id} className="dd-highlights-thumb">
-              <img
-                src={item.imageUrl}
-                alt={item.filename || `Hero photo ${idx + 1}`}
-                loading="lazy"
-              />
-              <button
-                type="button"
-                className="dd-highlights-thumb-remove"
-                disabled={uploading || deletingId === item.id}
-                onClick={() => handleDelete(item)}
-                aria-label={`Remove hero photo ${idx + 1}`}
-                title="Remove"
+          {heroPhotos.map((item, idx) => {
+            const syncState = focalStatusById[item.id] || '';
+            const isDragging = draggingId === item.id;
+            return (
+              <div
+                key={item.id}
+                className={`dd-highlights-thumb is-draggable${isDragging ? ' is-dragging' : ''}`}
+                onPointerDown={(e) => handleThumbPointerDown(e, item)}
+                onPointerMove={(e) => handleThumbPointerMove(e, item)}
+                onPointerUp={(e) => handleThumbPointerUp(e, item)}
+                onPointerCancel={(e) => handleThumbPointerUp(e, item)}
+                onDoubleClick={(e) => handleThumbDoubleClick(e, item)}
+                title="Drag to pan framing (16:10 live preview) · Double-tap to center"
               >
-                ×
-              </button>
-            </div>
-          ))}
+                <img
+                  src={item.imageUrl}
+                  alt={item.filename || `Hero photo ${idx + 1}`}
+                  loading="lazy"
+                  draggable={false}
+                  style={{ objectPosition: `${item.focalX ?? 50}% ${item.focalY ?? 50}%` }}
+                />
+                {syncState ? (
+                  <span
+                    className={`dd-highlights-sync-badge is-${syncState}`}
+                    aria-label={
+                      syncState === 'saving'
+                        ? 'Saving framing'
+                        : syncState === 'saved'
+                          ? 'Framing saved'
+                          : 'Save failed'
+                    }
+                    title={
+                      syncState === 'saving'
+                        ? 'Saving to cloud…'
+                        : syncState === 'saved'
+                          ? 'Saved to cloud'
+                          : 'Could not save'
+                    }
+                  >
+                    {syncState === 'saving' ? (
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5.5 14.5h9a3 3 0 0 0 .5-5.96A4.5 4.5 0 0 0 6.3 7.3 3.2 3.2 0 0 0 5.5 14.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : syncState === 'saved' ? (
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5.5 14.5h9a3 3 0 0 0 .5-5.96A4.5 4.5 0 0 0 6.3 7.3 3.2 3.2 0 0 0 5.5 14.5Z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        <path d="m8 11.2 1.5 1.5 3-3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M10 6.5v4m0 3h.01M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      </svg>
+                    )}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="dd-highlights-thumb-remove"
+                  disabled={uploading || deletingId === item.id}
+                  onClick={() => handleDelete(item)}
+                  aria-label={`Remove hero photo ${idx + 1}`}
+                  title="Remove"
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
           {remainingSlots > 0 ? (
             <button
               type="button"
@@ -493,6 +626,11 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
             </button>
           ) : null}
         </div>
+        {heroPhotos.length > 0 ? (
+          <p className="dd-highlights-hint">
+            16:10 live preview · Drag any photo to pan framing (auto-saves) · Double-tap to reset
+          </p>
+        ) : null}
       </div>
 
       {statusMsg ? <p className="dd-highlights-status">{statusMsg}</p> : null}
