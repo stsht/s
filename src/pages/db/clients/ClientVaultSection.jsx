@@ -51,6 +51,7 @@ export function ClientVaultSection({ client, sessionCount = 0, onRefresh }) {
     return () => window.removeEventListener(SALUTATION_PREF_EVENT, onPrefChange);
   }, [salutationKeys]);
 
+  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState(''); // 'link' | 'pass' | 'msg' | ''
   const [editingPasscode, setEditingPasscode] = useState(false);
@@ -59,6 +60,7 @@ export function ClientVaultSection({ client, sessionCount = 0, onRefresh }) {
   const [statusMsg, setStatusMsg] = useState('');
 
   useEffect(() => {
+    setExpanded(false);
     setEditingPasscode(false);
     setCustomPasscode('');
     setConfirmRegen(false);
@@ -137,77 +139,93 @@ export function ClientVaultSection({ client, sessionCount = 0, onRefresh }) {
   }
 
   return (
-    <section className="cv-section" aria-label="Personal Vault">
+    <section className={`cv-section${enabled && vaultCode && !expanded ? ' is-collapsed' : ''}`} aria-label="Personal Vault">
       <div className="cv-head">
-        <div className="cv-head-left">
-          <span className="cv-eyebrow">PERSONAL VAULT</span>
-          {enabled && vaultCode ? (
-            <>
+        {enabled && vaultCode ? (
+          <button
+            type="button"
+            className="cv-toggle-trigger"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <span className="cv-head-left">
+              <span className="cv-eyebrow">PERSONAL VAULT</span>
               {sessionCount > 0 ? (
                 <span className="cv-pill">
                   {sessionCount} {sessionCount === 1 ? 'Event' : 'Events'}
                 </span>
               ) : null}
               <span className="cv-pill is-active">Active</span>
-            </>
-          ) : null}
-        </div>
-        <div className="cv-head-actions">
-          {enabled && vaultCode ? (
-            <>
-              {confirmRegen ? (
-                <>
-                  <button
-                    type="button"
-                    className="cv-btn"
-                    disabled={busy}
-                    onClick={() => setConfirmRegen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="cv-btn is-danger"
-                    disabled={busy}
-                    onClick={() => mutateVault({ action: 'regenerate' }, 'New vault link generated (old link revoked).')}
-                  >
-                    Confirm Reset Link
-                  </button>
-                </>
-              ) : (
+            </span>
+            <span className={`cv-chevron${expanded ? ' is-open' : ''}`} aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none">
+                <path d="M4.5 6.5L8 10l3.5-3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+          </button>
+        ) : (
+          <>
+            <div className="cv-head-left">
+              <span className="cv-eyebrow">PERSONAL VAULT</span>
+            </div>
+            <div className="cv-head-actions">
+              <button
+                type="button"
+                className="cv-create-btn"
+                disabled={busy}
+                onClick={async () => { await mutateVault({ action: 'enable' }, 'Personal vault ready.'); setExpanded(true); }}
+              >
+                {busy ? 'Creating…' : '+ Create Vault'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {enabled && vaultCode && expanded ? (
+        <div className="cv-body">
+          <div className="cv-body-actions">
+            {confirmRegen ? (
+              <>
                 <button
                   type="button"
                   className="cv-btn"
                   disabled={busy}
-                  onClick={() => setConfirmRegen(true)}
+                  onClick={() => setConfirmRegen(false)}
                 >
-                  Regenerate Link
+                  Cancel
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="cv-btn is-danger"
+                  disabled={busy}
+                  onClick={() => mutateVault({ action: 'regenerate' }, 'New vault link generated (old link revoked).')}
+                >
+                  Confirm Reset Link
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 className="cv-btn"
                 disabled={busy}
-                onClick={() => mutateVault({ action: 'disable' }, 'Personal vault disabled.')}
+                onClick={() => setConfirmRegen(true)}
               >
-                {busy ? 'Saving…' : 'Disable'}
+                Regenerate Link
               </button>
-            </>
-          ) : (
+            )}
             <button
               type="button"
-              className="cv-create-btn"
+              className="cv-btn"
               disabled={busy}
-              onClick={() => mutateVault({ action: 'enable' }, 'Personal vault ready.')}
+              onClick={async () => {
+                await mutateVault({ action: 'disable' }, 'Personal vault disabled.');
+                setExpanded(false);
+              }}
             >
-              {busy ? 'Creating…' : '+ Create Vault'}
+              {busy ? 'Saving…' : 'Disable'}
             </button>
-          )}
-        </div>
-      </div>
-
-      {enabled && vaultCode ? (
-        <div className="cv-body">
+          </div>
           <div className="dd-grid-2">
             <div className={`dd-card dd-card--shortlink${flash === 'link' ? ' is-flash' : ''}`}>
               <button
