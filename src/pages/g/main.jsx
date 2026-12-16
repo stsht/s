@@ -344,6 +344,7 @@ function EditorialHeroShowcase({ items = [], titleText = '', paused = false, onO
           src={item.imageUrl}
           alt={titleText ? `${titleText} highlight ${idx + 1}` : `Highlight ${idx + 1}`}
           className={`public-cover-hero-img${idx === safeIndex ? ' is-active' : ''}`}
+          style={{ objectPosition: `${item.focalX ?? 50}% ${item.focalY ?? 50}%` }}
           loading={idx === 0 ? 'eager' : 'lazy'}
           decoding="async"
           fetchPriority={idx === 0 ? 'high' : undefined}
@@ -3335,6 +3336,7 @@ function VaultGalleryView({ vaultCode }) {
                       <img
                         src={session.coverImageUrl}
                         alt={session.folder}
+                        style={{ objectPosition: `${session.coverFocalX ?? 50}% ${session.coverFocalY ?? 50}%` }}
                         loading="lazy"
                         decoding="async"
                       />

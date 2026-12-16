@@ -4207,13 +4207,30 @@ async function deleteDeliveryHighlightsR2Prefix(env, deliveryId) {
   } while (cursor);
 }
 
+function normalizeFocalPercent(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 50;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
 async function loadHighlightsForDelivery(env, deliveryId) {
   if (!deliveryId) return [];
-  const rows = await supabaseFetch(
-    env,
-    `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key,filename,sort_order,width,height,bytes,created_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&order=sort_order.asc,created_at.asc`
-  );
-  return Array.isArray(rows) ? rows : [];
+  try {
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key,filename,sort_order,width,height,bytes,focal_x,focal_y,created_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&order=sort_order.asc,created_at.asc`
+    );
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    if (/focal_x|focal_y|42703/i.test(String(err?.message || ''))) {
+      const rows = await supabaseFetch(
+        env,
+        `/rest/v1/delivery_highlights?select=id,delivery_id,role,r2_key,filename,sort_order,width,height,bytes,created_at&delivery_id=eq.${encodeURIComponent(deliveryId)}&order=sort_order.asc,created_at.asc`
+      );
+      return Array.isArray(rows) ? rows : [];
+    }
+    throw err;
+  }
 }
 
 function serializeDeliveryHighlight(row, slug = '', isAdmin = false, guestCode = '') {
@@ -4231,6 +4248,8 @@ function serializeDeliveryHighlight(row, slug = '', isAdmin = false, guestCode =
     width: Number.isFinite(Number(row.width)) && Number(row.width) > 0 ? Math.round(Number(row.width)) : null,
     height: Number.isFinite(Number(row.height)) && Number(row.height) > 0 ? Math.round(Number(row.height)) : null,
     bytes: Math.max(0, Math.round(Number(row.bytes) || 0)),
+    focalX: normalizeFocalPercent(row.focal_x),
+    focalY: normalizeFocalPercent(row.focal_y),
     created_at: row.created_at || null,
     imageUrl
   };
@@ -4587,6 +4606,40 @@ async function handleAdminDeliveryHighlightDelete(request, env) {
   }
 }
 
+async function handleAdminDeliveryHighlightFocalUpdate(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const body = await request.json().catch(() => ({}));
+    const deliveryId = String(body.deliveryId || '').trim();
+    const id = String(body.id || '').trim();
+    if (!deliveryId || !id) return json({ error: 'Missing deliveryId or highlight id.' }, 400);
+
+    const focalX = normalizeFocalPercent(body.focalX);
+    const focalY = normalizeFocalPercent(body.focalY);
+
+    try {
+      await supabaseFetch(
+        env,
+        `/rest/v1/delivery_highlights?id=eq.${encodeURIComponent(id)}&delivery_id=eq.${encodeURIComponent(deliveryId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ focal_x: focalX, focal_y: focalY }),
+        },
+      );
+    } catch (err) {
+      if (/focal_x|focal_y|42703/i.test(String(err?.message || ''))) {
+        return json({ error: 'Run db-migration-part-28.sql in Supabase SQL Editor to save focal framing.' }, 503);
+      }
+      throw err;
+    }
+
+    return json({ ok: true, id, focalX, focalY });
+  } catch (error) {
+    return json({ error: publicServerError('delivery-highlight-focal', error, 'Could not save photo framing.') }, 500);
+  }
+}
+
 async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
   try {
     const bucket = requireProofingBucket(env);
@@ -4883,8 +4936,13 @@ async function buildVaultSessionsPayload(env, client) {
     const inList = deliveryIds.map((id) => encodeURIComponent(id)).join(',');
     const highlightRows = await supabaseFetch(
       env,
-      `/rest/v1/delivery_highlights?select=id,delivery_id,role,sort_order,created_at&delivery_id=in.(${inList})&order=sort_order.asc,created_at.asc`
-    ).catch(() => []);
+      `/rest/v1/delivery_highlights?select=id,delivery_id,role,sort_order,focal_x,focal_y,created_at&delivery_id=in.(${inList})&order=sort_order.asc,created_at.asc`
+    ).catch(() =>
+      supabaseFetch(
+        env,
+        `/rest/v1/delivery_highlights?select=id,delivery_id,role,sort_order,created_at&delivery_id=in.(${inList})&order=sort_order.asc,created_at.asc`
+      ).catch(() => []),
+    );
     for (const row of (Array.isArray(highlightRows) ? highlightRows : [])) {
       const did = String(row?.delivery_id || '').trim();
       if (!did) continue;
@@ -4908,7 +4966,9 @@ async function buildVaultSessionsPayload(env, client) {
       status: d.delivery_done ? 'Delivered' : 'In Progress',
       coverImageUrl: cover?.id
         ? `/api/vault-highlight-image?deliveryId=${encodeURIComponent(d.id)}&id=${encodeURIComponent(cover.id)}`
-        : ''
+        : '',
+      coverFocalX: normalizeFocalPercent(cover?.focal_x),
+      coverFocalY: normalizeFocalPercent(cover?.focal_y)
     };
   });
 }
@@ -9759,6 +9819,7 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-from-print') return await handleAdminDeliveryHighlightFromPrint(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlights-shuffle-from-print') return await handleAdminDeliveryHighlightsShuffleFromPrint(request, env);
       if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-delete') return await handleAdminDeliveryHighlightDelete(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/delivery-highlight-focal') return await handleAdminDeliveryHighlightFocalUpdate(request, env);
       if (request.method === 'GET' && url.pathname === '/api/delivery-highlight-image') return await handleDeliveryHighlightImageGet(request, env, false);
       if (request.method === 'GET' && url.pathname === '/api/public-highlight-image') return await handleDeliveryHighlightImageGet(request, env, true);
       if (request.method === 'GET' && url.pathname === '/api/guest-gallery') return await handleGuestGalleryGet(request, env);

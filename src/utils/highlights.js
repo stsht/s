@@ -32,6 +32,12 @@ export function splitHighlights(items = []) {
       width: Number.isFinite(Number(raw.width)) && Number(raw.width) > 0 ? Math.round(Number(raw.width)) : null,
       height: Number.isFinite(Number(raw.height)) && Number(raw.height) > 0 ? Math.round(Number(raw.height)) : null,
       bytes: Math.max(0, Math.round(Number(raw.bytes) || 0)),
+      focalX: Number.isFinite(Number(raw.focalX ?? raw.focal_x))
+        ? Math.max(0, Math.min(100, Math.round(Number(raw.focalX ?? raw.focal_x))))
+        : 50,
+      focalY: Number.isFinite(Number(raw.focalY ?? raw.focal_y))
+        ? Math.max(0, Math.min(100, Math.round(Number(raw.focalY ?? raw.focal_y))))
+        : 50,
       imageUrl: String(raw.imageUrl || ''),
       created_at: raw.created_at || null,
     };
