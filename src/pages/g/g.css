@@ -423,7 +423,7 @@ button.public-delivery-row{background:#f5f5f4}
 
 /* Client invoice + payment surfaces — shared quiet monochrome language. */
 .public-invoice-viewer-toolbar{
-  justify-content:flex-start;
+  justify-content:space-between;
   gap:14px;
 }
 .public-invoice-viewer-toolbar .public-invoice-close-btn,
@@ -457,12 +457,16 @@ button.public-delivery-row{background:#f5f5f4}
   outline-offset:3px;
 }
 .public-invoice-viewer-header-mobile.mobile-only-header{
-  justify-content:flex-start;
+  justify-content:space-between;
   gap:14px;
 }
 .public-invoice-viewer-toolbar > strong,
 .public-invoice-viewer-header-mobile > strong{
-  order:1;
+  order:0;
+}
+.public-invoice-viewer-toolbar > .public-invoice-close-btn,
+.public-invoice-viewer-header-mobile > .public-invoice-close-btn{
+  order:2;
 }
 
 .public-invoice-viewer-card .public-invoice-mobile-preview-trigger{

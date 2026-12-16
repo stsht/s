@@ -2332,9 +2332,6 @@ function GalleryLinks({ payload }) {
       {fullScreenPreviewOpen ? (
         <div className="public-invoice-fullscreen" role="dialog" aria-modal="true" aria-label={`Fullscreen ${invoiceDocTitle.toLowerCase()} preview`}>
           <header className="public-invoice-fullscreen-header">
-            <button type="button" className="public-invoice-fullscreen-close" onClick={closeFullPreview} aria-label={`Close ${invoiceDocTitle.toLowerCase()} preview`}>
-              <IconClose />
-            </button>
             <strong className="public-invoice-fullscreen-title">{invoiceDocTitle}</strong>
             <div className="public-invoice-fullscreen-actions">
               {canNativeShare && invoiceImage ? (
@@ -2360,6 +2357,9 @@ function GalleryLinks({ payload }) {
                   <IconDownload />
                 </a>
               ) : null}
+              <button type="button" className="public-invoice-fullscreen-close" onClick={closeFullPreview} aria-label={`Close ${invoiceDocTitle.toLowerCase()} preview`}>
+                <IconClose />
+              </button>
             </div>
           </header>
           <div className="public-invoice-fullscreen-body" ref={previewContainerRef}>

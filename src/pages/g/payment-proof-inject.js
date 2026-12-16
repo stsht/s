@@ -155,10 +155,10 @@ function ensureStyle() {
     .public-payment-proof-close:hover{border:0;background:transparent;color:var(--ink)}
     .public-payment-proof-close:focus-visible{outline:2px solid color-mix(in srgb,var(--ink) 36%,transparent);outline-offset:3px}
     .public-payment-proof-head.is-upload .public-payment-proof-close{
-      position:absolute;top:16px;left:16px;right:auto;
+      position:absolute;top:16px;right:16px;left:auto;
     }
     .public-payment-proof-head:not(.is-upload){
-      justify-content:flex-start;gap:14px;padding:18px 24px 12px;border-bottom:0;
+      justify-content:space-between;gap:14px;padding:18px 24px 12px;border-bottom:0;
     }
     .public-payment-proof-head:not(.is-upload) > div{display:grid;gap:4px}
     .public-payment-proof-head:not(.is-upload) p{margin:0;font-size:10px;letter-spacing:.14em}
@@ -939,7 +939,7 @@ function renderModal() {
   close.setAttribute('aria-label', 'Close payment proof');
   close.textContent = '×';
   close.addEventListener('click', closeModal);
-  head.append(close, heading);
+  head.append(heading, close);
 
   const body = document.createElement('div');
   body.className = 'public-payment-proof-body';
