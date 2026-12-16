@@ -1914,6 +1914,37 @@ html, body, #root {
   margin: 0;
   color: rgba(255, 255, 255, 0.75);
 }
+.edit-drive-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.edit-drive-scope-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.edit-drive-scope-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.edit-drive-scope-btn.is-active {
+  background: #f4f4f5;
+  border-color: #f4f4f5;
+  color: #111216;
+}
+.edit-drive-scope-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .edit-drive-search {
   display: flex;
   gap: 8px;

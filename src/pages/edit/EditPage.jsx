@@ -1115,14 +1115,14 @@ export function EditPage() {
 
   // Silent background preload (+6 ahead, -2 behind) + persistent in-memory cache so left/right swiping is instant
   useEffect(() => {
-    if (workspaceMode === 'home' || !activePhoto?.id || !filteredPhotos.length) return;
-    const idx = filteredPhotos.findIndex((p) => p.id === activePhoto.id);
+    if (workspaceMode === 'home' || !activePhoto?.id || !visiblePhotos.length) return;
+    const idx = visiblePhotos.findIndex((p) => p.id === activePhoto.id);
     if (idx < 0) return;
 
     const cache = preloadedImageCacheRef.current;
     const offsets = [1, 2, 3, -1, 4, 5, 6, -2];
     for (const offset of offsets) {
-      const target = filteredPhotos[idx + offset];
+      const target = visiblePhotos[idx + offset];
       const url = target?.proxyUrl;
       if (!url || cache.has(url)) continue;
       if (cache.size >= 160) {
@@ -1134,7 +1134,7 @@ export function EditPage() {
       preImg.src = url;
       cache.set(url, preImg);
     }
-  }, [activePhoto?.id, filteredPhotos, workspaceMode]);
+  }, [activePhoto?.id, visiblePhotos, workspaceMode]);
 
   useEffect(() => {
     if (viewMode !== 'single' || !activePhoto || !rendererRef.current) return;
@@ -3090,7 +3090,7 @@ export function EditPage() {
                   type="button"
                   className="edit-btn edit-btn-ghost"
                   onClick={() => setDriveModalMode('import')}
-                  title="Import JPEG Fine previews & EXIF from Google Drive FULL RAW folder"
+                  title="Import photos & EXIF from Google Drive (FULL RAW, @starshots.id, or any folder)"
                 >
                   ☁ Drive
                 </button>

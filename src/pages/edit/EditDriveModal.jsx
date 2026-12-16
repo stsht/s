@@ -15,6 +15,7 @@ export function EditDriveModal({
   const [error, setError] = useState('');
 
   // Import state
+  const [rootScope, setRootScope] = useState('FULL RAW'); // 'FULL RAW' | '@starshots.id' | ''
   const [query, setQuery] = useState('');
   const [scopedRoot, setScopedRoot] = useState(null);
   const [folders, setFolders] = useState([]);
@@ -29,12 +30,13 @@ export function EditDriveModal({
   const returnTo = session?.id ? `/edit?session=${encodeURIComponent(session.id)}` : '/edit';
   const authUrl = `/api/google-drive-auth?returnTo=${encodeURIComponent(returnTo)}`;
 
-  async function searchFolders(customQuery = '') {
+  async function searchFolders(customQuery = '', customRoot = rootScope) {
     setLoading(true);
     setError('');
     try {
       const qVal = String(customQuery || '').trim();
-      const qs = new URLSearchParams({ rootFolder: 'FULL RAW' });
+      const qs = new URLSearchParams();
+      if (customRoot) qs.set('rootFolder', customRoot);
       if (qVal.includes('drive.google.com')) {
         qs.set('url', qVal);
       } else if (qVal) {
@@ -101,7 +103,7 @@ export function EditDriveModal({
         if (mode === 'import') {
           const initial = String(session?.title || '').trim();
           setQuery(initial);
-          searchFolders(initial);
+          searchFolders(initial, rootScope);
         } else {
           loadRenamePreview(clientPrefix, moveRejected, includeRatingSuffix);
         }
@@ -189,9 +191,11 @@ export function EditDriveModal({
             <h3>{mode === 'import' ? 'Import from Google Drive' : 'Batch Rename in Google Drive'}</h3>
             {mode === 'import' && status?.connected && (
               <p className="edit-drive-sub">
-                {scopedRoot?.name
-                  ? `Scoped inside "${scopedRoot.name}" · Zero R2 storage used`
-                  : 'Default root "FULL RAW" not found — searching all Drive folders'}
+                {!rootScope
+                  ? 'Searching all Google Drive folders · Zero R2 storage used'
+                  : scopedRoot?.name
+                    ? `Scoped inside "${scopedRoot.name}" · Zero R2 storage used`
+                    : `Folder "${rootScope}" not found — searching all Drive folders`}
               </p>
             )}
             {mode === 'rename' && (
@@ -212,7 +216,7 @@ export function EditDriveModal({
             <p>
               {status?.needsReconnect
                 ? 'Google Drive session expired. Reconnect once to continue.'
-                : 'Connect your studio Google Drive account once to import JPEG Fine folders and rename files in-place.'}
+                : 'Connect your studio Google Drive account once to import photo folders and rename files in-place.'}
             </p>
             <a className="edit-btn edit-btn-primary" href={authUrl}>
               {status?.needsReconnect ? 'Reconnect Google Drive' : 'Connect Google Drive'}
@@ -220,18 +224,39 @@ export function EditDriveModal({
           </div>
         ) : mode === 'import' ? (
           <div className="edit-drive-body">
+            <div className="edit-drive-scope-row" role="group" aria-label="Google Drive source folder">
+              {[
+                { value: 'FULL RAW', label: 'FULL RAW' },
+                { value: '@starshots.id', label: 'Edited (@starshots.id)' },
+                { value: '', label: 'All Drive' },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  className={`edit-drive-scope-btn${rootScope === opt.value ? ' is-active' : ''}`}
+                  aria-pressed={rootScope === opt.value}
+                  disabled={loading || busy}
+                  onClick={() => {
+                    setRootScope(opt.value);
+                    searchFolders(query, opt.value);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <form
               className="edit-drive-search"
               onSubmit={(e) => {
                 e.preventDefault();
-                searchFolders(query);
+                searchFolders(query, rootScope);
               }}
             >
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search folder in FULL RAW or paste Drive URL…"
+                placeholder={rootScope ? `Search folder in ${rootScope} or paste Drive URL…` : 'Search any Drive folder or paste Drive URL…'}
                 disabled={loading || busy}
               />
               <button type="submit" className="edit-btn edit-btn-ghost" disabled={loading || busy}>
@@ -243,7 +268,7 @@ export function EditDriveModal({
                   className="edit-btn edit-btn-ghost"
                   onClick={() => {
                     setQuery('');
-                    searchFolders('');
+                    searchFolders('', rootScope);
                   }}
                   disabled={loading || busy}
                 >
@@ -281,7 +306,7 @@ export function EditDriveModal({
           <div className="edit-drive-body">
             {driveLinkedCount === 0 ? (
               <div className="edit-drive-empty">
-                <p>No Google Drive-linked photos in this session yet. Use &ldquo;☁ Drive&rdquo; to import a folder from FULL RAW first.</p>
+                <p>No Google Drive-linked photos in this session yet. Use &ldquo;☁ Drive&rdquo; to import a folder first.</p>
               </div>
             ) : renameResult ? (
               <div className="edit-drive-result">
