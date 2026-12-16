@@ -1619,6 +1619,17 @@ button.public-delivery-invoice{
   background:rgba(220,38,38,.08);
   color:#dc2626;
 }
+.public-utility-link.is-security{
+  padding:5px 11px;
+  border:1px solid rgba(220,38,38,.22);
+  background:rgba(220,38,38,.06);
+  color:#b91c1c;
+}
+.public-utility-link.is-security:hover:not(:disabled){
+  border-color:rgba(220,38,38,.36);
+  background:rgba(220,38,38,.12);
+  color:#dc2626;
+}
 .public-utility-link:disabled{
   opacity:.5;
   cursor:default;
@@ -1697,6 +1708,16 @@ button.public-delivery-invoice{
   .public-utility-link.is-danger:hover:not(:disabled){
     background:rgba(248,113,113,.12);
     color:#f87171;
+  }
+  .public-utility-link.is-security{
+    border-color:rgba(248,113,113,.28);
+    background:rgba(248,113,113,.10);
+    color:#fca5a5;
+  }
+  .public-utility-link.is-security:hover:not(:disabled){
+    border-color:rgba(248,113,113,.44);
+    background:rgba(248,113,113,.18);
+    color:#fecaca;
   }
 }
 .public-pwd-overlay{
