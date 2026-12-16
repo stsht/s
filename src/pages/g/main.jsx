@@ -3099,7 +3099,20 @@ function VaultGalleryView({ vaultCode }) {
   const [pwdBusy, setPwdBusy] = useState(false);
   const [pwdError, setPwdError] = useState('');
   const [pwdSuccess, setPwdSuccess] = useState('');
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return window.localStorage.getItem('ss_vault_view_mode') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const inputRef = useRef(null);
+
+  function selectViewMode(mode) {
+    const next = mode === 'list' ? 'list' : 'grid';
+    setViewMode(next);
+    try { window.localStorage.setItem('ss_vault_view_mode', next); } catch {}
+  }
 
   useEffect(() => {
     document.title = 'Personal Vault — StarShots';
@@ -3276,17 +3289,50 @@ function VaultGalleryView({ vaultCode }) {
         </header>
         <div className="public-delivery-divider" role="presentation" />
         <h1 className="public-delivery-greeting">{clientName || 'Your Photo Vault'}</h1>
-        <p className="public-delivery-subcopy">
-          {sessions.length} {sessions.length === 1 ? 'Photo Session' : 'Photo Sessions'}
-        </p>
+        <div className="public-vault-toolbar">
+          <p className="public-delivery-subcopy">
+            {sessions.length} {sessions.length === 1 ? 'Photo Session' : 'Photo Sessions'}
+          </p>
+          {sessions.length > 0 ? (
+            <div className="public-vault-view-toggle" role="group" aria-label="Layout view">
+              <button
+                type="button"
+                className={`public-vault-view-btn${viewMode === 'grid' ? ' is-active' : ''}`}
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => selectViewMode('grid')}
+                title="Grid view"
+              >
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                  <rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                  <rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                  <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+                </svg>
+                <span>Grid</span>
+              </button>
+              <button
+                type="button"
+                className={`public-vault-view-btn${viewMode === 'list' ? ' is-active' : ''}`}
+                aria-pressed={viewMode === 'list'}
+                onClick={() => selectViewMode('list')}
+                title="List view"
+              >
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+                <span>List</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
 
         {sessions.length ? (
-          <div className="public-vault-grid">
+          <div className={`public-vault-grid${viewMode === 'list' ? ' is-list' : ''}`}>
             {sessions.map((session) => {
               const isDelivered = session.status === 'Delivered';
               const formattedDate = formatVaultEventDate(session.eventDate);
-              return (
-                <article key={session.id} className="public-vault-session">
+              const inner = (
+                <>
                   <div className="public-vault-cover">
                     {session.coverImageUrl ? (
                       <img
@@ -3313,15 +3359,29 @@ function VaultGalleryView({ vaultCode }) {
                     {formattedDate ? (
                       <p className="public-vault-session-date">{formattedDate}</p>
                     ) : null}
-                    {session.galleryPath ? (
-                      <a className="public-vault-open" href={session.galleryPath}>
-                        <span>Open Gallery</span>
-                        <span aria-hidden="true">→</span>
-                      </a>
-                    ) : (
-                      <span className="public-vault-open is-disabled">Preparing Link</span>
-                    )}
+                    {!session.galleryPath ? (
+                      <span className="public-vault-preparing-tag">Preparing Link</span>
+                    ) : null}
                   </div>
+                  {viewMode === 'list' ? (
+                    <span className={`public-vault-list-status ${isDelivered ? 'is-delivered' : 'is-progress'}`}>
+                      {session.status}
+                    </span>
+                  ) : null}
+                </>
+              );
+
+              return session.galleryPath ? (
+                <a
+                  key={session.id}
+                  className="public-vault-session is-clickable"
+                  href={session.galleryPath}
+                >
+                  {inner}
+                </a>
+              ) : (
+                <article key={session.id} className="public-vault-session is-disabled">
+                  {inner}
                 </article>
               );
             })}

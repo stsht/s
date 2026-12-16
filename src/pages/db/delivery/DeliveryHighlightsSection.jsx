@@ -4,6 +4,7 @@ import {
   compressHighlightImage,
   MAX_HERO_HIGHLIGHTS,
   normalizeHeroHighlights,
+  shuffleArray,
 } from '../../../utils/highlights.js';
 
 export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUrl = '' }) {
@@ -25,6 +26,13 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
   const [driveFiles, setDriveFiles] = useState([]);
   const [driveNextPage, setDriveNextPage] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
+  const [confirmDriveShuffle, setConfirmDriveShuffle] = useState(false);
+
+  useEffect(() => {
+    if (!confirmDriveShuffle) return undefined;
+    const t = setTimeout(() => setConfirmDriveShuffle(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmDriveShuffle]);
 
   useEffect(() => {
     if (!deliveryId) {
@@ -276,6 +284,98 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
     }
   }
 
+  async function handleShuffleFromDrive() {
+    if (uploading || loading) return;
+    if (heroPhotos.length > 0 && !confirmDriveShuffle) {
+      setConfirmDriveShuffle(true);
+      return;
+    }
+    setConfirmDriveShuffle(false);
+    setUploading(true);
+    setStatusMsg('Finding Drive folder…');
+    try {
+      const statusRes = await fetch('/api/google-drive-status', { credentials: 'same-origin' });
+      const statusData = await statusRes.json().catch(() => ({}));
+      if (!statusRes.ok || !statusData?.ok || !statusData.connected || statusData.needsReconnect) {
+        throw new Error('Connect Google Drive first (via Pick from Drive).');
+      }
+
+      const cleanFolder = String(folderName || '').trim();
+      const qs = new URLSearchParams();
+      if (driveUrl) qs.set('url', driveUrl);
+      if (cleanFolder && cleanFolder !== 'TBA') qs.set('name', cleanFolder);
+      qs.set('rootFolder', '@starshots.id');
+      const findRes = await fetch(`/api/google-drive-find-folder?${qs.toString()}`, {
+        credentials: 'same-origin',
+      });
+      const findData = await findRes.json().catch(() => ({}));
+      const folders = Array.isArray(findData?.folders) ? findData.folders : [];
+      if (!findRes.ok || !findData?.ok || !folders.length) {
+        throw new Error('No matching folder found in @starshots.id.');
+      }
+
+      setStatusMsg('Listing photos from Drive…');
+      const listRes = await fetch(
+        `/api/google-drive-list-images?folderId=${encodeURIComponent(folders[0].id)}`,
+        { credentials: 'same-origin' },
+      );
+      const listData = await listRes.json().catch(() => ({}));
+      const files = Array.isArray(listData?.files) ? listData.files : [];
+      if (!listRes.ok || !listData?.ok || !files.length) {
+        throw new Error('No photos found in this Drive folder.');
+      }
+
+      const chosen = shuffleArray(files).slice(0, MAX_HERO_HIGHLIGHTS);
+      if (heroPhotos.length > 0) {
+        setStatusMsg('Replacing existing Hero Highlights…');
+        await Promise.all(
+          heroPhotos.map((item) =>
+            fetch('/api/delivery-highlight-delete', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ deliveryId, id: item.id }),
+            }).catch(() => null),
+          ),
+        );
+        setHighlights([]);
+      }
+
+      let uploadedCount = 0;
+      let failedCount = 0;
+      for (let i = 0; i < chosen.length; i += 1) {
+        const item = chosen[i];
+        setStatusMsg(`Shuffling from Drive ${i + 1} / ${chosen.length} (1600px WebP)…`);
+        try {
+          const res = await fetch(
+            `/api/google-drive-file?id=${encodeURIComponent(item.id)}&variant=preview`,
+            { credentials: 'same-origin' },
+          );
+          if (!res.ok) throw new Error('Drive preview fetch failed');
+          const blob = await res.blob();
+          const file = new File([blob], item.name || `drive-hero-${i + 1}.jpg`, {
+            type: blob.type || item.mimeType || 'image/jpeg',
+          });
+          const uploaded = await uploadSingleHighlight(file);
+          uploadedCount += 1;
+          setHighlights((prev) => [...prev, uploaded]);
+        } catch {
+          failedCount += 1;
+        }
+      }
+      window.dispatchEvent(new CustomEvent('ss:highlights-updated', { detail: { deliveryId } }));
+      if (failedCount > 0) {
+        setStatusMsg(`Shuffled ${uploadedCount} from Drive, ${failedCount} failed.`);
+      } else {
+        setStatusMsg(`Shuffled ${uploadedCount} hero ${uploadedCount === 1 ? 'photo' : 'photos'} from Drive ✓`);
+      }
+    } catch (err) {
+      setStatusMsg(err?.message || 'Could not shuffle from Google Drive.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
   const summaryText = loading
     ? 'Loading…'
     : heroPhotos.length
@@ -304,6 +404,15 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
         <div className="dd-highlights-subhead">
           <span>Hero Slideshow ({heroPhotos.length}/{MAX_HERO_HIGHLIGHTS})</span>
           <div className="dd-highlights-actions">
+            <button
+              type="button"
+              className={`dd-highlights-btn${confirmDriveShuffle ? ' is-danger' : ''}`}
+              disabled={uploading || loading}
+              onClick={handleShuffleFromDrive}
+              title={confirmDriveShuffle ? `Tap again to replace ${heroPhotos.length} Hero photos` : 'Shuffle 6 random photos from Google Drive (1600px WebP)'}
+            >
+              {confirmDriveShuffle ? `Replace ${heroPhotos.length} Hero?` : 'Shuffle from Drive'}
+            </button>
             <button
               type="button"
               className="dd-highlights-btn"
