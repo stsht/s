@@ -69,12 +69,18 @@ export function DriveGalleryModal({
   const dragSelectRef = useRef({
     active: false,
     mode: true, // true = select, false = deselect
+    anchorIdx: -1,
+    lastIdx: -1,
+    baseSelected: new Set(),
     timer: null,
     startX: 0,
     startY: 0,
     suppressClickUntil: 0,
-    touchedIds: new Set(),
   });
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const [isDragSelecting, setIsDragSelecting] = useState(false);
 
   const downloadParts = useMemo(() => chunkGalleryDownloadParts(photos, 80, 350 * 1024 * 1024), [photos]);
@@ -266,12 +272,32 @@ export function DriveGalleryModal({
     }
   }, []);
 
+  const applyDragRange = useCallback((currentIdx) => {
+    const ds = dragSelectRef.current;
+    const list = photosRef.current;
+    if (!ds.active || ds.anchorIdx < 0 || currentIdx < 0 || currentIdx >= list.length) return;
+    if (currentIdx === ds.lastIdx) return;
+    ds.lastIdx = currentIdx;
+    const lo = Math.min(ds.anchorIdx, currentIdx);
+    const hi = Math.max(ds.anchorIdx, currentIdx);
+    const next = new Set(ds.baseSelected);
+    for (let i = lo; i <= hi; i += 1) {
+      const id = list[i]?.id;
+      if (!id) continue;
+      if (ds.mode) next.add(id);
+      else next.delete(id);
+    }
+    setSelectedIds(next);
+  }, []);
+
   const endDragSelect = useCallback(() => {
     const ds = dragSelectRef.current;
     clearDragHoldTimer();
     if (ds.active) {
       ds.active = false;
-      ds.touchedIds.clear();
+      ds.anchorIdx = -1;
+      ds.lastIdx = -1;
+      ds.baseSelected = new Set();
       ds.suppressClickUntil = Date.now() + 350;
       setIsDragSelecting(false);
     }
@@ -301,11 +327,13 @@ export function DriveGalleryModal({
 
       e.preventDefault();
       const target = document.elementFromPoint(touch.clientX, touch.clientY);
-      const card = target?.closest?.('[data-drive-photo-id]');
-      const pid = card?.getAttribute?.('data-drive-photo-id');
-      if (pid && !ds.touchedIds.has(pid)) {
-        ds.touchedIds.add(pid);
-        setPhotoSelected(pid, ds.mode);
+      const card = target?.closest?.('[data-drive-photo-idx]');
+      const rawIdx = card?.getAttribute?.('data-drive-photo-idx');
+      if (rawIdx !== null && rawIdx !== undefined && rawIdx !== '') {
+        const parsed = Number(rawIdx);
+        if (Number.isInteger(parsed)) {
+          applyDragRange(parsed);
+        }
       }
 
       // Gentle edge auto-scroll while drag-selecting
@@ -326,11 +354,11 @@ export function DriveGalleryModal({
       window.removeEventListener('touchcancel', endDragSelect);
       clearDragHoldTimer();
     };
-  }, [open, setPhotoSelected, endDragSelect, clearDragHoldTimer]);
+  }, [open, applyDragRange, endDragSelect, clearDragHoldTimer]);
 
   if (!open || typeof document === 'undefined') return null;
 
-  function handleCardTouchStart(photoId, e) {
+  function handleCardTouchStart(photoId, idx, e) {
     if (zipState || e.touches?.length !== 1) return;
     const touch = e.touches[0];
     const ds = dragSelectRef.current;
@@ -340,10 +368,13 @@ export function DriveGalleryModal({
     ds.timer = setTimeout(() => {
       ds.timer = null;
       ds.active = true;
-      ds.mode = !selectedIds.has(photoId);
-      ds.touchedIds = new Set([photoId]);
+      const currentSelected = selectedIdsRef.current;
+      ds.baseSelected = new Set(currentSelected);
+      ds.mode = !currentSelected.has(photoId);
+      ds.anchorIdx = idx;
+      ds.lastIdx = -1;
       setIsDragSelecting(true);
-      setPhotoSelected(photoId, ds.mode);
+      applyDragRange(idx);
       try { navigator.vibrate?.(16); } catch {}
     }, 280);
   }
@@ -359,9 +390,10 @@ export function DriveGalleryModal({
       <div
         key={photo.id}
         data-drive-photo-id={photo.id}
+        data-drive-photo-idx={idx}
         className={`pg-drive-card pg-drive-card--${viewMode}${isSelected ? ' is-selected' : ''}${selectionMode ? ' is-selecting' : ''}`}
         style={cardRatio}
-        onTouchStart={(e) => handleCardTouchStart(photo.id, e)}
+        onTouchStart={(e) => handleCardTouchStart(photo.id, idx, e)}
         onContextMenu={(e) => {
           if (dragSelectRef.current.active || isDragSelecting) e.preventDefault();
         }}
