@@ -1763,6 +1763,8 @@ input.no-spinner::-webkit-inner-spin-button{
   padding: 0 14px 14px;
 }
 .composer-page .invoice-session-fields label:first-child,
+.composer-page .invoice-session-fields label:nth-child(2),
+.composer-page .invoice-session-fields label:nth-child(3),
 .composer-page .invoice-session-fields label:last-child {
   grid-column: 1 / -1;
 }

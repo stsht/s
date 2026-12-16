@@ -18,10 +18,9 @@ import { DeliveryMessageBox } from './DeliveryMessageBox.jsx';
 import { DeliveryHighlightsSection } from './DeliveryHighlightsSection.jsx';
 import { DeliveryStorageSection } from './DeliveryStorageSection.jsx';
 import { DeliveryGuestShareSection } from './DeliveryGuestShareSection.jsx';
-import { DeliveryVaultSection } from './DeliveryVaultSection.jsx';
 import { DeliveryAccessLogs } from './DeliveryAccessLogs.jsx';
 import { buildDeliveryMessage, buildPaymentMessage } from '../../../features/deliveries/deliveryMessages.js';
-import { readUseLastNamePref, writeUseLastNamePref } from '../../../utils/salutationPrefs.js';
+import { readUseLastNamePref, writeUseLastNamePref, SALUTATION_PREF_EVENT } from '../../../utils/salutationPrefs.js';
 import { normalizeFolderName } from '../../l/linkHelpers.js';
 
 function findLinkedClientInvoice(delivery = {}, invoices = []) {
@@ -93,18 +92,34 @@ function summarizeInvoiceBalance(invoice) {
 export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, onDeleted, onRefresh }) {
   const [currentDelivery, setCurrentDelivery] = useState(delivery || {});
   const salutationKeys = [
-    currentDelivery?.event_key ? `evt:${currentDelivery.event_key}` : '',
     currentDelivery?.client_id ? `cli:${currentDelivery.client_id}` : '',
+    currentDelivery?.event_key ? `evt:${currentDelivery.event_key}` : '',
     currentDelivery?.id ? `del:${currentDelivery.id}` : '',
   ].filter(Boolean);
   const [lastNamePreference, setLastNamePreference] = useState(() => ({
     deliveryId: String(delivery?.id || ''),
     enabled: readUseLastNamePref([
-      delivery?.event_key ? `evt:${delivery.event_key}` : '',
       delivery?.client_id ? `cli:${delivery.client_id}` : '',
+      delivery?.event_key ? `evt:${delivery.event_key}` : '',
       delivery?.id ? `del:${delivery.id}` : '',
     ]),
   }));
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPrefChange = () => {
+      const keys = [
+        currentDelivery?.client_id ? `cli:${currentDelivery.client_id}` : '',
+        currentDelivery?.event_key ? `evt:${currentDelivery.event_key}` : '',
+        currentDelivery?.id ? `del:${currentDelivery.id}` : '',
+      ].filter(Boolean);
+      setLastNamePreference({
+        deliveryId: String(currentDelivery?.id || ''),
+        enabled: readUseLastNamePref(keys),
+      });
+    };
+    window.addEventListener(SALUTATION_PREF_EVENT, onPrefChange);
+    return () => window.removeEventListener(SALUTATION_PREF_EVENT, onPrefChange);
+  }, [currentDelivery?.client_id, currentDelivery?.event_key, currentDelivery?.id]);
   const useLastName = lastNamePreference.deliveryId === String(currentDelivery?.id || '')
     ? lastNamePreference.enabled
     : readUseLastNamePref(salutationKeys);
@@ -159,8 +174,8 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
 
   useEffect(() => {
     const keys = [
-      delivery?.event_key ? `evt:${delivery.event_key}` : '',
       delivery?.client_id ? `cli:${delivery.client_id}` : '',
+      delivery?.event_key ? `evt:${delivery.event_key}` : '',
       delivery?.id ? `del:${delivery.id}` : '',
     ].filter(Boolean);
     setLastNamePreference({ deliveryId: String(delivery?.id || ''), enabled: readUseLastNamePref(keys) });
@@ -623,16 +638,6 @@ export function DeliveryDetail({ delivery, invoices = [], onClose, onRepaired, o
                   onRepaired?.(next);
                 }}
               />
-              {currentDelivery?.client_id ? (
-                <DeliveryVaultSection
-                  delivery={currentDelivery}
-                  onUpdated={(patch) => {
-                    const next = { ...currentDelivery, ...patch };
-                    setCurrentDelivery(next);
-                    onRepaired?.(next);
-                  }}
-                />
-              ) : null}
               <DeliveryStorageSection
                 deliveryId={currentDelivery.id}
               />

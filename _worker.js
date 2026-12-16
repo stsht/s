@@ -680,8 +680,14 @@ async function hashVaultPasscode(passcode) {
   return `${GALLERY_HASH_ALGO}$${GALLERY_HASH_ITERATIONS}$${salt}$${digest}`;
 }
 
+async function encodeVaultPasscodeForStorage(env, passcode) {
+  const hash = await hashVaultPasscode(passcode);
+  const enc = await encryptGalleryPasswordToken(env, passcode);
+  return enc ? `${hash}\n${enc}` : hash;
+}
+
 async function verifyVaultPasscode(client, passcode) {
-  const stored = String(client?.vault_passcode_hash || '').trim();
+  const stored = String(client?.vault_passcode_hash || '').replace(ENC_PASSWORD_MARKER_RE, '').trim();
   const attempt = String(passcode || '').trim();
   if (!stored || !attempt) return false;
   const parts = stored.split('$');
@@ -2882,6 +2888,15 @@ async function handleDbSearch(request, env, ctx) {
 
   // Clients is derived from client records, invoices, and deliveries.
   const clients = buildClientSummaries(clientRows, allInvoices, allDeliveries, q);
+  const rawClientById = new Map((Array.isArray(clientRows) ? clientRows : []).map((c) => [String(c?.id || ''), c]));
+  await Promise.all(
+    clients.map(async (c) => {
+      const raw = c.client_id ? rawClientById.get(c.client_id) : null;
+      if (!raw?.vault_passcode_hash) return;
+      const dec = await decryptGalleryPasswordToken(env, raw.vault_passcode_hash);
+      if (dec) c.vault_passcode = dec;
+    }),
+  );
   const matchedClientIds = new Set(clients.map((c) => String(c.client_id || '').trim()).filter(Boolean));
   const matchedInvoiceIds = new Set(clients.flatMap((c) => (Array.isArray(c.invoice_ids) ? c.invoice_ids : [])));
 
@@ -4773,7 +4788,7 @@ async function handleAdminClientVaultUpdate(request, env) {
       if (!nextCode) nextCode = generateVaultCode();
       if (!nextPassHash) {
         generatedPasscode = generateVaultPasscode(6);
-        nextPassHash = await hashVaultPasscode(generatedPasscode);
+        nextPassHash = await encodeVaultPasscodeForStorage(env, generatedPasscode);
       }
       nextEnabled = true;
     } else if (action === 'disable') {
@@ -4784,7 +4799,7 @@ async function handleAdminClientVaultUpdate(request, env) {
       nextEnabled = true;
       if (!nextPassHash) {
         generatedPasscode = generateVaultPasscode(6);
-        nextPassHash = await hashVaultPasscode(generatedPasscode);
+        nextPassHash = await encodeVaultPasscodeForStorage(env, generatedPasscode);
       }
     } else if (action === 'reset_passcode') {
       const customRaw = typeof body.passcode === 'string' ? body.passcode.trim() : '';
@@ -4795,7 +4810,7 @@ async function handleAdminClientVaultUpdate(request, env) {
       } else {
         generatedPasscode = generateVaultPasscode(6);
       }
-      nextPassHash = await hashVaultPasscode(generatedPasscode);
+      nextPassHash = await encodeVaultPasscodeForStorage(env, generatedPasscode);
       nextVersion += 1;
       if (!nextCode) nextCode = generateVaultCode();
     }
@@ -4813,6 +4828,8 @@ async function handleAdminClientVaultUpdate(request, env) {
       })
     });
 
+    const visiblePasscode = generatedPasscode || (nextPassHash ? await decryptGalleryPasswordToken(env, nextPassHash) : '');
+
     return json({
       ok: true,
       vault: {
@@ -4820,6 +4837,7 @@ async function handleAdminClientVaultUpdate(request, env) {
         vault_enabled: nextEnabled,
         vault_code: nextCode || '',
         has_passcode: Boolean(nextPassHash),
+        vault_passcode: visiblePasscode,
         vault_version: nextVersion,
         vault_path: nextCode ? `/v/${nextCode}` : ''
       },
