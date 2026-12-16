@@ -1708,9 +1708,6 @@ export function RecordRow({
                   </div>
                 </div>
               ))}
-              {!sharedDeliveries.length && buildSessionLinkHref ? (
-                <div className="record-row-session-footer"><a className="record-row-session-add" href={buildSessionLinkHref('', row.eventDate)} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}>+ Add Shared Gallery (All Sessions)</a></div>
-              ) : null}
             </div>
           ) : null}
 
