@@ -3289,11 +3289,8 @@ function VaultGalleryView({ vaultCode }) {
         </header>
         <div className="public-delivery-divider" role="presentation" />
         <h1 className="public-delivery-greeting">{clientName || 'Your Photo Vault'}</h1>
-        <div className="public-vault-toolbar">
-          <p className="public-delivery-subcopy">
-            {sessions.length} {sessions.length === 1 ? 'Photo Session' : 'Photo Sessions'}
-          </p>
-          {sessions.length > 0 ? (
+        {sessions.length > 0 ? (
+          <div className="public-vault-toolbar">
             <div className="public-vault-view-toggle" role="group" aria-label="Layout view">
               <button
                 type="button"
@@ -3323,8 +3320,8 @@ function VaultGalleryView({ vaultCode }) {
                 <span>List</span>
               </button>
             </div>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         {sessions.length ? (
           <div className={`public-vault-grid${viewMode === 'list' ? ' is-list' : ''}`}>
