@@ -65,6 +65,17 @@ export function DriveGalleryModal({
   const cancelRef = useRef(false);
   const preloadedRef = useRef(new Map());
   const touchStartRef = useRef(null);
+  const gridScrollRef = useRef(null);
+  const dragSelectRef = useRef({
+    active: false,
+    mode: true, // true = select, false = deselect
+    timer: null,
+    startX: 0,
+    startY: 0,
+    suppressClickUntil: 0,
+    touchedIds: new Set(),
+  });
+  const [isDragSelecting, setIsDragSelecting] = useState(false);
 
   const downloadParts = useMemo(() => chunkGalleryDownloadParts(photos, 80, 350 * 1024 * 1024), [photos]);
   const selectedPhotos = useMemo(
@@ -238,6 +249,107 @@ export function DriveGalleryModal({
     }
   }
 
+  const setPhotoSelected = useCallback((id, shouldSelect) => {
+    setSelectedIds((prev) => {
+      const has = prev.has(id);
+      if (shouldSelect === has) return prev;
+      const next = new Set(prev);
+      if (shouldSelect) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const clearDragHoldTimer = useCallback(() => {
+    const ds = dragSelectRef.current;
+    if (ds.timer) {
+      clearTimeout(ds.timer);
+      ds.timer = null;
+    }
+  }, []);
+
+  const endDragSelect = useCallback(() => {
+    const ds = dragSelectRef.current;
+    clearDragHoldTimer();
+    if (ds.active) {
+      ds.active = false;
+      ds.touchedIds.clear();
+      ds.suppressClickUntil = Date.now() + 350;
+      setIsDragSelecting(false);
+    }
+  }, [clearDragHoldTimer]);
+
+  // Attach non-passive touchmove on grid container so drag-select smoothly prevents scroll only while active
+  useEffect(() => {
+    if (!open) return undefined;
+    const el = gridScrollRef.current;
+    if (!el) return undefined;
+
+    function handleTouchMove(e) {
+      const ds = dragSelectRef.current;
+      const touch = e.touches?.[0];
+      if (!touch) return;
+
+      if (!ds.active) {
+        if (ds.timer) {
+          const dx = Math.abs(touch.clientX - ds.startX);
+          const dy = Math.abs(touch.clientY - ds.startY);
+          if (dx > 10 || dy > 10) {
+            clearDragHoldTimer();
+          }
+        }
+        return;
+      }
+
+      e.preventDefault();
+      const target = document.elementFromPoint(touch.clientX, touch.clientY);
+      const card = target?.closest?.('[data-drive-photo-id]');
+      const pid = card?.getAttribute?.('data-drive-photo-id');
+      if (pid && !ds.touchedIds.has(pid)) {
+        ds.touchedIds.add(pid);
+        setPhotoSelected(pid, ds.mode);
+      }
+
+      // Gentle edge auto-scroll while drag-selecting
+      const rect = el.getBoundingClientRect();
+      if (touch.clientY > rect.bottom - 56) {
+        el.scrollTop += 14;
+      } else if (touch.clientY < rect.top + 56) {
+        el.scrollTop -= 14;
+      }
+    }
+
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    window.addEventListener('touchend', endDragSelect);
+    window.addEventListener('touchcancel', endDragSelect);
+    return () => {
+      el.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchend', endDragSelect);
+      window.removeEventListener('touchcancel', endDragSelect);
+      clearDragHoldTimer();
+    };
+  }, [open, setPhotoSelected, endDragSelect, clearDragHoldTimer]);
+
+  function handleCardTouchStart(photoId, e) {
+    if (zipState || e.touches?.length !== 1) return;
+    const touch = e.touches[0];
+    const ds = dragSelectRef.current;
+    clearDragHoldTimer();
+    ds.startX = touch.clientX;
+    ds.startY = touch.clientY;
+    ds.timer = setTimeout(() => {
+      ds.timer = null;
+      ds.active = true;
+      ds.mode = !selectedIds.has(photoId);
+      ds.touchedIds = new Set([photoId]);
+      setIsDragSelecting(true);
+      setPhotoSelected(photoId, ds.mode);
+      try { navigator.vibrate?.(16); } catch {}
+    }, 280);
+  }
+
+  const selectionMode = selectedIds.size > 0;
+
   function renderPhotoCard(photo, idx) {
     const isSelected = selectedIds.has(photo.id);
     const cardRatio = viewMode === 'natural' && photo.width > 0 && photo.height > 0
@@ -246,44 +358,67 @@ export function DriveGalleryModal({
     return (
       <div
         key={photo.id}
-        className={`pg-drive-card pg-drive-card--${viewMode}${isSelected ? ' is-selected' : ''}`}
+        data-drive-photo-id={photo.id}
+        className={`pg-drive-card pg-drive-card--${viewMode}${isSelected ? ' is-selected' : ''}${selectionMode ? ' is-selecting' : ''}`}
         style={cardRatio}
+        onTouchStart={(e) => handleCardTouchStart(photo.id, e)}
+        onContextMenu={(e) => {
+          if (dragSelectRef.current.active || isDragSelecting) e.preventDefault();
+        }}
       >
         <button
           type="button"
           className="pg-drive-thumb-btn"
           onClick={() => {
+            if (Date.now() < dragSelectRef.current.suppressClickUntil) return;
+            if (selectionMode) {
+              toggleSelect(photo.id);
+              return;
+            }
             setSlideDir('none');
             setDragOffsetX(0);
             setLightboxIdx(idx);
           }}
-          aria-label={`View ${photo.name}`}
+          aria-label={selectionMode ? (isSelected ? `Deselect ${photo.name}` : `Select ${photo.name}`) : `View ${photo.name}`}
         >
           <img
             src={photo.thumbUrl}
             alt={photo.name}
             loading="lazy"
             decoding="async"
+            draggable={false}
           />
         </button>
         <button
           type="button"
           className={`pg-drive-check${isSelected ? ' is-checked' : ''}`}
-          onClick={() => toggleSelect(photo.id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (Date.now() < dragSelectRef.current.suppressClickUntil) return;
+            toggleSelect(photo.id);
+          }}
           aria-label={isSelected ? `Deselect ${photo.name}` : `Select ${photo.name}`}
         >
-          {isSelected ? '✓' : ''}
+          {isSelected ? (
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 8.2L6.6 11.3L12.5 5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : null}
         </button>
-        <a
-          className="pg-drive-dl-icon"
-          href={photo.downloadUrl}
-          download={photo.name}
-          aria-label={`Download ${photo.name}`}
-          title="Download original photo"
-          onClick={(e) => e.stopPropagation()}
-        >
-          ↓
-        </a>
+        {!selectionMode ? (
+          <a
+            className="pg-drive-dl-icon"
+            href={photo.downloadUrl}
+            download={photo.name}
+            aria-label={`Download ${photo.name}`}
+            title="Download original photo"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v7.8M4.8 7.5L8 10.7l3.2-3.2M3 13h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </a>
+        ) : null}
       </div>
     );
   }
@@ -299,16 +434,36 @@ export function DriveGalleryModal({
     >
       <div className="pg-drive-shell">
         <header className="pg-drive-header">
-          <div className="pg-drive-title-wrap">
-            <strong>{folderLabel || 'Photo Gallery'}</strong>
-            <span>
-              {photos.length} {photos.length === 1 ? 'photo' : 'photos'}
-              {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ''}
-            </span>
+          <div className="pg-drive-header-top">
+            <div className="pg-drive-title-wrap">
+              <strong>{folderLabel || 'Photo Gallery'}</strong>
+              <span>
+                {selectionMode ? (
+                  <>
+                    <b className="pg-drive-sel-count">{selectedIds.size} selected</b>
+                    {' · Tap photos or hold & drag'}
+                  </>
+                ) : (
+                  `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`
+                )}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="pg-drive-close"
+              onClick={onClose}
+              disabled={Boolean(zipState)}
+              aria-label="Close gallery"
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+            </button>
           </div>
-          <div className="pg-drive-actions">
-            {photos.length > 0 && (
-              <>
+
+          {photos.length > 0 && (
+            <div className="pg-drive-toolbar">
+              <div className="pg-drive-toolbar-group">
                 <div className="pg-drive-seg" role="group" aria-label="Thumbnail crop style">
                   <button
                     type="button"
@@ -325,7 +480,7 @@ export function DriveGalleryModal({
                     Natural
                   </button>
                 </div>
-                <div className="pg-drive-seg" role="group" aria-label="Grid size">
+                <div className="pg-drive-seg pg-drive-seg--density" role="group" aria-label="Grid size">
                   <button
                     type="button"
                     className={gridDensity === 's' ? 'is-active' : ''}
@@ -351,6 +506,9 @@ export function DriveGalleryModal({
                     L
                   </button>
                 </div>
+              </div>
+
+              <div className="pg-drive-toolbar-group pg-drive-toolbar-right">
                 <button
                   type="button"
                   className="pg-drive-btn pg-drive-btn--ghost"
@@ -365,57 +523,56 @@ export function DriveGalleryModal({
                 >
                   {selectedIds.size === photos.length ? 'Deselect All' : 'Select All'}
                 </button>
-              </>
-            )}
-            {selectedIds.size > 0 ? (
-              <>
-                <button
-                  type="button"
-                  className="pg-drive-btn pg-drive-btn--ghost"
-                  onClick={() => setSelectedIds(new Set())}
-                  disabled={Boolean(zipState)}
-                >
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  className="pg-drive-btn pg-drive-btn--primary"
-                  disabled={Boolean(zipState)}
-                  onClick={() => downloadAsZip(
-                    selectedPhotos,
-                    `${safeBase}-Selected.zip`,
-                    `Selected (${selectedPhotos.length})`,
-                  )}
-                >
-                  Download Selected ({selectedPhotos.length})
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="pg-drive-btn pg-drive-btn--primary"
-                disabled={Boolean(zipState) || photos.length === 0}
-                onClick={() => {
-                  if (downloadParts.length <= 1) {
-                    downloadAsZip(photos, `${safeBase}.zip`, 'All Photos');
-                  } else {
-                    setPartsOpen((v) => !v);
-                  }
-                }}
-              >
-                {downloadParts.length > 1 ? `Download All (${downloadParts.length} Parts)` : 'Download All'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="pg-drive-close"
-              onClick={onClose}
-              disabled={Boolean(zipState)}
-              aria-label="Close gallery"
-            >
-              ×
-            </button>
-          </div>
+                {selectionMode ? (
+                  <>
+                    <button
+                      type="button"
+                      className="pg-drive-btn pg-drive-btn--ghost"
+                      onClick={() => setSelectedIds(new Set())}
+                      disabled={Boolean(zipState)}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="pg-drive-btn pg-drive-btn--accent"
+                      disabled={Boolean(zipState)}
+                      onClick={() => downloadAsZip(
+                        selectedPhotos,
+                        `${safeBase}-Selected.zip`,
+                        `Selected (${selectedPhotos.length})`,
+                      )}
+                    >
+                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M8 2.5v7.5M5 7.2L8 10.2l3-3M3 12.8h10" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      <span>Download ({selectedPhotos.length})</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="pg-drive-btn pg-drive-btn--primary"
+                    disabled={Boolean(zipState) || photos.length === 0}
+                    onClick={() => {
+                      if (downloadParts.length <= 1) {
+                        downloadAsZip(photos, `${safeBase}.zip`, 'All Photos');
+                      } else {
+                        setPartsOpen((v) => !v);
+                      }
+                    }}
+                  >
+                    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M8 2.5v7.5M5 7.2L8 10.2l3-3M3 12.8h10" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>
+                      {downloadParts.length > 1 ? `Download All · ${downloadParts.length} Parts` : 'Download All'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </header>
 
         {partsOpen && downloadParts.length > 1 && (
@@ -470,7 +627,7 @@ export function DriveGalleryModal({
 
         {zipError && <div className="pg-drive-error">{zipError}</div>}
 
-        <div className="pg-drive-grid-scroll">
+        <div ref={gridScrollRef} className={`pg-drive-grid-scroll${isDragSelecting ? ' is-drag-selecting' : ''}`}>
           {viewMode === 'square' ? (
             <div
               className="pg-drive-grid pg-drive-grid--square"

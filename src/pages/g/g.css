@@ -2423,14 +2423,20 @@ button.public-delivery-invoice{
   width:100%;
 }
 .pg-drive-header{
+  display:grid;
+  gap:10px;
+  padding:14px 18px 12px;
+  border-bottom:1px solid rgba(255,255,255,.08);
+  background:rgba(14,16,20,.94);
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+}
+.pg-drive-header-top{
   display:flex;
   align-items:center;
   justify-content:space-between;
   gap:12px;
-  padding:14px 18px;
-  border-bottom:1px solid rgba(255,255,255,.1);
-  background:rgba(14,16,20,.96);
-  flex-wrap:wrap;
+  min-width:0;
 }
 .pg-drive-title-wrap{
   display:grid;
@@ -2438,61 +2444,106 @@ button.public-delivery-invoice{
   min-width:0;
 }
 .pg-drive-title-wrap strong{
-  font-size:0.98rem;
-  font-weight:700;
-  letter-spacing:-.01em;
+  font-size:1rem;
+  font-weight:650;
+  letter-spacing:-.015em;
+  color:#fafafa;
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
 }
 .pg-drive-title-wrap span{
-  font-size:0.78rem;
-  color:rgba(255,255,255,.65);
+  font-size:0.76rem;
+  color:rgba(255,255,255,.56);
 }
-.pg-drive-actions{
+.pg-drive-sel-count{
+  color:#60a5fa;
+  font-weight:650;
+}
+.pg-drive-toolbar{
   display:flex;
   align-items:center;
-  gap:8px;
+  justify-content:space-between;
+  gap:8px 12px;
   flex-wrap:wrap;
+}
+.pg-drive-toolbar-group{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  flex-wrap:wrap;
+}
+.pg-drive-toolbar-right{
+  margin-left:auto;
 }
 .pg-drive-btn{
   appearance:none;
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  height:34px;
-  padding:0 14px;
-  border-radius:10px;
+  gap:6px;
+  height:32px;
+  padding:0 13px;
+  border-radius:999px;
   font:inherit;
-  font-size:0.8rem;
-  font-weight:650;
+  font-size:0.76rem;
+  font-weight:600;
+  letter-spacing:-.005em;
   text-decoration:none;
   cursor:pointer;
   white-space:nowrap;
+  transition:background .15s ease,border-color .15s ease,transform .12s ease,opacity .15s ease;
 }
+.pg-drive-btn svg{
+  width:13px;
+  height:13px;
+  flex:none;
+}
+.pg-drive-btn:active:not(:disabled){transform:scale(.97);}
 .pg-drive-btn:disabled{opacity:.45;cursor:default;}
 .pg-drive-btn--primary{
   border:0;
-  background:#f4f4f5;
-  color:#111318;
+  background:#ffffff;
+  color:#0f1115;
+  box-shadow:0 1px 2px rgba(0,0,0,.25);
 }
+.pg-drive-btn--primary:hover:not(:disabled){background:#e4e4e7;}
+.pg-drive-btn--accent{
+  border:0;
+  background:#2563eb;
+  color:#ffffff;
+  box-shadow:0 2px 10px rgba(37,99,235,.35);
+}
+.pg-drive-btn--accent:hover:not(:disabled){background:#3b82f6;}
 .pg-drive-btn--ghost{
-  border:1px solid rgba(255,255,255,.18);
-  background:rgba(255,255,255,.06);
-  color:#f4f4f5;
+  border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.05);
+  color:rgba(244,244,245,.9);
+}
+.pg-drive-btn--ghost:hover:not(:disabled){
+  background:rgba(255,255,255,.11);
+  border-color:rgba(255,255,255,.2);
 }
 .pg-drive-close{
   appearance:none;
-  width:34px;
-  height:34px;
-  border:0;
-  border-radius:10px;
-  background:rgba(255,255,255,.08);
-  color:#f4f4f5;
-  font-size:22px;
-  line-height:1;
+  width:32px;
+  height:32px;
+  flex:none;
+  display:grid;
+  place-items:center;
+  border:1px solid rgba(255,255,255,.1);
+  border-radius:999px;
+  background:rgba(255,255,255,.06);
+  color:rgba(244,244,245,.88);
   cursor:pointer;
+  transition:background .15s ease,transform .12s ease;
 }
+.pg-drive-close svg{
+  width:14px;
+  height:14px;
+}
+.pg-drive-close:hover:not(:disabled){background:rgba(255,255,255,.14);}
+.pg-drive-close:active:not(:disabled){transform:scale(.94);}
 .pg-drive-parts-bar{
   padding:12px 18px;
   border-bottom:1px solid rgba(255,255,255,.1);
@@ -2563,32 +2614,42 @@ button.public-delivery-invoice{
   overflow:auto;
   padding:14px 16px 32px;
 }
+.pg-drive-grid-scroll.is-drag-selecting{
+  touch-action:none;
+  user-select:none;
+  -webkit-user-select:none;
+}
 .pg-drive-seg{
   display:inline-flex;
   align-items:center;
   padding:2px;
-  border-radius:10px;
-  background:rgba(255,255,255,.07);
-  border:1px solid rgba(255,255,255,.12);
+  border-radius:999px;
+  background:rgba(255,255,255,.055);
+  border:1px solid rgba(255,255,255,.1);
   gap:2px;
 }
 .pg-drive-seg button{
   appearance:none;
-  height:28px;
-  padding:0 9px;
+  height:26px;
+  padding:0 10px;
   border:0;
-  border-radius:7px;
+  border-radius:999px;
   background:transparent;
-  color:rgba(244,244,245,.68);
+  color:rgba(244,244,245,.62);
   font:inherit;
-  font-size:0.74rem;
-  font-weight:650;
+  font-size:0.72rem;
+  font-weight:600;
   cursor:pointer;
   transition:background .15s ease,color .15s ease;
 }
+.pg-drive-seg--density button{
+  min-width:26px;
+  padding:0 8px;
+}
+.pg-drive-seg button:hover{color:#ffffff;}
 .pg-drive-seg button.is-active{
-  background:#f4f4f5;
-  color:#111318;
+  background:rgba(255,255,255,.16);
+  color:#ffffff;
 }
 .pg-drive-grid--square{
   display:grid;
@@ -2621,7 +2682,10 @@ button.public-delivery-invoice{
 .pg-drive-card--square{
   aspect-ratio:1/1;
 }
-.pg-drive-card.is-selected{border-color:#3b82f6;}
+.pg-drive-card{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
+.pg-drive-card.is-selected{border-color:#3b82f6;box-shadow:0 0 0 1px rgba(59,130,246,.4);}
+.pg-drive-card.is-selected .pg-drive-thumb-btn img{transform:scale(.94);border-radius:6px;transition:transform .16s cubic-bezier(.16,1,.3,1);}
+.pg-drive-thumb-btn img{transition:transform .16s cubic-bezier(.16,1,.3,1);}
 .pg-drive-thumb-btn{
   appearance:none;
   width:100%;
@@ -2648,14 +2712,14 @@ button.public-delivery-invoice{
   position:absolute;
   top:8px;
   left:8px;
-  width:26px;
-  height:26px;
+  width:24px;
+  height:24px;
   border-radius:999px;
-  border:2px solid rgba(255,255,255,.85);
-  background:rgba(0,0,0,.38);
+  border:1.8px solid rgba(255,255,255,.85);
+  background:rgba(0,0,0,.32);
+  backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px);
   color:#fff;
-  font-size:0.78rem;
-  font-weight:700;
   display:grid;
   place-items:center;
   cursor:pointer;
@@ -2780,3 +2844,6 @@ button.public-delivery-invoice{
   opacity:.68;
   pointer-events:none;
 }
+
+.pg-drive-check svg{width:13px;height:13px;display:block;}
+.pg-drive-dl-icon svg{width:14px;height:14px;display:block;}
