@@ -4973,6 +4973,63 @@ async function handleVaultUnlock(request, env) {
   }
 }
 
+async function handleVaultPasswordChange(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const code = cleanVaultCode(body.code || '');
+  const currentPasscode = String(body.currentPasscode || '').trim();
+  const newPasscode = String(body.newPasscode || '').trim();
+  if (!code) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
+
+  const limited = enforceRateLimit(
+    request,
+    `vault-password-change:${code}`,
+    { limit: 5, windowMs: 5 * 60 * 1000, blockMs: 15 * 60 * 1000 }
+  );
+  if (limited) return limited;
+
+  if (!currentPasscode) return json({ error: 'Enter your current access key.' }, 400, { 'Cache-Control': 'no-store' });
+  if (newPasscode.length < 6) return json({ error: 'New access key must be at least 6 characters.' }, 400, { 'Cache-Control': 'no-store' });
+  if (newPasscode.length > 72) return json({ error: 'Use 72 characters or fewer.' }, 400, { 'Cache-Control': 'no-store' });
+  if (newPasscode === currentPasscode) {
+    return json({ error: 'New access key must be different from your current access key.' }, 400, { 'Cache-Control': 'no-store' });
+  }
+
+  try {
+    const client = await getClientByVaultCode(env, code);
+    if (!client?.id) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
+
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    const session = isAdmin ? { valid: true } : await readVaultSessionCookie(request, env, client);
+    if (!session.valid) return json({ error: 'Unlock your vault first.' }, 401, { 'Cache-Control': 'no-store' });
+
+    if (!(await verifyVaultPasscode(client, currentPasscode))) {
+      return json({ error: 'Current access key is incorrect.' }, 401, { 'Cache-Control': 'no-store' });
+    }
+
+    // Store PBKDF2 hash only (omitting admin-readable encrypted marker) once the client sets their own private vault key.
+    const nextHash = await hashVaultPasscode(newPasscode);
+    const nextVersion = clientVaultVersion(client) + 1;
+    await supabaseFetch(env, `/rest/v1/clients?id=eq.${encodeURIComponent(client.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        vault_passcode_hash: nextHash,
+        vault_version: nextVersion,
+        vault_updated_at: new Date().toISOString()
+      })
+    });
+
+    const refreshed = await createVaultSession(env, client.id, nextVersion);
+    return json(
+      { ok: true, vaultVersion: nextVersion, sessionExpiresAt: refreshed.expiresAt },
+      200,
+      { 'Set-Cookie': refreshed.cookie, 'Cache-Control': 'no-store' }
+    );
+  } catch (error) {
+    return json({ error: publicServerError('vault-password-change', error, 'Could not update access key.') }, 500, { 'Cache-Control': 'no-store' });
+  }
+}
+
 async function handleVaultHighlightImageGet(request, env) {
   try {
     const bucket = requireProofingBucket(env);
@@ -9710,6 +9767,7 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/db-client-vault') return await handleAdminClientVaultUpdate(request, env);
       if (request.method === 'GET' && url.pathname === '/api/vault') return await handleVaultGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/vault-unlock') return await handleVaultUnlock(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/vault-password-change') return await handleVaultPasswordChange(request, env);
       if (request.method === 'GET' && url.pathname === '/api/vault-highlight-image') return await handleVaultHighlightImageGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/invoices-delete') return await handleInvoiceDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
