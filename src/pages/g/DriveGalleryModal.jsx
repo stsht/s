@@ -175,8 +175,6 @@ export function DriveGalleryModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, lightboxIdx, photos.length, zipState, onClose, navigateLightbox]);
 
-  if (!open || typeof document === 'undefined') return null;
-
   function toggleSelect(id) {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -329,6 +327,8 @@ export function DriveGalleryModal({
       clearDragHoldTimer();
     };
   }, [open, setPhotoSelected, endDragSelect, clearDragHoldTimer]);
+
+  if (!open || typeof document === 'undefined') return null;
 
   function handleCardTouchStart(photoId, e) {
     if (zipState || e.touches?.length !== 1) return;
