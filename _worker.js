@@ -2335,6 +2335,7 @@ async function handleSave(request, env) {
   // display key — all link reads are by delivery_id, and public
   // routing resolves via deliveries.base_slug / short_code — so the
   // stored value is free to change without affecting any route.
+  const folderName = String(delivery.folder_name || body.folderName || '').trim();
   let driveFolders = null;
   if (isClientDelivery && folderName) {
     try {
