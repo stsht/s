@@ -3101,17 +3101,17 @@ function VaultGalleryView({ vaultCode }) {
   const [pwdSuccess, setPwdSuccess] = useState('');
   const [viewMode, setViewMode] = useState(() => {
     try {
-      return window.localStorage.getItem('ss_vault_view_mode') === 'list' ? 'list' : 'grid';
+      return window.localStorage.getItem('ss_vault_view_mode_v2') === 'grid' ? 'grid' : 'list';
     } catch {
-      return 'grid';
+      return 'list';
     }
   });
   const inputRef = useRef(null);
 
   function selectViewMode(mode) {
-    const next = mode === 'list' ? 'list' : 'grid';
+    const next = mode === 'grid' ? 'grid' : 'list';
     setViewMode(next);
-    try { window.localStorage.setItem('ss_vault_view_mode', next); } catch {}
+    try { window.localStorage.setItem('ss_vault_view_mode_v2', next); } catch {}
   }
 
   useEffect(() => {
@@ -3294,6 +3294,18 @@ function VaultGalleryView({ vaultCode }) {
             <div className="public-vault-view-toggle" role="group" aria-label="Layout view">
               <button
                 type="button"
+                className={`public-vault-view-btn${viewMode === 'list' ? ' is-active' : ''}`}
+                aria-pressed={viewMode === 'list'}
+                onClick={() => selectViewMode('list')}
+                title="List view"
+              >
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+                <span>List</span>
+              </button>
+              <button
+                type="button"
                 className={`public-vault-view-btn${viewMode === 'grid' ? ' is-active' : ''}`}
                 aria-pressed={viewMode === 'grid'}
                 onClick={() => selectViewMode('grid')}
@@ -3306,18 +3318,6 @@ function VaultGalleryView({ vaultCode }) {
                   <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
                 </svg>
                 <span>Grid</span>
-              </button>
-              <button
-                type="button"
-                className={`public-vault-view-btn${viewMode === 'list' ? ' is-active' : ''}`}
-                aria-pressed={viewMode === 'list'}
-                onClick={() => selectViewMode('list')}
-                title="List view"
-              >
-                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-                <span>List</span>
               </button>
             </div>
           </div>
