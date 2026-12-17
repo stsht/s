@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { buildZipArchive } from '../../utils/cullMedia.js';
 import { chunkGalleryDownloadParts } from '../../utils/googleDrive.js';
+import { shareOrDownloadStoryPolaroid } from '../../utils/storyPolaroid.js';
 
 function formatMb(bytes) {
   const n = Number(bytes || 0);
@@ -59,6 +60,7 @@ export function DriveGalleryModal({
   const [slideDir, setSlideDir] = useState('none'); // 'none' | 'next' | 'prev'
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [activeReadyUrl, setActiveReadyUrl] = useState('');
+  const [storyBusy, setStoryBusy] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
   const [zipState, setZipState] = useState(null); // { label, done, total } | null
   const [zipError, setZipError] = useState('');
@@ -700,6 +702,29 @@ export function DriveGalleryModal({
                 onClick={() => toggleSelect(activeLightboxPhoto.id)}
               >
                 {selectedIds.has(activeLightboxPhoto.id) ? '✓ Selected' : 'Select'}
+              </button>
+              <button
+                type="button"
+                className="pg-drive-btn pg-drive-btn--ghost"
+                disabled={storyBusy}
+                onClick={async () => {
+                  if (storyBusy || !activeLightboxPhoto?.previewUrl) return;
+                  setStoryBusy(true);
+                  try {
+                    await shareOrDownloadStoryPolaroid({
+                      photos: [{ imageUrl: activeLightboxPhoto.previewUrl }],
+                      name: folderLabel,
+                      mode: 'single',
+                    });
+                  } catch {
+                    // Ignore transient failure
+                  } finally {
+                    setStoryBusy(false);
+                  }
+                }}
+                title="Create 9:16 Polaroid IG Story from this photo"
+              >
+                {storyBusy ? 'Creating…' : 'Story'}
               </button>
               <a
                 className="pg-drive-btn pg-drive-btn--primary"

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { buildHighlightDownloadFilename } from '../utils/highlights.js';
+import { shareOrDownloadStoryPolaroid } from '../utils/storyPolaroid.js';
 
 function CloseIcon() {
   return (
@@ -49,6 +50,15 @@ function PauseIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M7 5h3.5v14H7V5Zm6.5 0H17v14h-3.5V5Z" />
+    </svg>
+  );
+}
+
+function StoryIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="4" y="3" width="16" height="18" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="6.8" y="5.8" width="10.4" height="9.2" rx="1" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -246,6 +256,25 @@ export function HighlightLightbox({
     }
   }
 
+  async function handleShareStory(mode = 'single') {
+    if (busyAction) return;
+    const actionKey = mode === 'collage' ? 'story-collage' : 'story-single';
+    setBusyAction(actionKey);
+    try {
+      const targetPhotos = mode === 'collage' ? items : [current];
+      const res = await shareOrDownloadStoryPolaroid({
+        photos: targetPhotos,
+        name: folderLabel,
+        mode,
+      });
+      if (res.method === 'download') flashFeedback('Story saved');
+    } catch {
+      flashFeedback('Could not create Story');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
   return (
     <div
       className="public-hl-lightbox"
@@ -343,6 +372,28 @@ export function HighlightLightbox({
           <DownloadIcon />
           <span>{busyAction === 'save' ? 'Saving…' : (feedback === 'Saved' ? 'Saved' : 'Save')}</span>
         </button>
+        <button
+          type="button"
+          className="public-hl-action-btn"
+          disabled={!!busyAction}
+          onClick={() => handleShareStory('single')}
+          title="Create 9:16 Polaroid IG Story from this photo"
+        >
+          <StoryIcon />
+          <span>{busyAction === 'story-single' ? 'Creating…' : 'Story'}</span>
+        </button>
+        {items.length >= 2 ? (
+          <button
+            type="button"
+            className="public-hl-action-btn"
+            disabled={!!busyAction}
+            onClick={() => handleShareStory('collage')}
+            title={`Create ${Math.min(6, items.length)}-photo Polaroid IG Story collage`}
+          >
+            <StoryIcon />
+            <span>{busyAction === 'story-collage' ? 'Creating…' : `${Math.min(6, items.length)}-Photo Story`}</span>
+          </button>
+        ) : null}
         {canShare ? (
           <button
             type="button"
