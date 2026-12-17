@@ -6,6 +6,7 @@ import {
   normalizeHeroHighlights,
   shuffleArray,
 } from '../../../utils/highlights.js';
+import { shareOrDownloadStoryPolaroid } from '../../../utils/storyPolaroid.js';
 
 export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUrl = '' }) {
   const [highlights, setHighlights] = useState([]);
@@ -29,6 +30,7 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
   const [confirmDriveShuffle, setConfirmDriveShuffle] = useState(false);
   const [focalStatusById, setFocalStatusById] = useState({}); // { [id]: 'saving' | 'saved' | 'error' }
   const [draggingId, setDraggingId] = useState('');
+  const [sharingStory, setSharingStory] = useState(false);
   const panStateRef = useRef(null);
 
   useEffect(() => {
@@ -215,6 +217,30 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
       h.id === item.id ? { ...h, focalX: 50, focalY: 50 } : h
     )));
     saveHeroFocal(item.id, 50, 50);
+  }
+
+  async function handleShareStory() {
+    if (!heroPhotos.length || sharingStory || uploading) return;
+    setSharingStory(true);
+    setStatusMsg('Creating Polaroid Story…');
+    try {
+      const res = await shareOrDownloadStoryPolaroid({
+        photos: heroPhotos,
+        name: folderName,
+        mode: heroPhotos.length >= 2 ? 'collage' : 'single',
+      });
+      if (res.method === 'download') {
+        setStatusMsg('Polaroid Story saved ✓');
+      } else if (res.method === 'share') {
+        setStatusMsg('Ready to share ✓');
+      } else {
+        setStatusMsg('');
+      }
+    } catch (err) {
+      setStatusMsg(err?.message || 'Could not create Polaroid Story.');
+    } finally {
+      setSharingStory(false);
+    }
   }
 
   async function handleDelete(item) {
@@ -543,6 +569,17 @@ export function DeliveryHighlightsSection({ deliveryId, folderName = '', driveUr
             >
               Pick from Drive
             </button>
+            {heroPhotos.length > 0 ? (
+              <button
+                type="button"
+                className="dd-highlights-btn"
+                disabled={uploading || loading || sharingStory}
+                onClick={handleShareStory}
+                title="Generate 9:16 Polaroid IG Story with StarShots logo"
+              >
+                {sharingStory ? 'Creating…' : 'Share Story'}
+              </button>
+            ) : null}
           </div>
         </div>
         <div className="dd-highlights-grid">
