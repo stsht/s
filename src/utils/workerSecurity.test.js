@@ -1094,6 +1094,13 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
     assert.equal(ownedUnlockData.unlockedViaVault, true);
     assert.equal(ownedUnlockData.vaultPath, `/v/${vaultCode}`);
 
+    const ownedSessionCheckRes = await worker.fetch(
+      makeReq(`/api/gallery-session-check?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(ownedSessionCheckRes.status, 200);
+
     const ownedHighlightRes = await worker.fetch(
       makeReq(`/api/public-highlight-image?slug=${ownedDelivery.short_code}&id=${ownedCover.id}`, { ip, headers: { cookie: vaultCookie } }),
       envWithR2,
