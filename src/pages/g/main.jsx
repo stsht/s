@@ -3262,9 +3262,6 @@ function VaultGalleryView({ vaultCode }) {
           </header>
           <div className="public-delivery-divider" role="presentation" />
           <h1 className="public-delivery-greeting">{clientName || 'Personal Vault'}</h1>
-          <p className="public-delivery-subcopy">
-            Enter your personal passcode to view all of your StarShots photo sessions.
-          </p>
           <form className="public-vault-form" onSubmit={handleUnlock}>
             <label htmlFor="vaultPasscode">Vault passcode</label>
             <div className="gate-input">
