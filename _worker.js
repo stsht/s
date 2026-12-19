@@ -490,13 +490,41 @@ async function verifyAdminSessionCookie(request, env) {
   return session.valid;
 }
 
+async function readVaultSessionForDelivery(request, env, deliveryOrId) {
+  const vaultSession = await readVaultSessionCookie(request, env);
+  if (!vaultSession.valid || !vaultSession.clientId) {
+    return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
+  }
+  const hasDeliveryObj = Boolean(deliveryOrId && typeof deliveryOrId === 'object');
+  const delivery = hasDeliveryObj
+    ? deliveryOrId
+    : await getDeliveryById(env, String(deliveryOrId || '').trim()).catch(() => null);
+  if (!delivery?.id || !delivery.client_id || String(delivery.client_id) !== String(vaultSession.clientId)) {
+    return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
+  }
+  const client = await getClientById(env, vaultSession.clientId).catch(() => null);
+  if (!client?.id || !client.vault_enabled || clientVaultVersion(client) !== vaultSession.vaultVersion) {
+    return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
+  }
+  if (isVendorScopedDelivery(delivery, client, null)) {
+    return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
+  }
+  return {
+    valid: true,
+    expiresAt: vaultSession.expiresAt,
+    passwordVersion: deliveryPasswordVersion(delivery),
+    viaVault: true,
+    vaultCode: cleanVaultCode(client.vault_code || '')
+  };
+}
+
 async function readGallerySessionCookie(request, env, deliveryOrId) {
   const hasDeliveryObj = Boolean(deliveryOrId && typeof deliveryOrId === 'object');
   const expectedId = String(hasDeliveryObj ? deliveryOrId.id : (deliveryOrId || '')).trim();
   const expectedVersion = hasDeliveryObj ? deliveryPasswordVersion(deliveryOrId) : null;
   const token = getCookie(request, GALLERY_SESSION_COOKIE);
   const parts = token.split('.');
-  if (!expectedId) return { valid: false, expiresAt: 0, passwordVersion: 0 };
+  if (!expectedId) return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
 
   let sessionDeliveryId = '';
   let sessionVersion = 1;
@@ -508,13 +536,14 @@ async function readGallerySessionCookie(request, env, deliveryOrId) {
   if (parts.length === 6 && parts[0] === 'v3') {
     const [, sid, verRaw, expRaw, n, sig] = parts;
     const ver = Number(verRaw);
-    if (!Number.isSafeInteger(ver) || ver < 1) return { valid: false, expiresAt: 0, passwordVersion: 0 };
-    sessionDeliveryId = sid;
-    sessionVersion = ver;
-    expiresAtRaw = expRaw;
-    nonce = n;
-    signature = sig;
-    payload = `v3.${sid}.${verRaw}.${expRaw}.${n}`;
+    if (Number.isSafeInteger(ver) && ver >= 1) {
+      sessionDeliveryId = sid;
+      sessionVersion = ver;
+      expiresAtRaw = expRaw;
+      nonce = n;
+      signature = sig;
+      payload = `v3.${sid}.${verRaw}.${expRaw}.${n}`;
+    }
   } else if (parts.length === 5 && parts[0] === 'v2') {
     // Legacy v2 cookies only remain valid while password_version === 1.
     // The moment a password is changed or reset (version >= 2), v2 cookies are rejected.
@@ -525,36 +554,39 @@ async function readGallerySessionCookie(request, env, deliveryOrId) {
     nonce = n;
     signature = sig;
     payload = `v2.${sid}.${expRaw}.${n}`;
-  } else {
-    return { valid: false, expiresAt: 0, passwordVersion: 0 };
   }
 
   const expiresAt = Number(expiresAtRaw);
   const now = Date.now();
-  if (
-    sessionDeliveryId !== expectedId
-    || (expectedVersion !== null && sessionVersion !== expectedVersion)
-    || !Number.isSafeInteger(expiresAt)
-    || expiresAt <= now
-    || expiresAt - now > GALLERY_SESSION_MS
-    || !nonce
-    || !signature
-  ) {
-    return { valid: false, expiresAt: 0, passwordVersion: 0 };
-  }
-  if (!await verifySessionSignature(env, 'gallery', payload, signature)) return { valid: false, expiresAt: 0, passwordVersion: 0 };
+  const hasValidToken = Boolean(
+    payload
+    && sessionDeliveryId === expectedId
+    && (expectedVersion === null || sessionVersion === expectedVersion)
+    && Number.isSafeInteger(expiresAt)
+    && expiresAt > now
+    && expiresAt - now <= GALLERY_SESSION_MS
+    && nonce
+    && signature
+    && await verifySessionSignature(env, 'gallery', payload, signature)
+  );
 
-  // When callers pass only a deliveryId string (e.g. /api/open-link or /api/click),
-  // verify password_version against the live delivery row so password changes
-  // immediately revoke stale sessions everywhere.
-  if (expectedVersion === null) {
-    const liveDelivery = await getDeliveryById(env, expectedId).catch(() => null);
-    if (!liveDelivery?.id || deliveryPasswordVersion(liveDelivery) !== sessionVersion) {
-      return { valid: false, expiresAt: 0, passwordVersion: 0 };
+  if (hasValidToken) {
+    // When callers pass only a deliveryId string (e.g. /api/open-link or /api/click),
+    // verify password_version against the live delivery row so password changes
+    // immediately revoke stale sessions everywhere.
+    if (expectedVersion === null) {
+      const liveDelivery = await getDeliveryById(env, expectedId).catch(() => null);
+      if (liveDelivery?.id && deliveryPasswordVersion(liveDelivery) === sessionVersion) {
+        return { valid: true, expiresAt, passwordVersion: sessionVersion, viaVault: false, vaultCode: '' };
+      }
+    } else {
+      return { valid: true, expiresAt, passwordVersion: sessionVersion, viaVault: false, vaultCode: '' };
     }
   }
 
-  return { valid: true, expiresAt, passwordVersion: sessionVersion };
+  // Fallback: if the visitor already unlocked their Personal Vault, seamlessly
+  // authorize access to their own non-vendor deliveries without prompting again.
+  return await readVaultSessionForDelivery(request, env, deliveryOrId);
 }
 
 async function verifyGallerySessionCookie(request, env, deliveryOrId) {
@@ -2543,7 +2575,13 @@ async function handleUnlock(request, env) {
   } else {
     if (gallerySession.valid && !password) {
       const payload = await publicDeliveryPayload(env, delivery);
-      return json({ ok: true, sessionExpiresAt: gallerySession.expiresAt, ...payload });
+      return json({
+        ok: true,
+        sessionExpiresAt: gallerySession.expiresAt,
+        unlockedViaVault: Boolean(gallerySession.viaVault),
+        ...(gallerySession.vaultCode ? { vaultPath: `/v/${gallerySession.vaultCode}` } : {}),
+        ...payload
+      });
     }
 
     // Empty-password probe by a non-admin visitor.

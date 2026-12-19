@@ -912,7 +912,7 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (u.includes(`id=eq.${otherClientDelivery.id}`)) {
+      if (u.includes(`id=eq.${otherClientDelivery.id}`) || u.includes(`short_code=eq.${otherClientDelivery.short_code}`)) {
         return new Response(JSON.stringify([otherClientDelivery]), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -925,6 +925,12 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
         });
       }
       return new Response(JSON.stringify([PASSWORDED_DELIVERY]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/invoices?') || u.includes('/rest/v1/payment_proofs?') || u.includes('/rest/v1/print_selection_')) {
+      return new Response(JSON.stringify([]), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -942,6 +948,12 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (method === 'GET' && u.includes('/rest/v1/')) {
       return new Response(JSON.stringify([]), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -1065,19 +1077,43 @@ test('Personal Vault: ss_vault_session signing, locked zero-leak, vault_version 
     );
     assert.equal(crossClientImgRes.status, 401);
 
-    // 7. Dedicated ss_vault_session MUST be rejected (401) by all admin, gallery, invoice, print, and guest endpoints
+    // 7a. Active ss_vault_session seamlessly unlocks the client's own non-vendor deliveries
+    const ownedUnlockRes = await worker.fetch(
+      makeReq('/api/unlock', {
+        method: 'POST',
+        ip,
+        headers: { cookie: vaultCookie },
+        body: { slug: ownedDelivery.short_code, password: '' },
+      }),
+      envWithR2,
+      {},
+    );
+    assert.equal(ownedUnlockRes.status, 200);
+    const ownedUnlockData = await ownedUnlockRes.json();
+    assert.equal(ownedUnlockData.ok, true);
+    assert.equal(ownedUnlockData.unlockedViaVault, true);
+    assert.equal(ownedUnlockData.vaultPath, `/v/${vaultCode}`);
+
+    const ownedHighlightRes = await worker.fetch(
+      makeReq(`/api/public-highlight-image?slug=${ownedDelivery.short_code}&id=${ownedCover.id}`, { ip, headers: { cookie: vaultCookie } }),
+      envWithR2,
+      {},
+    );
+    assert.equal(ownedHighlightRes.status, 200);
+
+    // 7b. Dedicated ss_vault_session MUST still be rejected (401) by all admin, guest, and cross-client endpoints
     const blockedRequests = [
       makeReq('/api/db', { ip, headers: { cookie: vaultCookie } }),
       makeReq('/api/db-guest-share', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { deliveryId: ownedDelivery.id, enabled: true } }),
       makeReq('/api/db-client-vault', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { clientId: liveClient.id, action: 'disable' } }),
-      makeReq(`/api/public-invoice?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
-      makeReq(`/api/public-payment-proofs?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
-      makeReq(`/api/public-print-photos?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
-      makeReq('/api/public-print-toggle', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: ownedDelivery.short_code, photoId: 'p1', selected: true } }),
-      makeReq('/api/public-guest-share', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: ownedDelivery.short_code, enabled: true } }),
-      makeReq('/api/public-password-change', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: ownedDelivery.short_code, currentPassword: 'x', newPassword: 'newpassword123' } }),
-      makeReq(`/api/gallery-session-check?slug=${ownedDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
-      makeReq(`/api/public-highlight-image?slug=${ownedDelivery.short_code}&id=${ownedCover.id}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-invoice?slug=${otherClientDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-payment-proofs?slug=${otherClientDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-print-photos?slug=${otherClientDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq('/api/public-print-toggle', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: otherClientDelivery.short_code, photoId: 'p1', selected: true } }),
+      makeReq('/api/public-guest-share', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: otherClientDelivery.short_code, enabled: true } }),
+      makeReq('/api/public-password-change', { method: 'POST', ip, headers: { cookie: vaultCookie }, body: { slug: otherClientDelivery.short_code, currentPassword: 'x', newPassword: 'newpassword123' } }),
+      makeReq(`/api/gallery-session-check?slug=${otherClientDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      makeReq(`/api/public-highlight-image?slug=${otherClientDelivery.short_code}&id=${otherCover.id}`, { ip, headers: { cookie: vaultCookie } }),
       makeReq(`/api/guest-gallery?code=${vaultCode}`, { ip, headers: { cookie: vaultCookie } }),
       makeReq('/api/guest-gallery', { ip, headers: { cookie: vaultCookie } }),
     ];
