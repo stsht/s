@@ -2722,7 +2722,7 @@ async function handleGallerySessionCheck(request, env) {
   if (!adminSession.valid) {
     const limited = enforceRateLimit(request, 'gallery-session-check', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 });
     if (limited) return limited;
-    if (!getCookie(request, GALLERY_SESSION_COOKIE)) {
+    if (!getCookie(request, GALLERY_SESSION_COOKIE) && !getCookie(request, VAULT_SESSION_COOKIE)) {
       return json({ ok: false, error: 'Gallery session is no longer active.' }, 401, { 'Cache-Control': 'no-store' });
     }
   }
