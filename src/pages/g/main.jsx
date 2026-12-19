@@ -1818,40 +1818,42 @@ function GalleryLinks({ payload }) {
             </button>
           </div>
         ) : null}
-        <div className="public-utility-footer">
-          <div className="public-utility-links">
-            <button
-              type="button"
-              className="public-utility-link public-pwd-trigger is-security"
-              onClick={() => {
-                const hasGuestLink = Boolean(
-                  (hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0)
-                  && guestShare?.enabled
-                  && guestShare?.path,
-                );
-                setPwdCurrent('');
-                setPwdNext('');
-                setPwdConfirm('');
-                setPwdShow(false);
-                setPwdError('');
-                setPwdSuccess('');
-                setPrivacyView(hasGuestLink ? 'overview' : 'key');
-                setPwdModalOpen(true);
-              }}
-            >
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
-                <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-              </svg>
-              <span>
-                {(hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path
-                  ? 'Privacy & Access'
-                  : (passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key')}
-              </span>
-            </button>
+        {(!delivery?.unlockedViaVault || ((hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path)) ? (
+          <div className="public-utility-footer">
+            <div className="public-utility-links">
+              <button
+                type="button"
+                className="public-utility-link public-pwd-trigger is-security"
+                onClick={() => {
+                  const hasGuestLink = Boolean(
+                    (hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0)
+                    && guestShare?.enabled
+                    && guestShare?.path,
+                  );
+                  setPwdCurrent('');
+                  setPwdNext('');
+                  setPwdConfirm('');
+                  setPwdShow(false);
+                  setPwdError('');
+                  setPwdSuccess('');
+                  setPrivacyView(hasGuestLink ? 'overview' : 'key');
+                  setPwdModalOpen(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
+                  <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+                </svg>
+                <span>
+                  {(hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path
+                    ? 'Privacy & Access'
+                    : (passwordSetByClient ? 'Change Private Access Key' : 'Change Access Key')}
+                </span>
+              </button>
+            </div>
+            {pwdSuccess ? <span className="public-pwd-toast" role="status">{pwdSuccess}</span> : null}
           </div>
-          {pwdSuccess ? <span className="public-pwd-toast" role="status">{pwdSuccess}</span> : null}
-        </div>
+        ) : null}
         <p className="public-delivery-signoff">With Love, StarShots ID</p>
       </section>
 
@@ -1877,21 +1879,40 @@ function GalleryLinks({ payload }) {
                   <IconClose />
                 </button>
               </div>
-              <div className="public-privacy-section">
-                <div className="public-privacy-info">
-                  <strong>Private Access Key</strong>
-                  <span>Change the passcode used to unlock this full gallery.</span>
+              {delivery?.unlockedViaVault ? (
+                <div className="public-privacy-section">
+                  <div className="public-privacy-info">
+                    <strong>Personal Vault Access</strong>
+                    <span>Your access key is managed in your Personal Vault.</span>
+                  </div>
+                  {delivery?.vaultPath ? (
+                    <div className="public-privacy-actions">
+                      <a
+                        className="public-pwd-btn is-ghost"
+                        href={delivery.vaultPath}
+                      >
+                        Open Vault
+                      </a>
+                    </div>
+                  ) : null}
                 </div>
-                <div className="public-privacy-actions">
-                  <button
-                    type="button"
-                    className="public-pwd-btn is-danger"
-                    onClick={() => setPrivacyView('key')}
-                  >
-                    Change Access Key
-                  </button>
+              ) : (
+                <div className="public-privacy-section">
+                  <div className="public-privacy-info">
+                    <strong>Private Access Key</strong>
+                    <span>Change the passcode used to unlock this full gallery.</span>
+                  </div>
+                  <div className="public-privacy-actions">
+                    <button
+                      type="button"
+                      className="public-pwd-btn is-danger"
+                      onClick={() => setPrivacyView('key')}
+                    >
+                      Change Access Key
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
               {guestShare?.enabled && guestShare?.path ? (
                 <div className="public-privacy-section">
                   <div className="public-privacy-info">
