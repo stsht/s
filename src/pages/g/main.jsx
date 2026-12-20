@@ -1818,7 +1818,7 @@ function GalleryLinks({ payload }) {
             </button>
           </div>
         ) : null}
-        {(!delivery?.unlockedViaVault || ((hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path)) ? (
+        {(!payload?.unlockedViaVault || ((hasAnyDeliveryLink || coverHighlight || peekHighlights.length > 0) && guestShare?.enabled && guestShare?.path)) ? (
           <div className="public-utility-footer">
             <div className="public-utility-links">
               <button
@@ -1879,17 +1879,17 @@ function GalleryLinks({ payload }) {
                   <IconClose />
                 </button>
               </div>
-              {delivery?.unlockedViaVault ? (
+              {payload?.unlockedViaVault ? (
                 <div className="public-privacy-section">
                   <div className="public-privacy-info">
                     <strong>Personal Vault Access</strong>
                     <span>Your access key is managed in your Personal Vault.</span>
                   </div>
-                  {delivery?.vaultPath ? (
+                  {payload?.vaultPath ? (
                     <div className="public-privacy-actions">
                       <a
                         className="public-pwd-btn is-ghost"
-                        href={delivery.vaultPath}
+                        href={payload.vaultPath}
                       >
                         Open Vault
                       </a>
