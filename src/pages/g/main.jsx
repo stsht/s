@@ -3347,13 +3347,17 @@ function VaultGalleryView({ vaultCode }) {
             {sessions.map((session) => {
               const isDelivered = session.status === 'Delivered';
               const formattedDate = formatVaultEventDate(session.eventDate);
+              const parsed = parseEditorialFolderTitle(session.folder);
+              const displayTitle = parsed.title || session.folder;
+              const cleanSubtitle = parsed.subtitle ? parsed.subtitle.replace(/^\s+|\s+$/g, '') : '';
+              const metaLine = [cleanSubtitle, formattedDate].filter(Boolean).join(' · ');
               const inner = (
                 <>
                   <div className="public-vault-cover">
                     {session.coverImageUrl ? (
                       <img
                         src={session.coverImageUrl}
-                        alt={session.folder}
+                        alt={displayTitle}
                         style={{ objectPosition: `${session.coverFocalX ?? 50}% ${session.coverFocalY ?? 50}%` }}
                         loading="lazy"
                         decoding="async"
@@ -3367,23 +3371,33 @@ function VaultGalleryView({ vaultCode }) {
                         </svg>
                       </div>
                     )}
-                    <span className={`public-vault-status ${isDelivered ? 'is-delivered' : 'is-progress'}`}>
-                      {session.status}
-                    </span>
+                    {!isDelivered ? (
+                      <span className="public-vault-status is-progress">
+                        {session.status}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="public-vault-session-body">
-                    <h2 className="public-vault-session-title">{session.folder}</h2>
-                    {formattedDate ? (
-                      <p className="public-vault-session-date">{formattedDate}</p>
+                    <h2 className="public-vault-session-title">{displayTitle}</h2>
+                    {metaLine ? (
+                      <p className="public-vault-session-date">{metaLine}</p>
                     ) : null}
                     {!session.galleryPath ? (
                       <span className="public-vault-preparing-tag">Preparing Link</span>
                     ) : null}
                   </div>
                   {viewMode === 'list' ? (
-                    <span className={`public-vault-list-status ${isDelivered ? 'is-delivered' : 'is-progress'}`}>
-                      {session.status}
-                    </span>
+                    !isDelivered ? (
+                      <span className="public-vault-list-status is-progress">
+                        {session.status}
+                      </span>
+                    ) : session.galleryPath ? (
+                      <span className="public-vault-list-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 16 16" fill="none">
+                          <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                    ) : null
                   ) : null}
                 </>
               );

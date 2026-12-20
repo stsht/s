@@ -1939,25 +1939,25 @@ button.public-delivery-invoice{
 .public-vault-view-toggle{
   display:inline-flex;
   align-items:center;
-  gap:3px;
-  padding:3px;
-  border-radius:10px;
-  border:1px solid rgba(20,20,20,.08);
-  background:rgba(20,20,20,.035);
+  gap:2px;
+  padding:2.5px;
+  border-radius:9px;
+  border:1px solid rgba(20,20,20,.07);
+  background:rgba(20,20,20,.028);
 }
 .public-vault-view-btn{
   appearance:none;
   display:inline-flex;
   align-items:center;
   gap:5px;
-  height:28px;
-  padding:0 11px;
+  height:26px;
+  padding:0 10px;
   border:0;
-  border-radius:7px;
+  border-radius:6.5px;
   background:transparent;
   color:var(--muted);
   font:inherit;
-  font-size:11.5px;
+  font-size:11px;
   font-weight:600;
   cursor:pointer;
   transition:background .15s ease,color .15s ease,box-shadow .15s ease;
@@ -2032,16 +2032,22 @@ button.public-delivery-invoice{
 .public-vault-grid.is-list .public-vault-session{
   flex-direction:row;
   align-items:center;
-  gap:12px;
-  padding:8px 12px 8px 8px;
-  border-radius:15px;
+  gap:14px;
+  padding:10px 14px 10px 10px;
+  border-radius:16px;
 }
 .public-vault-grid.is-list .public-vault-cover{
-  width:64px;
-  height:48px;
+  width:88px;
+  height:56px;
   flex:none;
-  aspect-ratio:auto;
+  aspect-ratio:16/10;
   border-radius:10px;
+}
+@media(max-width:390px){
+  .public-vault-grid.is-list .public-vault-cover{
+    width:76px;
+    height:48px;
+  }
 }
 .public-vault-grid.is-list .public-vault-placeholder svg{
   width:20px;
@@ -2053,16 +2059,56 @@ button.public-delivery-invoice{
 .public-vault-grid.is-list .public-vault-session-body{
   padding:0;
   min-width:0;
-  gap:2px;
+  gap:3px;
 }
 .public-vault-grid.is-list .public-vault-session-title{
-  font-size:13.5px;
+  font-size:14.5px;
+  font-weight:600;
+  letter-spacing:-0.01em;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
 }
 .public-vault-grid.is-list .public-vault-session-date{
-  font-size:11.5px;
+  font-size:12px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.public-vault-list-chevron{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:none;
+  width:20px;
+  height:20px;
+  color:var(--muted);
+  opacity:.52;
+  transition:transform .16s ease,opacity .16s ease,color .16s ease;
+}
+.public-vault-list-chevron svg{
+  width:15px;
+  height:15px;
+  display:block;
+}
+.public-vault-session.is-clickable:hover .public-vault-list-chevron{
+  opacity:.92;
+  transform:translateX(2px);
+  color:var(--ink);
+}
+.public-vault-card .public-utility-link.is-security{
+  border-color:transparent;
+  background:transparent;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:500;
+  height:30px;
+  padding:0 10px;
+}
+.public-vault-card .public-utility-link.is-security:hover:not(:disabled){
+  border-color:transparent;
+  background:rgba(220,38,38,.08);
+  color:#dc2626;
 }
 .public-vault-grid.is-list .public-vault-list-status{
   display:inline-flex;
@@ -2202,8 +2248,18 @@ button.public-delivery-invoice{
     color:#a1a1aa;
   }
   .public-vault-session{
-    background:#202228;
-    border-color:rgba(255,255,255,.09);
+    background:rgba(255,255,255,.035);
+    border-color:rgba(255,255,255,.075);
+  }
+  .public-vault-card .public-utility-link.is-security{
+    border-color:transparent;
+    background:transparent;
+    color:rgba(244,244,245,.52);
+  }
+  .public-vault-card .public-utility-link.is-security:hover:not(:disabled){
+    border-color:transparent;
+    background:rgba(248,113,113,.12);
+    color:#fca5a5;
   }
   .public-vault-session.is-clickable:hover{
     border-color:rgba(255,255,255,.18);
