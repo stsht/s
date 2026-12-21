@@ -2464,6 +2464,7 @@ export function EditPage() {
           body: JSON.stringify({
             deliveryId: activeSession.delivery_id || '',
             folderName: activeSession.title,
+            createMissing: true,
           }),
         });
         const syncData = await syncRes.json().catch(() => ({}));
@@ -2476,7 +2477,11 @@ export function EditPage() {
         }
         const targetFolderId = syncData?.editedFolder?.id || '';
         if (!targetFolderId) {
-          throw new Error('Root folder "@starshots.id" not found in Google Drive.');
+          throw new Error(
+            syncData?.stsRootFound
+              ? `Could not create or access folder "${activeSession.title}" inside "@starshots.id".`
+              : 'Root folder "@starshots.id" not found in Google Drive.',
+          );
         }
 
         let done = 0;
