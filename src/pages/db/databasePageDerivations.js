@@ -237,16 +237,13 @@ export function buildSortedCrmClients({ crmClients, eventDatesByClient, invoices
   const annotated = (Array.isArray(crmClients) ? crmClients : []).map((client) => {
     const dates = eventDatesByClient(client);
     const classification = classifyClientEvents(dates, todayIso);
-    const needsSettlementCheck = classification.bucket === 'past'
-      || (classification.bucket === 'upcoming' && classification.representativeDate === todayIso);
-    const groups = needsSettlementCheck
-      ? buildClientRecords(client, invoices, deliveriesAll, todayIso)
-      : [];
+    const groups = buildClientRecords(client, invoices, deliveriesAll, todayIso);
     const cls = applyClientListStatus({ classification, groups, todayIso });
     const name = String(client?.name || client?.client_name || '').toLowerCase();
     return {
       client,
       ...cls,
+      eventCount: groups.length,
       name,
     };
   });
@@ -272,6 +269,7 @@ export function buildClientToneByRowId(sortedCrmClients) {
     map.set(entry.client?.id, {
       tone: entry.tone,
       representativeDate: entry.representativeDate,
+      eventCount: Number(entry.eventCount || 0),
     });
   }
   return map;
