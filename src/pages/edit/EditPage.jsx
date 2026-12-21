@@ -3002,24 +3002,6 @@ export function EditPage() {
           </div>
         ) : null}
 
-        {driveModalMode && activeSession ? (
-        <EditDriveModal
-          mode={driveModalMode}
-          session={activeSession}
-          driveLinkedCount={driveLinkedCount}
-          onClose={() => setDriveModalMode(null)}
-          onImported={(data, folder) => {
-            showToast(
-              `Imported ${data.importedCount} photos from Drive "${folder?.name || 'folder'}"${data.skippedCount ? ` (${data.skippedCount} skipped)` : ''}`,
-            );
-            openCloudSession(activeSession);
-          }}
-          onRenamed={(data) => {
-            showToast(`Drive batch rename: ${data.renamed} renamed, ${data.movedRejected} moved to _Rejected/`);
-            openCloudSession(activeSession);
-          }}
-        />
-      ) : null}
       {toast ? <div className="edit-toast">{toast}</div> : null}
       </div>
     );
@@ -3261,11 +3243,20 @@ export function EditPage() {
             <h1>{activeSession ? activeSession.title : 'Quick Local Editor'}</h1>
             <p>
               {activeSession
-                ? 'Select JPEG photos (in batches of 100–200 or the whole folder). Lightweight WebP previews upload to Cloud R2 (~150 KB each), duplicates auto-skip on future imports, and every edit auto-saves to Supabase.'
+                ? 'Import photos directly from Google Drive (FULL RAW or @starshots.id, zero R2 storage), or upload local JPEG files from your device.'
                 : 'Load local JPEG files from your MatePad for instant RAM-only WebGL editing (not saved to Cloud).'}
             </p>
             <div className="edit-empty-actions">
-              <button type="button" className="edit-btn edit-btn-primary" onClick={() => fileInputRef.current?.click()}>
+              {activeSession ? (
+                <button type="button" className="edit-btn edit-btn-primary" onClick={() => setDriveModalMode('import')}>
+                  ☁ Import from Drive
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`edit-btn ${activeSession ? 'edit-btn-soft' : 'edit-btn-primary'}`}
+                onClick={() => fileInputRef.current?.click()}
+              >
                 Select JPEG Photos
               </button>
               <button type="button" className="edit-btn edit-btn-soft" onClick={() => folderInputRef.current?.click()}>
@@ -4351,6 +4342,24 @@ export function EditPage() {
             </div>
           )}
         </div>
+      ) : null}
+      {driveModalMode && activeSession ? (
+        <EditDriveModal
+          mode={driveModalMode}
+          session={activeSession}
+          driveLinkedCount={driveLinkedCount}
+          onClose={() => setDriveModalMode(null)}
+          onImported={(data, folder) => {
+            showToast(
+              `Imported ${data.importedCount} photos from Drive "${folder?.name || 'folder'}"${data.skippedCount ? ` (${data.skippedCount} skipped)` : ''}`,
+            );
+            openCloudSession(activeSession);
+          }}
+          onRenamed={(data) => {
+            showToast(`Drive batch rename: ${data.renamed} renamed, ${data.movedRejected} moved to _Rejected/`);
+            openCloudSession(activeSession);
+          }}
+        />
       ) : null}
       {toast ? <div className="edit-toast">{toast}</div> : null}
     </div>
