@@ -198,6 +198,7 @@ export function DatabaseList({
           const clientToneClass = clientTone ? `event-tone-${clientTone}` : '';
           const clientPillDate = clientToneInfo?.representativeDate || '';
           const clientPillTone = clientTone || (clientPillDate ? '' : 'tba');
+          const clientEventCount = Number(clientToneInfo?.eventCount || 0);
           let meta = '';
           if (isClient) {
             const contact = row.contact || row.client_contact || '';
@@ -241,11 +242,22 @@ export function DatabaseList({
                 ) : meta ? <span>{meta}</span> : null}
               </div>
               {isClient ? (
-                <span
-                  className={`event-date-pill${clientPillTone ? ` event-tone-${clientPillTone}` : ''}`}
-                  aria-label={`Event ${compactEventDateLabel(clientPillDate)}`}
-                >
-                  {compactEventDateLabel(clientPillDate)}
+                <span className="db-client-pill-group">
+                  {clientEventCount > 1 ? (
+                    <span
+                      className="db-client-event-count"
+                      title={`${clientEventCount} events`}
+                      aria-label={`${clientEventCount} events`}
+                    >
+                      ×{clientEventCount}
+                    </span>
+                  ) : null}
+                  <span
+                    className={`event-date-pill${clientPillTone ? ` event-tone-${clientPillTone}` : ''}`}
+                    aria-label={`Event ${compactEventDateLabel(clientPillDate)}`}
+                  >
+                    {compactEventDateLabel(clientPillDate)}
+                  </span>
                 </span>
               ) : null}
             </div>

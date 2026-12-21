@@ -768,3 +768,36 @@
   border-color:color-mix(in srgb,var(--ink) 24%,var(--line));
   color:var(--ink);
 }
+
+.db-list-row > span.db-client-pill-group{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  max-width:none;
+  overflow:visible;
+  justify-self:end;
+  flex-shrink:0;
+}
+.db-list-row > span.db-client-pill-group > span.db-client-event-count{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:18px;
+  padding:0 5px;
+  border-radius:6px;
+  border:1px solid rgba(15,23,42,.10);
+  background:rgba(15,23,42,.04);
+  color:var(--muted);
+  font-size:0.65rem;
+  font-weight:700;
+  line-height:1;
+  letter-spacing:0.01em;
+  font-variant-numeric:tabular-nums;
+}
+@media (prefers-color-scheme: dark){
+  .db-list-row > span.db-client-pill-group > span.db-client-event-count{
+    border-color:rgba(255,255,255,.12);
+    background:rgba(255,255,255,.06);
+    color:rgba(244,244,245,.66);
+  }
+}

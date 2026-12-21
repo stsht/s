@@ -346,7 +346,7 @@ export function buildClientRecords(client, invoices, deliveries, todayIso) {
     if (g.eventDate) dateCounts.set(g.eventDate, (dateCounts.get(g.eventDate) || 0) + 1);
   }
 
-  function deriveSessionLabel(g, sameDayIndex) {
+  function extractFolderParts(g) {
     const invData = g.invoice?.invoice_data && typeof g.invoice.invoice_data === 'object'
       ? g.invoice.invoice_data
       : {};
@@ -356,13 +356,34 @@ export function buildClientRecords(client, invoices, deliveries, todayIso) {
       || invData.folderName
       || ''
     ).trim();
-    const parenMatch = folderRaw.match(/\(\s*([^)]+?)\s*\)/);
-    if (parenMatch && parenMatch[1]) {
-      return parenMatch[1].trim().slice(0, 24);
-    }
+    const withoutDate = folderRaw.replace(/^\d{6,8}[\s._-]+/, '').trim();
+    const parenMatch = withoutDate.match(/\(\s*([^)]+?)\s*\)/);
+    const paren = parenMatch && parenMatch[1] ? parenMatch[1].trim() : '';
+    const prefix = withoutDate.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
     const timeRaw = String(g.invoice?.event_time || invData.eventTime || '').trim();
     const timeMatch = /^(\d{2}:\d{2})/.exec(timeRaw);
-    if (timeMatch) return timeMatch[1];
+    return { prefix, paren, time: timeMatch ? timeMatch[1] : '' };
+  }
+
+  // First pass: check if same-day groups share the same parenthetical (e.g. two "3rd Birthday" events)
+  const parenCountsByDate = new Map();
+  for (const g of groups) {
+    if (!g.eventDate || (dateCounts.get(g.eventDate) || 0) <= 1) continue;
+    const { paren } = extractFolderParts(g);
+    const key = `${g.eventDate}||${paren.toLowerCase()}`;
+    parenCountsByDate.set(key, (parenCountsByDate.get(key) || 0) + 1);
+  }
+
+  function deriveSessionLabel(g, sameDayIndex) {
+    const { prefix, paren, time } = extractFolderParts(g);
+    const d = g.eventDate;
+    const parenCollides = Boolean(d && paren && (parenCountsByDate.get(`${d}||${paren.toLowerCase()}`) || 0) > 1);
+    if (parenCollides && prefix) {
+      return `${prefix} · ${paren}`.slice(0, 42);
+    }
+    if (paren) return paren.slice(0, 24);
+    if (prefix) return prefix.slice(0, 28);
+    if (time) return time;
     return sameDayIndex > 0 ? `#${sameDayIndex}` : '';
   }
 
