@@ -4353,11 +4353,11 @@ export function EditPage() {
             showToast(
               `Imported ${data.importedCount} photos from Drive "${folder?.name || 'folder'}"${data.skippedCount ? ` (${data.skippedCount} skipped)` : ''}`,
             );
-            openCloudSession(activeSession);
+            openCloudSession(activeSession.id);
           }}
           onRenamed={(data) => {
             showToast(`Drive batch rename: ${data.renamed} renamed, ${data.movedRejected} moved to _Rejected/`);
-            openCloudSession(activeSession);
+            openCloudSession(activeSession.id);
           }}
         />
       ) : null}
