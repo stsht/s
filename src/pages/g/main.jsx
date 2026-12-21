@@ -3446,7 +3446,7 @@ function VaultGalleryView({ vaultCode }) {
                 <rect x="4" y="11" width="16" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.9" />
                 <path d="M8 11V8a4 4 0 1 1 8 0v3" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
               </svg>
-              <span>Change Access Key</span>
+              <span>Change Passcode</span>
             </button>
           </div>
           {pwdSuccess ? <span className="public-pwd-toast" role="status">{pwdSuccess}</span> : null}
@@ -3459,7 +3459,7 @@ function VaultGalleryView({ vaultCode }) {
           className="public-pwd-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Change Vault Access Key"
+          aria-label="Change Vault Passcode"
           onClick={() => { if (!pwdBusy) setPwdModalOpen(false); }}
         >
           <form
@@ -3471,11 +3471,11 @@ function VaultGalleryView({ vaultCode }) {
               const cur = pwdCurrent.trim();
               const next = pwdNext.trim();
               const conf = pwdConfirm.trim();
-              if (!cur) { setPwdError('Enter your current access key.'); return; }
-              if (next.length < 6) { setPwdError('New access key must be at least 6 characters.'); return; }
+              if (!cur) { setPwdError('Enter your current passcode.'); return; }
+              if (next.length < 6) { setPwdError('New passcode must be at least 6 characters.'); return; }
               if (next.length > 72) { setPwdError('Use 72 characters or fewer.'); return; }
-              if (next !== conf) { setPwdError('New access keys do not match.'); return; }
-              if (next === cur) { setPwdError('New access key must be different from your current key.'); return; }
+              if (next !== conf) { setPwdError('New passcodes do not match.'); return; }
+              if (next === cur) { setPwdError('New passcode must be different from your current passcode.'); return; }
               setPwdBusy(true);
               setPwdError('');
               try {
@@ -3486,21 +3486,21 @@ function VaultGalleryView({ vaultCode }) {
                   body: JSON.stringify({ code: vaultCode, currentPasscode: cur, newPasscode: next }),
                 });
                 const data = await res.json().catch(() => ({}));
-                if (!res.ok || !data?.ok) throw new Error(data?.error || 'Could not update access key.');
+                if (!res.ok || !data?.ok) throw new Error(data?.error || 'Could not update passcode.');
                 setPwdModalOpen(false);
                 setPwdCurrent('');
                 setPwdNext('');
                 setPwdConfirm('');
-                setPwdSuccess('Vault access key updated. Other devices were signed out.');
+                setPwdSuccess('Vault passcode updated. Other devices were signed out.');
               } catch (err) {
-                setPwdError(err?.message || 'Could not update access key.');
+                setPwdError(err?.message || 'Could not update passcode.');
               } finally {
                 setPwdBusy(false);
               }
             }}
           >
             <div className="public-pwd-head">
-              <h3>Change Access Key</h3>
+              <h3>Change Passcode</h3>
               <button
                 type="button"
                 className="public-pwd-close"
@@ -3512,10 +3512,10 @@ function VaultGalleryView({ vaultCode }) {
               </button>
             </div>
             <p className="public-pwd-copy">
-              Set your own private vault access key (min. 6 characters). Other signed-in devices will be signed out automatically.
+              Set your own private vault passcode (min. 6 characters). Other signed-in devices will be signed out automatically.
             </p>
             <label className="public-pwd-field">
-              <span>Current Access Key</span>
+              <span>Current Passcode</span>
               <input
                 type={pwdShow ? 'text' : 'password'}
                 value={pwdCurrent}
@@ -3526,7 +3526,7 @@ function VaultGalleryView({ vaultCode }) {
               />
             </label>
             <label className="public-pwd-field">
-              <span>New Access Key</span>
+              <span>New Passcode</span>
               <input
                 type={pwdShow ? 'text' : 'password'}
                 value={pwdNext}
@@ -3537,7 +3537,7 @@ function VaultGalleryView({ vaultCode }) {
               />
             </label>
             <label className="public-pwd-field">
-              <span>Confirm New Access Key</span>
+              <span>Confirm New Passcode</span>
               <input
                 type={pwdShow ? 'text' : 'password'}
                 value={pwdConfirm}
@@ -3553,7 +3553,7 @@ function VaultGalleryView({ vaultCode }) {
                 onChange={(e) => setPwdShow(e.target.checked)}
                 disabled={pwdBusy}
               />
-              <span>Show access keys</span>
+              <span>Show passcodes</span>
             </label>
             {pwdError ? <p className="public-pwd-error" role="alert">{pwdError}</p> : null}
             <div className="public-pwd-actions">
@@ -3567,10 +3567,10 @@ function VaultGalleryView({ vaultCode }) {
               </button>
               <button
                 type="submit"
-                className="public-pwd-btn is-danger"
+                className="public-pwd-btn is-primary"
                 disabled={pwdBusy}
               >
-                {pwdBusy ? 'Saving…' : 'Save Access Key'}
+                {pwdBusy ? 'Saving…' : 'Save'}
               </button>
             </div>
           </form>
