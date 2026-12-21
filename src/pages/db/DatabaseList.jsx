@@ -202,7 +202,10 @@ export function DatabaseList({
           let meta = '';
           if (isClient) {
             const contact = row.contact || row.client_contact || '';
-            meta = isHumanReadableContact(contact) ? formatClientContact(contact) : '';
+            const formattedContact = isHumanReadableContact(contact) ? formatClientContact(contact) : '';
+            meta = [formattedContact, clientEventCount > 1 ? String(clientEventCount) : '']
+              .filter(Boolean)
+              .join(' · ');
           }
           const rowId = row.id || `row-${index}`;
           const className = [
@@ -242,22 +245,11 @@ export function DatabaseList({
                 ) : meta ? <span>{meta}</span> : null}
               </div>
               {isClient ? (
-                <span className="db-client-pill-group">
-                  {clientEventCount > 1 ? (
-                    <span
-                      className="db-client-event-count"
-                      title={`${clientEventCount} events`}
-                      aria-label={`${clientEventCount} events`}
-                    >
-                      ×{clientEventCount}
-                    </span>
-                  ) : null}
-                  <span
-                    className={`event-date-pill${clientPillTone ? ` event-tone-${clientPillTone}` : ''}`}
-                    aria-label={`Event ${compactEventDateLabel(clientPillDate)}`}
-                  >
-                    {compactEventDateLabel(clientPillDate)}
-                  </span>
+                <span
+                  className={`event-date-pill${clientPillTone ? ` event-tone-${clientPillTone}` : ''}`}
+                  aria-label={`Event ${compactEventDateLabel(clientPillDate)}`}
+                >
+                  {compactEventDateLabel(clientPillDate)}
                 </span>
               ) : null}
             </div>
