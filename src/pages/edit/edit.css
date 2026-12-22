@@ -2090,3 +2090,206 @@ html, body, #root {
   align-items: center;
   gap: 8px;
 }
+
+/* Export Pipeline v2 Modal Polish */
+.edit-export-modal {
+  width: min(540px, 94vw);
+}
+.edit-export-subline {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--edit-muted);
+}
+.edit-export-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--edit-border);
+}
+.edit-export-seg-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: transparent;
+  color: var(--edit-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.edit-export-seg-btn:hover {
+  color: #fff;
+}
+.edit-export-seg-btn.is-active {
+  background: #f4f4f6;
+  color: #111216;
+}
+.edit-export-caption {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--edit-muted);
+  line-height: 1.4;
+}
+.edit-export-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+@media (max-width: 480px) {
+  .edit-export-modes {
+    grid-template-columns: 1fr;
+  }
+}
+.edit-export-mode-card {
+  appearance: none;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--edit-border);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--edit-muted);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.38;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.edit-export-mode-card:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+}
+.edit-export-mode-card.is-active {
+  border-color: rgba(244, 244, 246, 0.72);
+  background: rgba(244, 244, 246, 0.08);
+  color: #d4d4d8;
+}
+.edit-export-mode-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.edit-export-mode-top strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f4f4f6;
+}
+.edit-export-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e4e4e7;
+  white-space: nowrap;
+}
+.edit-export-tag.is-fast {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+.edit-export-options-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 11px;
+  border: 1px solid var(--edit-border);
+  background: rgba(255, 255, 255, 0.02);
+}
+.edit-export-opt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.edit-export-opt-head label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--edit-muted);
+}
+.edit-export-opt-head span {
+  font-size: 11px;
+  color: var(--edit-muted);
+}
+.edit-export-qual-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.edit-export-qual-grid .edit-chip {
+  justify-content: center;
+  text-align: center;
+}
+.edit-export-rename-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--edit-border);
+  background: rgba(255, 255, 255, 0.02);
+}
+.edit-export-rename-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+.edit-export-rename-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #e4e4e7;
+  white-space: nowrap;
+}
+.edit-export-rename-inline {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--edit-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edit-export-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(34, 197, 94, 0.26);
+  background: rgba(34, 197, 94, 0.07);
+}
+.edit-export-summary strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #86efac;
+}
+.edit-export-summary span {
+  font-size: 11.5px;
+  color: rgba(220, 252, 231, 0.8);
+  word-break: break-word;
+}
+.edit-export-primary-cta {
+  background: #f4f4f6 !important;
+  color: #111216 !important;
+  border: 0 !important;
+  font-weight: 600;
+  border-radius: 10px;
+}
+.edit-export-primary-cta:hover:not(:disabled) {
+  background: #e4e4e7 !important;
+}
