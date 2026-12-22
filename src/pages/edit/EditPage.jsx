@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   HSL_CHANNELS,
   WB_PRESETS,
@@ -246,7 +247,13 @@ export function EditPage() {
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
-  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'picked' | 'rejected' | 'edited'
+  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'picked' | 'edited' | 'rejected'
+  const [starFilterOp, setStarFilterOp] = useState('gte'); // 'gte' | 'eq' | 'lte'
+  const [starFilterVal, setStarFilterVal] = useState(0); // 0 = any, 1..5 = star rating filter
+  const [starFilterOpen, setStarFilterOpen] = useState(false);
+  const [starFilterPos, setStarFilterPos] = useState({ top: 0, left: 0 });
+  const starFilterBtnRef = useRef(null);
+  const starFilterPopoverRef = useRef(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [activeTab, setActiveTab] = useState('light'); // 'light' | 'color' | 'effects'
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
@@ -1053,12 +1060,67 @@ export function EditPage() {
     return { total: photos.length, picked, rejected, edited };
   }, [photos]);
 
+  const hasActiveFilter = filterMode !== 'all' || starFilterVal > 0;
+
+  const resetAllFilters = useCallback(() => {
+    setFilterMode('all');
+    setStarFilterVal(0);
+    setStarFilterOp('gte');
+    setStarFilterOpen(false);
+  }, []);
+
+  const toggleStarFilterPopover = useCallback(() => {
+    setStarFilterOpen((prev) => {
+      if (prev) return false;
+      const btn = starFilterBtnRef.current;
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        const popoverWidth = 240;
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - popoverWidth - 8));
+        const top = rect.bottom + 6;
+        setStarFilterPos({ top, left });
+      }
+      return true;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!starFilterOpen) return undefined;
+    const handlePointerDown = (e) => {
+      if (starFilterBtnRef.current?.contains(e.target)) return;
+      if (starFilterPopoverRef.current?.contains(e.target)) return;
+      setStarFilterOpen(false);
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setStarFilterOpen(false);
+    };
+    const handleViewportChange = () => setStarFilterOpen(false);
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+    };
+  }, [starFilterOpen]);
+
   const visiblePhotos = useMemo(() => {
-    if (filterMode === 'picked') return photos.filter((p) => p.flag === 'picked');
-    if (filterMode === 'rejected') return photos.filter((p) => p.flag === 'rejected');
-    if (filterMode === 'edited') return photos.filter((p) => hasActiveEdits(p.settings));
-    return photos;
-  }, [photos, filterMode]);
+    let list = photos;
+    if (filterMode === 'picked') list = list.filter((p) => p.flag === 'picked');
+    else if (filterMode === 'rejected') list = list.filter((p) => p.flag === 'rejected');
+    else if (filterMode === 'edited') list = list.filter((p) => hasActiveEdits(p.settings));
+
+    if (starFilterVal > 0) {
+      list = list.filter((p) => {
+        const r = Number(p.rating || 0);
+        if (starFilterOp === 'gte') return r >= starFilterVal;
+        if (starFilterOp === 'eq') return r === starFilterVal;
+        return r <= starFilterVal;
+      });
+    }
+    return list;
+  }, [photos, filterMode, starFilterOp, starFilterVal]);
 
   const activePhoto = useMemo(
     () => visiblePhotos.find((p) => p.id === activeId) || visiblePhotos[0] || photos[0] || null,
@@ -3582,30 +3644,46 @@ export function EditPage() {
           <section className="edit-stage-col">
             <div className="edit-subbar">
               <div className="edit-subbar-group">
-                <button
-                  type="button"
-                  className={`edit-chip ${viewMode === 'single' ? 'is-active' : ''}`}
-                  onClick={() => setViewMode('single')}
-                >
-                  Single
-                </button>
-                <button
-                  type="button"
-                  className={`edit-chip ${viewMode === 'compare' ? 'is-active' : ''}`}
-                  disabled={visiblePhotos.length < 2}
-                  onClick={() => setViewMode((m) => (m === 'compare' ? 'single' : 'compare'))}
-                  title="Side-by-Side Compare (C)"
-                >
-                  Compare
-                </button>
-                <button
-                  type="button"
-                  className={`edit-chip ${viewMode === 'grid' ? 'is-active' : ''}`}
-                  onClick={() => setViewMode('grid')}
-                  title="Grid View (G)"
-                >
-                  Grid
-                </button>
+                <div className="edit-icon-group" role="group" aria-label="View Mode">
+                  <button
+                    type="button"
+                    className={`edit-chip edit-chip-icon ${viewMode === 'single' ? 'is-active' : ''}`}
+                    onClick={() => setViewMode('single')}
+                    title="Single View"
+                    aria-label="Single View"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.75" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`edit-chip edit-chip-icon ${viewMode === 'grid' ? 'is-active' : ''}`}
+                    onClick={() => setViewMode('grid')}
+                    title="Grid View (G)"
+                    aria-label="Grid View"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                      <rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1" />
+                      <rect x="9" y="2.25" width="4.75" height="4.75" rx="1" />
+                      <rect x="2.25" y="9" width="4.75" height="4.75" rx="1" />
+                      <rect x="9" y="9" width="4.75" height="4.75" rx="1" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`edit-chip edit-chip-icon ${viewMode === 'compare' ? 'is-active' : ''}`}
+                    disabled={visiblePhotos.length < 2}
+                    onClick={() => setViewMode((m) => (m === 'compare' ? 'single' : 'compare'))}
+                    title="Side-by-Side Compare (C)"
+                    aria-label="Compare View"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.75" />
+                      <line x1="8" y1="2.75" x2="8" y2="13.25" />
+                    </svg>
+                  </button>
+                </div>
                 {viewMode === 'single' ? (
                   <button
                     type="button"
@@ -3620,8 +3698,8 @@ export function EditPage() {
                 {[
                   { id: 'all', label: `All (${counts.total})` },
                   { id: 'picked', label: `Picked (${counts.picked})` },
-                  { id: 'rejected', label: `Rejected (${counts.rejected})` },
                   { id: 'edited', label: `Edited (${counts.edited})` },
+                  { id: 'rejected', label: `Rejected (${counts.rejected})` },
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -3632,6 +3710,97 @@ export function EditPage() {
                     {f.label}
                   </button>
                 ))}
+                <button
+                  ref={starFilterBtnRef}
+                  type="button"
+                  className={`edit-chip edit-star-filter-btn ${starFilterVal > 0 ? 'is-star-active' : ''} ${starFilterOpen ? 'is-open' : ''}`}
+                  onClick={toggleStarFilterPopover}
+                  title="Filter by Star Rating"
+                  aria-label="Filter by Star Rating"
+                  aria-expanded={starFilterOpen}
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2 3h12l-4.6 5.2v4.1l-2.8 1.2V8.2L2 3Z" />
+                  </svg>
+                  {starFilterVal > 0 ? (
+                    <span className="edit-star-filter-label">
+                      {starFilterOp === 'gte' ? '≥' : starFilterOp === 'eq' ? '=' : '≤'} ★{starFilterVal}
+                    </span>
+                  ) : (
+                    <span className="edit-star-filter-glyph">★</span>
+                  )}
+                </button>
+                {starFilterOpen && typeof document !== 'undefined'
+                  ? createPortal(
+                      <div
+                        ref={starFilterPopoverRef}
+                        className="edit-star-filter-popover"
+                        style={{ top: `${starFilterPos.top}px`, left: `${starFilterPos.left}px` }}
+                        role="dialog"
+                        aria-label="Star Rating Filter"
+                      >
+                        <div className="edit-sf-head">
+                          <span className="edit-sf-title">Star Rating Filter</span>
+                          {starFilterVal > 0 ? (
+                            <button
+                              type="button"
+                              className="edit-sf-clear"
+                              onClick={() => {
+                                setStarFilterVal(0);
+                                setStarFilterOp('gte');
+                              }}
+                            >
+                              Clear
+                            </button>
+                          ) : null}
+                        </div>
+                        <div className="edit-sf-ops" role="group" aria-label="Comparison operator">
+                          {[
+                            { id: 'gte', symbol: '≥', label: 'At least' },
+                            { id: 'eq', symbol: '=', label: 'Equal' },
+                            { id: 'lte', symbol: '≤', label: 'At most' },
+                          ].map((op) => (
+                            <button
+                              key={op.id}
+                              type="button"
+                              className={`edit-sf-op ${starFilterOp === op.id ? 'is-active' : ''}`}
+                              onClick={() => setStarFilterOp(op.id)}
+                              title={op.label}
+                            >
+                              <span>{op.symbol}</span>
+                              <small>{op.label}</small>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="edit-sf-vals" role="group" aria-label="Star count">
+                          <button
+                            type="button"
+                            className={`edit-sf-val ${starFilterVal === 0 ? 'is-active' : ''}`}
+                            onClick={() => {
+                              setStarFilterVal(0);
+                              setStarFilterOpen(false);
+                            }}
+                          >
+                            Any
+                          </button>
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              className={`edit-sf-val ${starFilterVal === n ? 'is-active' : ''}`}
+                              onClick={() => {
+                                setStarFilterVal(n);
+                                setStarFilterOpen(false);
+                              }}
+                            >
+                              ★{n}
+                            </button>
+                          ))}
+                        </div>
+                      </div>,
+                      document.body,
+                    )
+                  : null}
               </div>
 
               <div className="edit-subbar-group">
@@ -3656,38 +3825,63 @@ export function EditPage() {
                 ) : null}
                 <button
                   type="button"
-                  className="edit-chip"
+                  className="edit-chip edit-chip-icon"
                   disabled={!undoStack.length}
                   onClick={handleUndo}
                   title="Undo Cull (Ctrl+Z)"
+                  aria-label="Undo Cull"
                 >
                   ↶
                 </button>
                 <button
                   type="button"
-                  className="edit-chip"
+                  className="edit-chip edit-chip-icon"
                   disabled={!redoStack.length}
                   onClick={handleRedo}
                   title="Redo Cull (Ctrl+Y)"
+                  aria-label="Redo Cull"
                 >
                   ↷
                 </button>
-                <button
-                  type="button"
-                  className={`edit-chip ${activePhoto?.flag === 'picked' ? 'is-picked' : ''}`}
-                  onClick={() => applyFlag(activePhoto?.flag === 'picked' ? 'unflagged' : 'picked')}
-                  title="Pick (P)"
-                >
-                  ✓ Pick
-                </button>
-                <button
-                  type="button"
-                  className={`edit-chip ${activePhoto?.flag === 'rejected' ? 'is-rejected' : ''}`}
-                  onClick={() => applyFlag(activePhoto?.flag === 'rejected' ? 'unflagged' : 'rejected')}
-                  title="Reject (X)"
-                >
-                  ✕ Reject
-                </button>
+                <div className="edit-flag-group" role="group" aria-label="Cull Flag">
+                  <button
+                    type="button"
+                    className={`edit-chip edit-chip-icon ${activePhoto?.flag === 'picked' ? 'is-picked' : ''}`}
+                    onClick={() => applyFlag(activePhoto?.flag === 'picked' ? 'unflagged' : 'picked')}
+                    title="Pick (P)"
+                    aria-label="Pick"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M3.5 2.5v11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      <path d="M4 3h8.5l-1.8 3.25L12.5 9.5H4V3Z" fill="currentColor" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`edit-chip edit-chip-icon ${!activePhoto?.flag || activePhoto?.flag === 'unflagged' ? 'is-unflagged' : ''}`}
+                    onClick={() => applyFlag('unflagged')}
+                    title="Unflagged (U)"
+                    aria-label="Unflagged"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M3.5 2.5v11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      <path d="M4 3h8.5l-1.8 3.25L12.5 9.5H4V3Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`edit-chip edit-chip-icon ${activePhoto?.flag === 'rejected' ? 'is-rejected' : ''}`}
+                    onClick={() => applyFlag(activePhoto?.flag === 'rejected' ? 'unflagged' : 'rejected')}
+                    title="Reject (X)"
+                    aria-label="Reject"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M3.5 2.5v11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      <path d="M4 3h8.5l-1.8 3.25L12.5 9.5H4V3Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+                      <path d="M6.4 4.8l2.7 2.9M9.1 4.8l-2.7 2.9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                </div>
                 <div className="edit-stars" title="Star Rating (0–5)">
                   {[1, 2, 3, 4, 5].map((n) => (
                     <button
@@ -3703,11 +3897,18 @@ export function EditPage() {
                 </div>
                 <button
                   type="button"
-                  className={`edit-chip ${inspectorHidden ? 'is-active' : ''}`}
+                  className={`edit-chip edit-chip-icon ${inspectorHidden ? 'is-active' : ''}`}
                   onClick={() => setInspectorHidden((v) => !v)}
-                  title="Toggle Sliders Panel"
+                  title={inspectorHidden ? 'Show Panel (Tab)' : 'Hide Panel (Tab)'}
+                  aria-label={inspectorHidden ? 'Show Panel' : 'Hide Panel'}
                 >
-                  {inspectorHidden ? 'Show Panel' : 'Hide Panel'}
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                    <rect x="2" y="2.75" width="12" height="10.5" rx="1.75" />
+                    <line x1="10" y1="2.75" x2="10" y2="13.25" />
+                    {!inspectorHidden ? (
+                      <rect x="10.5" y="3.25" width="3" height="9.5" rx="0.5" fill="currentColor" stroke="none" opacity="0.55" />
+                    ) : null}
+                  </svg>
                 </button>
               </div>
             </div>
@@ -3715,7 +3916,14 @@ export function EditPage() {
             {viewMode === 'grid' ? (
               <div className="edit-grid-wrap">
                 {!visiblePhotos.length ? (
-                  <div className="edit-grid-empty">No photos match this filter.</div>
+                  <div className="edit-grid-empty">
+                    <span>No photos match this filter.</span>
+                    {hasActiveFilter ? (
+                      <button type="button" className="edit-chip is-active" onClick={resetAllFilters}>
+                        Reset Filters
+                      </button>
+                    ) : null}
+                  </div>
                 ) : (
                   <div
                     className="edit-grid"
@@ -3945,7 +4153,14 @@ export function EditPage() {
                       ) : null}
                     </>
                   ) : (
-                    <div className="edit-grid-empty">No photos match this filter.</div>
+                    <div className="edit-grid-empty">
+                      <span>No photos match this filter.</span>
+                      {hasActiveFilter ? (
+                        <button type="button" className="edit-chip is-active" onClick={resetAllFilters}>
+                          Reset Filters
+                        </button>
+                      ) : null}
+                    </div>
                   )}
                 </div>
 
