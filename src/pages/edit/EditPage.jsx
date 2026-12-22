@@ -55,6 +55,23 @@ import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 import { EditDriveModal } from './EditDriveModal.jsx';
 
 const EXPORT_CHUNK_SIZE = 50;
+const EXPORT_LIGHTWEIGHT_CHUNK_SIZE = 400;
+
+function sanitizeExportZipBase(raw = '') {
+  return String(raw || '')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function extFromMimeType(mime = '', fallback = 'jpg') {
+  const m = String(mime || '').toLowerCase();
+  if (m.includes('webp')) return 'webp';
+  if (m.includes('png')) return 'png';
+  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+  return fallback;
+}
 
 function loadImageForSkinAnalysis(url) {
   return new Promise((resolve) => {
@@ -258,6 +275,16 @@ export function EditPage() {
   const [exportMaxEdge, setExportMaxEdge] = useState(0); // 0 = Original, 1200, 1600, 2048
   const [exportQuality, setExportQuality] = useState(0.9);
   const [exportState, setExportState] = useState(null); // { done, total, part }
+  const [readyZipParts, setReadyZipParts] = useState([]); // [{ name, url, size, count }]
+
+  const clearReadyZipParts = useCallback(() => {
+    setReadyZipParts((prev) => {
+      for (const pItem of prev) {
+        if (pItem?.url) URL.revokeObjectURL(pItem.url);
+      }
+      return [];
+    });
+  }, []);
   const [galleryHighlights, setGalleryHighlights] = useState([]);
   const [galleryMenuOpen, setGalleryMenuOpen] = useState(false);
   const [confirmShuffleHero, setConfirmShuffleHero] = useState(false);
@@ -2570,45 +2597,89 @@ export function EditPage() {
     }
 
     const total = list.length;
-    const totalParts = Math.ceil(total / EXPORT_CHUNK_SIZE);
+    const isLightweight = exportFormat === 'webp';
+    const chunkSize = isLightweight ? EXPORT_LIGHTWEIGHT_CHUNK_SIZE : EXPORT_CHUNK_SIZE;
+    const totalParts = Math.ceil(total / chunkSize);
+    const concurrency = isLightweight ? 6 : 2;
+    const zipBase = sanitizeExportZipBase(activeSession?.title) || 'StarShots';
+    const suffix = isLightweight ? 'AI-1600' : 'JPEG';
+    clearReadyZipParts();
     let done = 0;
 
     try {
+      const builtParts = [];
       for (let part = 0; part < totalParts; part += 1) {
-        const slice = list.slice(part * EXPORT_CHUNK_SIZE, (part + 1) * EXPORT_CHUNK_SIZE);
-        const entries = [];
-        for (const item of slice) {
-          setExportState({ done, total, part: part + 1 });
-          const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
-          const blob = await renderEditedImageBlob(sourceBlob, item.settings, {
-            format: exportFormat,
-            quality: exportQuality,
-            maxEdge: exportMaxEdge,
-          });
-          const bytes = new Uint8Array(await blob.arrayBuffer());
-          const outName = formatSequentialExportName({
-            useSequential: useSequentialRename,
-            prefix: renamePrefix,
-            startNumber: renameStart,
-            padLength: renamePad,
-            index: done,
-            originalName: item.name,
-            extension: ext,
-          });
-          entries.push({ name: outName, content: bytes });
-          done += 1;
-          setExportState({ done, total, part: part + 1 });
-        }
-        const zipBytes = buildZipArchive(entries);
+        const partOffset = part * chunkSize;
+        const slice = list.slice(partOffset, partOffset + chunkSize);
+        const entries = new Array(slice.length);
+        let cursor = 0;
+
+        const worker = async () => {
+          while (cursor < slice.length) {
+            const localIdx = cursor;
+            cursor += 1;
+            const globalIdx = partOffset + localIdx;
+            const item = slice[localIdx];
+            setExportState({ done, total, part: part + 1 });
+            const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
+            const canFastPassThrough =
+              isLightweight
+              && !hasActiveEdits(item.settings)
+              && Boolean(item.proxyUrl);
+            let outBlob = sourceBlob;
+            let outExt = ext;
+            if (canFastPassThrough) {
+              outExt = extFromMimeType(sourceBlob.type, 'jpg');
+            } else {
+              outBlob = await renderEditedImageBlob(sourceBlob, item.settings, {
+                format: exportFormat,
+                quality: exportQuality,
+                maxEdge: exportMaxEdge,
+              });
+            }
+            const bytes = new Uint8Array(await outBlob.arrayBuffer());
+            const outName = formatSequentialExportName({
+              useSequential: useSequentialRename,
+              prefix: renamePrefix,
+              startNumber: renameStart,
+              padLength: renamePad,
+              index: globalIdx,
+              originalName: item.name,
+              extension: outExt,
+            });
+            entries[localIdx] = { name: outName, content: bytes };
+            done += 1;
+            setExportState({ done, total, part: part + 1 });
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(concurrency, slice.length) }, () => worker()),
+        );
+
+        const zipBytes = buildZipArchive(entries.filter(Boolean));
         const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
-        const suffix = exportFormat === 'webp' ? 'WebP' : 'JPEG';
         const zipName = totalParts > 1
-          ? `StarShots-${suffix}-Part${part + 1}of${totalParts}.zip`
-          : `StarShots-${suffix}-${total}photos.zip`;
-        triggerDownload(zipBlob, zipName);
-        if (part < totalParts - 1) {
-          await new Promise((r) => setTimeout(r, 450));
+          ? `${zipBase} - ${suffix} (Part ${part + 1} of ${totalParts}).zip`
+          : `${zipBase} - ${suffix} (${total} photos).zip`;
+
+        if (totalParts === 1) {
+          triggerDownload(zipBlob, zipName);
+        } else {
+          const url = URL.createObjectURL(zipBlob);
+          builtParts.push({ name: zipName, url, size: zipBlob.size, count: slice.length });
         }
+      }
+
+      if (builtParts.length > 0) {
+        setReadyZipParts(builtParts);
+        // Auto-start Part 1; remaining parts stay ready as 1-tap buttons so Brave never drops them
+        const a = document.createElement('a');
+        a.href = builtParts[0].url;
+        a.download = builtParts[0].name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
       }
       showToast(`Exported ${total} ${formatLabel} photos (${totalParts} ${totalParts === 1 ? 'ZIP' : 'ZIP parts'})`);
     } catch (err) {
@@ -3227,6 +3298,26 @@ export function EditPage() {
         <div className="edit-banner is-error">
           <span>{error}</span>
           <button type="button" className="edit-banner-close" onClick={() => setError('')}>×</button>
+        </div>
+      ) : null}
+      {readyZipParts.length > 0 ? (
+        <div className="edit-zip-ready-banner" role="status">
+          <div className="edit-zip-ready-list">
+            <strong>ZIP Parts Ready:</strong>
+            {readyZipParts.map((part, pIdx) => (
+              <a
+                key={part.name}
+                className="edit-btn edit-btn-soft"
+                href={part.url}
+                download={part.name}
+              >
+                Part {pIdx + 1}/{readyZipParts.length} ({formatBytes(part.size)})
+              </a>
+            ))}
+          </div>
+          <button type="button" className="edit-btn edit-btn-ghost" onClick={clearReadyZipParts}>
+            Done
+          </button>
         </div>
       ) : null}
 
@@ -4210,7 +4301,7 @@ export function EditPage() {
                       setExportQuality(0.8);
                     }}
                   >
-                    WebP (AI / Lightweight)
+                    AI / Lightweight (Fast =s1600)
                   </button>
                 </div>
               </div>
