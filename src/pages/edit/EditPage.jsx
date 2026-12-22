@@ -53,6 +53,7 @@ import {
 import { LrSlider } from './LrSlider.jsx';
 import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 import { EditDriveModal } from './EditDriveModal.jsx';
+import { createBoundedPrefetchQueue, shouldBypassWebGLRender, withRetry } from '../../utils/exportPipeline.js';
 
 const EXPORT_CHUNK_SIZE = 50;
 const EXPORT_LIGHTWEIGHT_CHUNK_SIZE = 400;
@@ -273,7 +274,7 @@ export function EditPage() {
   const [renamePad, setRenamePad] = useState(3);
   const [exportFormat, setExportFormat] = useState('jpeg'); // 'jpeg' | 'webp'
   const [exportMaxEdge, setExportMaxEdge] = useState(0); // 0 = Original, 1200, 1600, 2048
-  const [exportQuality, setExportQuality] = useState(0.9);
+  const [exportQuality, setExportQuality] = useState(0.8);
   const [exportState, setExportState] = useState(null); // { done, total, part }
   const [readyZipParts, setReadyZipParts] = useState([]); // [{ name, url, size, count }]
 
@@ -2108,29 +2109,54 @@ export function EditPage() {
         return;
       }
 
+      const extractTrailingNum = (base = '') => {
+        const m = String(base).match(/(\d+)$/);
+        return m ? String(Number(m[1])) : '';
+      };
+
       const parsedByBase = new Map();
+      const parsedByNum = new Map();
       for (const entry of xmpEntries) {
-        parsedByBase.set(stripFileExtension(entry.name).toLowerCase(), parseXmpToEditSettings(entry.text));
+        const base = stripFileExtension(entry.name).toLowerCase();
+        const parsed = parseXmpToEditSettings(entry.text);
+        parsedByBase.set(base, parsed);
+        const num = extractTrailingNum(base);
+        if (num) {
+          if (!parsedByNum.has(num)) parsedByNum.set(num, parsed);
+          else parsedByNum.set(num, null); // ambiguous duplicate number inside ZIP
+        }
       }
 
-      const updatesToSync = [];
-      setPhotos((prev) => prev.map((p) => {
+      // Compute matches synchronously from current photosRef so React 18 batching never leaves updatesToSync empty
+      const currentPhotos = photosRef.current || photos;
+      const updatesById = new Map();
+      for (const p of currentPhotos) {
         const key = stripFileExtension(p.name).toLowerCase();
-        const hit = parsedByBase.get(key);
-        if (!hit) return p;
-        const nextSettings = cloneEditSettings(hit.settings);
-        const nextRating = hit.rating !== null ? hit.rating : p.rating;
-        updatesToSync.push({
+        let hit = parsedByBase.get(key) || null;
+        if (!hit) {
+          const num = extractTrailingNum(key);
+          if (num && parsedByNum.get(num)) hit = parsedByNum.get(num);
+        }
+        if (!hit) continue;
+        updatesById.set(p.id, {
           id: p.id,
-          editSettings: nextSettings,
+          editSettings: cloneEditSettings(hit.settings),
           rating: hit.rating !== null ? hit.rating : undefined,
         });
-        return {
-          ...p,
-          settings: nextSettings,
-          rating: nextRating,
-        };
-      }));
+      }
+
+      const updatesToSync = Array.from(updatesById.values());
+      if (updatesToSync.length > 0) {
+        setPhotos((prev) => prev.map((p) => {
+          const upd = updatesById.get(p.id);
+          if (!upd) return p;
+          return {
+            ...p,
+            settings: upd.editSettings,
+            rating: upd.rating !== undefined ? upd.rating : p.rating,
+          };
+        }));
+      }
 
       if (activeSessionRef.current?.id && updatesToSync.length > 0) {
         setSyncStatus('saving');
@@ -2160,7 +2186,7 @@ export function EditPage() {
       rating: activePhoto.rating,
       name: base,
     });
-    const blob = new Blob([xml], { type: 'application/rdf+xml;charset=utf-8' });
+    const blob = new Blob([xml], { type: 'application/octet-stream' });
     triggerDownload(blob, `${base}.xmp`);
     showToast(`Exported ${base}.xmp`);
   };
@@ -2511,52 +2537,75 @@ export function EditPage() {
           );
         }
 
+        const prefetchQueue = createBoundedPrefetchQueue(
+          list,
+          (item) => resolveSourceBlobForExport(item, exportFormat),
+          { concurrency: 3, maxRetries: 1, retryDelayMs: 600 },
+        );
         let done = 0;
         let cursor = 0;
         const concurrency = 2;
-        const uploadWorker = async () => {
-          while (cursor < list.length) {
-            const idx = cursor;
-            cursor += 1;
-            const item = list[idx];
-            const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
-            const blob = await renderEditedImageBlob(sourceBlob, item.settings, {
-              format: exportFormat,
-              quality: exportQuality,
-              maxEdge: exportMaxEdge,
-            });
-            const outName = formatSequentialExportName({
-              useSequential: useSequentialRename,
-              prefix: renamePrefix,
-              startNumber: renameStart,
-              padLength: renamePad,
-              index: idx,
-              originalName: item.name,
-              extension: ext,
-            });
-            const form = new FormData();
-            form.append('folderId', targetFolderId);
-            form.append('folderName', activeSession.title);
-            form.append('filename', outName);
-            form.append('file', blob, outName);
+        try {
+          const uploadWorker = async () => {
+            while (cursor < list.length) {
+              const idx = cursor;
+              cursor += 1;
+              const item = list[idx];
+              const sourceBlob = await prefetchQueue.take(idx);
+              const bypass = shouldBypassWebGLRender({
+                hasEdits: hasActiveEdits(item.settings),
+                format: exportFormat,
+                maxEdge: exportMaxEdge,
+                quality: exportQuality,
+                hasSource: Boolean(sourceBlob),
+              });
+              const outBlob = bypass
+                ? sourceBlob
+                : await renderEditedImageBlob(sourceBlob, item.settings, {
+                    format: exportFormat,
+                    quality: exportQuality,
+                    maxEdge: exportMaxEdge,
+                  });
+              const outExt = bypass ? extFromMimeType(sourceBlob.type, ext) : ext;
+              const outName = formatSequentialExportName({
+                useSequential: useSequentialRename,
+                prefix: renamePrefix,
+                startNumber: renameStart,
+                padLength: renamePad,
+                index: idx,
+                originalName: item.name,
+                extension: outExt,
+              });
 
-            const upRes = await fetch('/api/google-drive-upload-photo', {
-              method: 'POST',
-              credentials: 'include',
-              body: form,
-            });
-            const upData = await upRes.json().catch(() => ({}));
-            if (!upRes.ok || !upData?.ok) {
-              throw new Error(upData?.error || `Failed uploading ${outName} to Google Drive.`);
+              await withRetry(async () => {
+                const form = new FormData();
+                form.append('folderId', targetFolderId);
+                form.append('folderName', activeSession.title);
+                form.append('filename', outName);
+                form.append('file', outBlob, outName);
+
+                const upRes = await fetch('/api/google-drive-upload-photo', {
+                  method: 'POST',
+                  credentials: 'include',
+                  body: form,
+                });
+                const upData = await upRes.json().catch(() => ({}));
+                if (!upRes.ok || !upData?.ok) {
+                  throw new Error(upData?.error || `Failed uploading ${outName} to Google Drive.`);
+                }
+              }, { maxRetries: 1, retryDelayMs: 600 });
+
+              done += 1;
+              setExportState({ done, total, part: 1, destination: 'drive' });
             }
-            done += 1;
-            setExportState({ done, total, part: 1, destination: 'drive' });
-          }
-        };
+          };
 
-        await Promise.all(
-          Array.from({ length: Math.min(concurrency, list.length) }, () => uploadWorker()),
-        );
+          await Promise.all(
+            Array.from({ length: Math.min(concurrency, list.length) }, () => uploadWorker()),
+          );
+        } finally {
+          prefetchQueue.clear();
+        }
         notifyDbRefresh('drive-export');
         showToast(`Exported ${total} ${formatLabel} photos directly to "@starshots.id/${activeSession.title}"`);
       } catch (err) {
@@ -2614,48 +2663,60 @@ export function EditPage() {
         const entries = new Array(slice.length);
         let cursor = 0;
 
-        const worker = async () => {
-          while (cursor < slice.length) {
-            const localIdx = cursor;
-            cursor += 1;
-            const globalIdx = partOffset + localIdx;
-            const item = slice[localIdx];
-            setExportState({ done, total, part: part + 1 });
-            const sourceBlob = await resolveSourceBlobForExport(item, exportFormat);
-            const canFastPassThrough =
-              isLightweight
-              && !hasActiveEdits(item.settings)
-              && Boolean(item.proxyUrl);
-            let outBlob = sourceBlob;
-            let outExt = ext;
-            if (canFastPassThrough) {
-              outExt = extFromMimeType(sourceBlob.type, 'jpg');
-            } else {
-              outBlob = await renderEditedImageBlob(sourceBlob, item.settings, {
-                format: exportFormat,
-                quality: exportQuality,
-                maxEdge: exportMaxEdge,
-              });
-            }
-            const bytes = new Uint8Array(await outBlob.arrayBuffer());
-            const outName = formatSequentialExportName({
-              useSequential: useSequentialRename,
-              prefix: renamePrefix,
-              startNumber: renameStart,
-              padLength: renamePad,
-              index: globalIdx,
-              originalName: item.name,
-              extension: outExt,
-            });
-            entries[localIdx] = { name: outName, content: bytes };
-            done += 1;
-            setExportState({ done, total, part: part + 1 });
-          }
-        };
-
-        await Promise.all(
-          Array.from({ length: Math.min(concurrency, slice.length) }, () => worker()),
+        const sliceQueue = createBoundedPrefetchQueue(
+          slice,
+          (item) => resolveSourceBlobForExport(item, exportFormat),
+          { concurrency: isLightweight ? 6 : 3, maxRetries: 1, retryDelayMs: 600 },
         );
+        try {
+          const worker = async () => {
+            while (cursor < slice.length) {
+              const localIdx = cursor;
+              cursor += 1;
+              const globalIdx = partOffset + localIdx;
+              const item = slice[localIdx];
+              setExportState({ done, total, part: part + 1 });
+              const sourceBlob = await sliceQueue.take(localIdx);
+              const bypass = shouldBypassWebGLRender({
+                hasEdits: hasActiveEdits(item.settings),
+                format: exportFormat,
+                maxEdge: exportMaxEdge,
+                quality: exportQuality,
+                hasSource: Boolean(sourceBlob),
+              });
+              let outBlob = sourceBlob;
+              let outExt = ext;
+              if (bypass) {
+                outExt = extFromMimeType(sourceBlob.type, 'jpg');
+              } else {
+                outBlob = await renderEditedImageBlob(sourceBlob, item.settings, {
+                  format: exportFormat,
+                  quality: exportQuality,
+                  maxEdge: exportMaxEdge,
+                });
+              }
+              const bytes = new Uint8Array(await outBlob.arrayBuffer());
+              const outName = formatSequentialExportName({
+                useSequential: useSequentialRename,
+                prefix: renamePrefix,
+                startNumber: renameStart,
+                padLength: renamePad,
+                index: globalIdx,
+                originalName: item.name,
+                extension: outExt,
+              });
+              entries[localIdx] = { name: outName, content: bytes };
+              done += 1;
+              setExportState({ done, total, part: part + 1 });
+            }
+          };
+
+          await Promise.all(
+            Array.from({ length: Math.min(concurrency, slice.length) }, () => worker()),
+          );
+        } finally {
+          sliceQueue.clear();
+        }
 
         const zipBytes = buildZipArchive(entries.filter(Boolean));
         const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
@@ -4129,251 +4190,181 @@ export function EditPage() {
         </div>
       )}
 
-      {exportOpen ? (
-        <div className="edit-modal-backdrop" onClick={() => setExportOpen(false)}>
-          <div className="edit-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="edit-modal-head">
-              <h2>Export Photos</h2>
-              <button type="button" className="edit-banner-close" onClick={() => setExportOpen(false)}>×</button>
-            </div>
-            <div className="edit-modal-body">
-              {activeSession?.title ? (
+      {exportOpen ? (() => {
+        const targetCount = exportTargetPhotos.length;
+        const bypassedCount = exportTargetPhotos.reduce((acc, p) => (
+          acc + (shouldBypassWebGLRender({
+            hasEdits: hasActiveEdits(p.settings),
+            format: exportFormat,
+            maxEdge: exportMaxEdge,
+            quality: exportQuality,
+            hasSource: true,
+          }) ? 1 : 0)
+        ), 0);
+        const renderedCount = Math.max(0, targetCount - bypassedCount);
+        const isFastMode = exportFormat === 'webp';
+        const chunkLimit = isFastMode ? EXPORT_LIGHTWEIGHT_CHUNK_SIZE : EXPORT_CHUNK_SIZE;
+        const estZipParts = Math.max(1, Math.ceil(targetCount / chunkLimit));
+        const previewExt = isFastMode ? 'jpg' : 'jpg';
+        const sampleFirst = targetCount > 0
+          ? formatSequentialExportName({
+              useSequential: useSequentialRename,
+              prefix: renamePrefix,
+              startNumber: renameStart,
+              padLength: renamePad,
+              index: 0,
+              originalName: exportTargetPhotos[0].name,
+              extension: previewExt,
+            })
+          : '';
+        const sampleLast = targetCount > 1
+          ? formatSequentialExportName({
+              useSequential: useSequentialRename,
+              prefix: renamePrefix,
+              startNumber: renameStart,
+              padLength: renamePad,
+              index: targetCount - 1,
+              originalName: exportTargetPhotos[targetCount - 1].name,
+              extension: previewExt,
+            })
+          : '';
+        const zipBasePreview = sanitizeExportZipBase(activeSession?.title) || 'StarShots';
+        const outputLabel = exportDestination === 'drive' && activeSession?.title
+          ? `@starshots.id / ${activeSession.title}`
+          : targetCount <= 1
+            ? (sampleFirst || 'photo.jpg')
+            : estZipParts > 1
+              ? `${zipBasePreview} - ${isFastMode ? 'AI-1600' : 'JPEG'} (Part 1 of ${estZipParts}).zip`
+              : `${zipBasePreview} - ${isFastMode ? 'AI-1600' : 'JPEG'} (${targetCount} photos).zip`;
+
+        return (
+          <div className="edit-modal-backdrop" role="dialog" aria-modal="true" aria-label="Export Photos" onClick={() => setExportOpen(false)}>
+            <div className="edit-modal edit-export-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="edit-modal-head">
+                <div>
+                  <h2>Export Photos</h2>
+                  {activeSession?.title ? (
+                    <p className="edit-export-subline">{activeSession.title}</p>
+                  ) : null}
+                </div>
+                <button type="button" className="edit-icon-btn" onClick={() => setExportOpen(false)} aria-label="Close">×</button>
+              </div>
+              <div className="edit-modal-body">
+                {activeSession?.title ? (
+                  <div className="edit-field">
+                    <label>Destination</label>
+                    <div className="edit-export-seg" role="group" aria-label="Export destination">
+                      <button
+                        type="button"
+                        className={`edit-export-seg-btn${exportDestination === 'drive' ? ' is-active' : ''}`}
+                        onClick={() => setExportDestination('drive')}
+                      >
+                        ☁ Google Drive
+                      </button>
+                      <button
+                        type="button"
+                        className={`edit-export-seg-btn${exportDestination === 'zip' ? ' is-active' : ''}`}
+                        onClick={() => setExportDestination('zip')}
+                      >
+                        ↓ Download ZIP
+                      </button>
+                    </div>
+                    <p className="edit-export-caption">
+                      {exportDestination === 'drive'
+                        ? `Uploads directly to "@starshots.id / ${activeSession.title}" (0 MB device storage; auto-creates folder).`
+                        : estZipParts === 1
+                          ? `Packs all ${targetCount} photos into 1 clean ZIP file (up to ${chunkLimit}/ZIP).`
+                          : `Splits into ${estZipParts} ZIP parts (${chunkLimit}/part) with 1-tap Download buttons.`}
+                    </p>
+                  </div>
+                ) : null}
+
                 <div className="edit-field">
-                  <label>Destination</label>
+                  <label>Photos</label>
                   <div className="edit-scope-row">
                     <button
                       type="button"
-                      className={`edit-chip ${exportDestination === 'drive' ? 'is-active' : ''}`}
-                      onClick={() => setExportDestination('drive')}
+                      className={`edit-chip ${exportScope === 'active' ? 'is-active' : ''}`}
+                      onClick={() => setExportScope('active')}
                     >
-                      ☁ Google Drive (@starshots.id)
+                      Active (1)
                     </button>
                     <button
                       type="button"
-                      className={`edit-chip ${exportDestination === 'zip' ? 'is-active' : ''}`}
-                      onClick={() => setExportDestination('zip')}
+                      className={`edit-chip ${exportScope === 'picked' ? 'is-active' : ''}`}
+                      disabled={counts.picked === 0}
+                      onClick={() => setExportScope('picked')}
                     >
-                      Download ZIP (Device)
-                    </button>
-                  </div>
-                  <div className="edit-rename-preview">
-                    {exportDestination === 'drive'
-                      ? `Uploads directly to "@starshots.id/${activeSession.title}" (0 MB on device & 0 R2; overwrites matching names).`
-                      : 'Downloads rendered photos or ZIP parts directly to this device.'}
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="edit-field">
-                <label>Photos to Export</label>
-                <div className="edit-scope-row">
-                  <button
-                    type="button"
-                    className={`edit-chip ${exportScope === 'active' ? 'is-active' : ''}`}
-                    onClick={() => setExportScope('active')}
-                  >
-                    Active (1)
-                  </button>
-                  <button
-                    type="button"
-                    className={`edit-chip ${exportScope === 'picked' ? 'is-active' : ''}`}
-                    disabled={counts.picked === 0}
-                    onClick={() => setExportScope('picked')}
-                  >
-                    Picked ({counts.picked})
-                  </button>
-                  <button
-                    type="button"
-                    className={`edit-chip ${exportScope === 'selected' ? 'is-active' : ''}`}
-                    disabled={selectedIds.size === 0}
-                    onClick={() => setExportScope('selected')}
-                  >
-                    Selected ({selectedIds.size})
-                  </button>
-                  <button
-                    type="button"
-                    className={`edit-chip ${exportScope === 'all' ? 'is-active' : ''}`}
-                    onClick={() => setExportScope('all')}
-                  >
-                    All ({photos.length})
-                  </button>
-                </div>
-              </div>
-
-              <div className="edit-field">
-                <label className="edit-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={useSequentialRename}
-                    onChange={(e) => setUseSequentialRename(e.target.checked)}
-                  />
-                  <span>Sequential Rename (clean continuous numbering)</span>
-                </label>
-                {useSequentialRename ? (
-                  <div className="edit-rename-grid">
-                    <div>
-                      <span className="edit-mini-label">Prefix</span>
-                      <input
-                        type="text"
-                        className="edit-input"
-                        value={renamePrefix}
-                        onChange={(e) => setRenamePrefix(e.target.value)}
-                        placeholder="LYR-"
-                      />
-                    </div>
-                    <div>
-                      <span className="edit-mini-label">Start #</span>
-                      <input
-                        type="number"
-                        className="edit-input"
-                        min={0}
-                        value={renameStart}
-                        onChange={(e) => setRenameStart(Number(e.target.value) || 0)}
-                      />
-                    </div>
-                    <div>
-                      <span className="edit-mini-label">Digits</span>
-                      <input
-                        type="number"
-                        className="edit-input"
-                        min={1}
-                        max={6}
-                        value={renamePad}
-                        onChange={(e) => setRenamePad(Math.min(6, Math.max(1, Number(e.target.value) || 3)))}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-                {exportTargetPhotos.length > 0 ? (
-                  <div className="edit-rename-preview">
-                    Preview:{' '}
-                    <code>
-                      {formatSequentialExportName({
-                        useSequential: useSequentialRename,
-                        prefix: renamePrefix,
-                        startNumber: renameStart,
-                        padLength: renamePad,
-                        index: 0,
-                        originalName: exportTargetPhotos[0].name,
-                        extension: exportFormat === 'webp' ? 'webp' : 'jpg',
-                      })}
-                    </code>
-                    {exportTargetPhotos.length > 1 ? (
-                      <>
-                        {' → '}
-                        <code>
-                          {formatSequentialExportName({
-                            useSequential: useSequentialRename,
-                            prefix: renamePrefix,
-                            startNumber: renameStart,
-                            padLength: renamePad,
-                            index: exportTargetPhotos.length - 1,
-                            originalName: exportTargetPhotos[exportTargetPhotos.length - 1].name,
-                            extension: exportFormat === 'webp' ? 'webp' : 'jpg',
-                          })}
-                        </code>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="edit-field">
-                <label>Format</label>
-                <div className="edit-scope-row">
-                  <button
-                    type="button"
-                    className={`edit-chip ${exportFormat === 'jpeg' ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setExportFormat('jpeg');
-                      setExportMaxEdge(0);
-                      setExportQuality(0.9);
-                    }}
-                  >
-                    JPEG (Client Delivery)
-                  </button>
-                  <button
-                    type="button"
-                    className={`edit-chip ${exportFormat === 'webp' ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setExportFormat('webp');
-                      setExportMaxEdge(1600);
-                      setExportQuality(0.8);
-                    }}
-                  >
-                    AI / Lightweight (Fast =s1600)
-                  </button>
-                </div>
-              </div>
-
-              {exportFormat === 'webp' ? (
-                <div className="edit-relink-box is-ok">
-                  <strong>Fast =s1600 Ready</strong>
-                  <span>Exports lightweight 1600px previews directly (unedited photos skip conversion; edited photos render at 1600px).</span>
-                </div>
-              ) : missingLocalOriginals.length === 0 ? (
-                <div className="edit-relink-box is-ok">
-                  <strong>All {exportTargetPhotos.length} full-res originals linked</strong>
-                  <span>Ready to render full-resolution JPEG client exports.</span>
-                </div>
-              ) : (
-                <div className="edit-relink-box is-warn">
-                  <strong>
-                    Missing {missingLocalOriginals.length} of {exportTargetPhotos.length} local original{' '}
-                    {missingLocalOriginals.length === 1 ? 'JPEG' : 'JPEGs'}
-                  </strong>
-                  <span>
-                    Select your original JPEG folder on MatePad to relink (rejected/unselected photos are ignored).
-                  </span>
-                  <div className="edit-relink-missing-list">
-                    {missingLocalOriginals.slice(0, 5).map((m) => m.name).join(', ')}
-                    {missingLocalOriginals.length > 5 ? ` +${missingLocalOriginals.length - 5} more` : ''}
-                  </div>
-                  <div className="edit-relink-actions">
-                    <button
-                      type="button"
-                      className="edit-btn edit-btn-soft"
-                      onClick={() => relinkFolderInputRef.current?.click()}
-                    >
-                      Relink Original Folder
+                      Picked ({counts.picked})
                     </button>
                     <button
                       type="button"
-                      className="edit-btn edit-btn-ghost"
-                      onClick={() => relinkFilesInputRef.current?.click()}
+                      className={`edit-chip ${exportScope === 'selected' ? 'is-active' : ''}`}
+                      disabled={selectedIds.size === 0}
+                      onClick={() => setExportScope('selected')}
                     >
-                      Relink Files
+                      Selected ({selectedIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      className={`edit-chip ${exportScope === 'all' ? 'is-active' : ''}`}
+                      onClick={() => setExportScope('all')}
+                    >
+                      All ({photos.length})
                     </button>
                   </div>
                 </div>
-              )}
 
-              {exportFormat === 'jpeg' ? (
-                <>
-                  <div className="edit-field">
-                    <label>Resolution (Long Edge)</label>
-                    <div className="edit-scope-row">
-                      {[
-                        { val: 0, label: 'Original' },
-                        { val: 2048, label: '2048px' },
-                        { val: 1600, label: '1600px' },
-                      ].map((r) => (
-                        <button
-                          key={r.val}
-                          type="button"
-                          className={`edit-chip ${exportMaxEdge === r.val ? 'is-active' : ''}`}
-                          onClick={() => setExportMaxEdge(r.val)}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
+                <div className="edit-field">
+                  <label>Export Mode</label>
+                  <div className="edit-export-modes">
+                    <button
+                      type="button"
+                      className={`edit-export-mode-card${exportFormat === 'jpeg' ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setExportFormat('jpeg');
+                        setExportMaxEdge(0);
+                        setExportQuality(0.8);
+                      }}
+                    >
+                      <div className="edit-export-mode-top">
+                        <strong>Client Delivery</strong>
+                        <span className="edit-export-tag">JPEG · Original</span>
+                      </div>
+                      <span>Full 26 MP resolution with sliders &amp; quality control.</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`edit-export-mode-card${exportFormat === 'webp' ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setExportFormat('webp');
+                        setExportMaxEdge(1600);
+                        setExportQuality(0.8);
+                      }}
+                    >
+                      <div className="edit-export-mode-top">
+                        <strong>AI / Fast Pack</strong>
+                        <span className="edit-export-tag is-fast">=s1600</span>
+                      </div>
+                      <span>Instant 6× parallel pass-through for AI &amp; quick previews.</span>
+                    </button>
                   </div>
+                </div>
 
-                  <div className="edit-field">
-                    <label>Quality</label>
-                    <div className="edit-scope-row">
-                      {[0.3, 0.6, 0.7, 0.8, 0.9, 1.0].map((val) => (
+                {exportFormat === 'jpeg' ? (
+                  <div className="edit-export-options-card">
+                    <div className="edit-export-opt-head">
+                      <label>JPEG Quality</label>
+                      <span>
+                        {exportQuality >= 0.9
+                          ? 'Original 26 MP · archive / lossless bypass'
+                          : exportQuality === 0.8
+                            ? 'Original 26 MP · ~3–5 MB/photo (Recommended)'
+                            : 'Original 26 MP · smaller file size'}
+                      </span>
+                    </div>
+                    <div className="edit-export-qual-grid">
+                      {[0.7, 0.8, 0.9, 1.0].map((val) => (
                         <button
                           key={val}
                           type="button"
@@ -4385,29 +4376,125 @@ export function EditPage() {
                       ))}
                     </div>
                   </div>
-                </>
-              ) : null}
-            </div>
-            <div className="edit-modal-foot">
-              <button type="button" className="edit-btn edit-btn-ghost" onClick={() => setExportOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="edit-btn edit-btn-primary"
-                disabled={!exportTargetPhotos.length || (exportFormat === 'jpeg' && missingLocalOriginals.length > 0)}
-                onClick={handleRunExport}
-              >
-                {exportDestination === 'drive' && activeSession?.title
-                  ? `Upload ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'Photos' : 'JPEG'} to Drive`
-                  : exportTargetPhotos.length > 1
-                    ? `Export ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'Photos' : 'JPEG'} (ZIP)`
-                    : `Export 1 ${exportFormat === 'webp' ? 'Photo' : 'JPEG'}`}
-              </button>
+                ) : null}
+
+                {exportFormat === 'jpeg' && missingLocalOriginals.length > 0 ? (
+                  <div className="edit-relink-box is-warn">
+                    <strong>
+                      Missing {missingLocalOriginals.length} of {targetCount} local original{' '}
+                      {missingLocalOriginals.length === 1 ? 'JPEG' : 'JPEGs'}
+                    </strong>
+                    <span>
+                      Select your original JPEG folder on MatePad to relink (rejected/unselected photos are ignored).
+                    </span>
+                    <div className="edit-relink-missing-list">
+                      {missingLocalOriginals.slice(0, 5).map((m) => m.name).join(', ')}
+                      {missingLocalOriginals.length > 5 ? ` +${missingLocalOriginals.length - 5} more` : ''}
+                    </div>
+                    <div className="edit-relink-actions">
+                      <button
+                        type="button"
+                        className="edit-btn edit-btn-soft"
+                        onClick={() => relinkFolderInputRef.current?.click()}
+                      >
+                        Relink Original Folder
+                      </button>
+                      <button
+                        type="button"
+                        className="edit-btn edit-btn-ghost"
+                        onClick={() => relinkFilesInputRef.current?.click()}
+                      >
+                        Relink Files
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="edit-export-rename-card">
+                  <label className="edit-export-rename-head">
+                    <span className="edit-export-rename-left">
+                      <input
+                        type="checkbox"
+                        checked={useSequentialRename}
+                        onChange={(e) => setUseSequentialRename(e.target.checked)}
+                      />
+                      <span>Sequential Rename</span>
+                    </span>
+                    {sampleFirst ? (
+                      <code className="edit-export-rename-inline">
+                        {sampleFirst}{sampleLast ? ` → ${sampleLast}` : ''}
+                      </code>
+                    ) : null}
+                  </label>
+                  {useSequentialRename ? (
+                    <div className="edit-rename-grid">
+                      <div>
+                        <span className="edit-mini-label">Prefix</span>
+                        <input
+                          type="text"
+                          className="edit-input"
+                          value={renamePrefix}
+                          onChange={(e) => setRenamePrefix(e.target.value)}
+                          placeholder="LYR-"
+                        />
+                      </div>
+                      <div>
+                        <span className="edit-mini-label">Start #</span>
+                        <input
+                          type="number"
+                          className="edit-input"
+                          min={0}
+                          value={renameStart}
+                          onChange={(e) => setRenameStart(Number(e.target.value) || 0)}
+                        />
+                      </div>
+                      <div>
+                        <span className="edit-mini-label">Digits</span>
+                        <input
+                          type="number"
+                          className="edit-input"
+                          min={1}
+                          max={6}
+                          value={renamePad}
+                          onChange={(e) => setRenamePad(Math.min(6, Math.max(1, Number(e.target.value) || 3)))}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="edit-export-summary">
+                  <strong>
+                    {isFastMode
+                      ? `Fast =s1600 · ${bypassedCount}/${targetCount} zero-convert`
+                      : `Original 26 MP · ${Math.round(exportQuality * 100)}% JPEG · 3-slot prefetch`}
+                  </strong>
+                  <span>
+                    {renderedCount} WebGL rendered · {bypassedCount} bypassed · Output: {outputLabel}
+                  </span>
+                </div>
+              </div>
+              <div className="edit-modal-foot">
+                <button type="button" className="edit-btn edit-btn-ghost" onClick={() => setExportOpen(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="edit-btn edit-export-primary-cta"
+                  disabled={!targetCount || (exportFormat === 'jpeg' && missingLocalOriginals.length > 0)}
+                  onClick={handleRunExport}
+                >
+                  {exportDestination === 'drive' && activeSession?.title
+                    ? `Upload ${targetCount} ${isFastMode ? 'Photos' : 'JPEG'} to Drive`
+                    : targetCount > 1
+                      ? `Export ${targetCount} ${isFastMode ? 'Photos' : 'JPEG'} (ZIP)`
+                      : `Export 1 ${isFastMode ? 'Photo' : 'JPEG'}`}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      ) : null}
+        );
+      })() : null}
 
       {actionHud ? (
         <div key={actionHud.id} className="edit-action-hud" role="status" aria-live="polite">
