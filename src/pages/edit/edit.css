@@ -2357,3 +2357,164 @@ html, body {
 .edit-canvas-wrap.is-zoomed {
   touch-action: none;
 }
+
+/* PR #398: Lightroom-style subbar icon chips, 3-flag cluster, & portal star filter popover */
+.edit-icon-group,
+.edit-flag-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.edit-chip-icon {
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.edit-chip.is-unflagged {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #e5e7eb;
+}
+
+.edit-star-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+}
+
+.edit-star-filter-btn.is-open {
+  border-color: rgba(147, 197, 253, 0.55);
+  color: #e5e7eb;
+}
+
+.edit-star-filter-btn.is-star-active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+.edit-star-filter-glyph {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.edit-star-filter-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.edit-star-filter-popover {
+  position: fixed;
+  z-index: 950;
+  width: 240px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #171920;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-sf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.edit-sf-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #9ca3af;
+}
+
+.edit-sf-clear {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #93c5fd;
+  cursor: pointer;
+}
+
+.edit-sf-ops {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.edit-sf-op {
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d1d5db;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1;
+}
+
+.edit-sf-op span {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.edit-sf-op small {
+  font-size: 9.5px;
+  color: #9ca3af;
+}
+
+.edit-sf-op.is-active {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: rgba(59, 130, 246, 0.55);
+  color: #bfdbfe;
+}
+
+.edit-sf-op.is-active small {
+  color: #93c5fd;
+}
+
+.edit-sf-vals {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.edit-sf-val {
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d1d5db;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.edit-sf-val.is-active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fcd34d;
+}
+
+.edit-grid-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
