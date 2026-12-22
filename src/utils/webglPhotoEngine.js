@@ -1130,10 +1130,6 @@ export class WebGLPhotoRenderer {
       gl.deleteTexture(this.texture);
       this.texture = null;
     }
-    if (this.curveTexture) {
-      gl.deleteTexture(this.curveTexture);
-      this.curveTexture = null;
-    }
     const w = source.naturalWidth || source.width;
     const h = source.naturalHeight || source.height;
     this.imageWidth = w;
@@ -1145,6 +1141,7 @@ export class WebGLPhotoRenderer {
     }
 
     const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -1226,6 +1223,10 @@ export class WebGLPhotoRenderer {
     if (this.texture) {
       gl.deleteTexture(this.texture);
       this.texture = null;
+    }
+    if (this.curveTexture) {
+      gl.deleteTexture(this.curveTexture);
+      this.curveTexture = null;
     }
     if (this.buffer) gl.deleteBuffer(this.buffer);
     if (this.program) gl.deleteProgram(this.program);
