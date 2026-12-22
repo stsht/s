@@ -15,12 +15,20 @@ export function LrSlider({
   formatValue,
   trackGradient,
   onChange,
+  onInput,
+  onCommit,
 }) {
   const trackRef = useRef(null);
   const gestureRef = useRef(null);
   const holdTimerRef = useRef(null);
+  const rafRef = useRef(0);
+  const pendingValRef = useRef(null);
   const lastTapResetRef = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const [draftValue, setDraftValue] = useState(null);
+
+  const emitInput = onInput || onChange;
+  const emitCommit = onCommit || onChange;
 
   const clearHoldTimer = () => {
     if (holdTimerRef.current) {
@@ -29,7 +37,33 @@ export function LrSlider({
     }
   };
 
-  useEffect(() => () => clearHoldTimer(), []);
+  const cancelPendingRaf = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    pendingValRef.current = null;
+  };
+
+  useEffect(() => () => {
+    clearHoldTimer();
+    cancelPendingRaf();
+  }, []);
+
+  const scheduleLiveInput = (nextVal) => {
+    setDraftValue(nextVal);
+    pendingValRef.current = nextVal;
+    if (!rafRef.current) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = 0;
+        const val = pendingValRef.current;
+        pendingValRef.current = null;
+        if (val !== null && emitInput) {
+          emitInput(val);
+        }
+      });
+    }
+  };
 
   const valueFromClientX = (clientX) => {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -60,6 +94,7 @@ export function LrSlider({
       rect,
       isScrubbing: false,
       startValue: value,
+      lastValue: value,
     };
     gestureRef.current = gesture;
 
@@ -68,7 +103,9 @@ export function LrSlider({
       if (gestureRef.current && gestureRef.current.pointerId === e.pointerId) {
         gestureRef.current.isScrubbing = true;
         setDragging(true);
-        onChange(valueFromClientX(gestureRef.current.lastX ?? startX));
+        const nextVal = valueFromClientX(gestureRef.current.lastX ?? startX);
+        gestureRef.current.lastValue = nextVal;
+        scheduleLiveInput(nextVal);
       }
     }, HOLD_THRESHOLD_MS);
   };
@@ -84,7 +121,11 @@ export function LrSlider({
       setDragging(true);
     }
     if (g.isScrubbing) {
-      onChange(valueFromClientX(e.clientX));
+      const nextVal = valueFromClientX(e.clientX);
+      if (nextVal !== g.lastValue) {
+        g.lastValue = nextVal;
+        scheduleLiveInput(nextVal);
+      }
     }
   };
 
@@ -92,8 +133,10 @@ export function LrSlider({
     const g = gestureRef.current;
     if (!g || g.pointerId !== e.pointerId) return;
     clearHoldTimer();
+    cancelPendingRaf();
     gestureRef.current = null;
     setDragging(false);
+    setDraftValue(null);
 
     try {
       trackRef.current?.releasePointerCapture(e.pointerId);
@@ -101,7 +144,16 @@ export function LrSlider({
       // Ignore
     }
 
-    if (!cancelled && !g.isScrubbing) {
+    if (cancelled) {
+      if (g.isScrubbing && onInput) {
+        onInput(g.startValue);
+      }
+      return;
+    }
+
+    if (g.isScrubbing) {
+      if (emitCommit) emitCommit(g.lastValue);
+    } else {
       const rect = g.rect;
       const tapRatio = rect.width > 0
         ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
@@ -114,7 +166,7 @@ export function LrSlider({
         step,
         tapStep,
       });
-      onChange(next);
+      if (emitCommit) emitCommit(next);
     }
   };
 
@@ -122,29 +174,30 @@ export function LrSlider({
     const now = Date.now();
     if (now - lastTapResetRef.current < 320) {
       lastTapResetRef.current = 0;
-      onChange(defaultValue);
+      if (emitCommit) emitCommit(defaultValue);
     } else {
       lastTapResetRef.current = now;
     }
   };
 
+  const shownValue = draftValue !== null ? draftValue : value;
   const span = max - min || 1;
-  const pct = Math.min(100, Math.max(0, ((value - min) / span) * 100));
+  const pct = Math.min(100, Math.max(0, ((shownValue - min) / span) * 100));
   const zeroPct = Math.min(100, Math.max(0, ((defaultValue - min) / span) * 100));
   const fillLeft = Math.min(pct, zeroPct);
   const fillWidth = Math.abs(pct - zeroPct);
-  const isModified = Math.abs(value - defaultValue) > 0.0001;
+  const isModified = Math.abs(shownValue - defaultValue) > 0.0001;
 
   const displayVal = formatValue
-    ? formatValue(value)
-    : (value > 0 ? `+${value}` : `${value}`);
+    ? formatValue(shownValue)
+    : (shownValue > 0 ? `+${shownValue}` : `${shownValue}`);
 
   return (
     <div className={`edit-slider ${dragging ? 'is-dragging' : ''} ${isModified ? 'is-modified' : ''}`}>
       <div
         className="edit-slider-head"
         onClick={handleHeaderTap}
-        onDoubleClick={() => onChange(defaultValue)}
+        onDoubleClick={() => emitCommit && emitCommit(defaultValue)}
         title="Double-tap or double-click to reset to 0"
       >
         <span className="edit-slider-label">{label}</span>
@@ -158,7 +211,7 @@ export function LrSlider({
         aria-label={label}
         aria-valuemin={min}
         aria-valuemax={max}
-        aria-valuenow={value}
+        aria-valuenow={shownValue}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishGesture(e, false)}
@@ -166,13 +219,13 @@ export function LrSlider({
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
             e.preventDefault();
-            onChange(clampSliderValue(value + tapStep, min, max, step));
+            if (emitCommit) emitCommit(clampSliderValue(shownValue + tapStep, min, max, step));
           } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
             e.preventDefault();
-            onChange(clampSliderValue(value - tapStep, min, max, step));
+            if (emitCommit) emitCommit(clampSliderValue(shownValue - tapStep, min, max, step));
           } else if (e.key === '0' || e.key === 'Backspace') {
             e.preventDefault();
-            onChange(defaultValue);
+            if (emitCommit) emitCommit(defaultValue);
           }
         }}
       >

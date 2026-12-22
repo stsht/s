@@ -493,16 +493,34 @@ export function buildToneCurveLut(points) {
   return lut;
 }
 
+const _toneCurveActiveCache = new WeakMap();
+
 export function isToneCurveActive(points) {
-  const pts = normalizeToneCurvePoints(points);
-  if (pts.length === 2 && pts[0][0] === 0 && pts[0][1] === 0 && pts[1][0] === 255 && pts[1][1] === 255) {
+  if (!Array.isArray(points) || points.length === 0) return false;
+  if (
+    points.length === 2
+    && Array.isArray(points[0]) && Array.isArray(points[1])
+    && points[0][0] === 0 && points[0][1] === 0
+    && points[1][0] === 255 && points[1][1] === 255
+  ) {
     return false;
   }
-  const lut = buildToneCurveLut(pts);
-  for (let i = 0; i < 256; i += 1) {
-    if (Math.abs(lut[i] - i) >= 1) return true;
+  const cached = _toneCurveActiveCache.get(points);
+  if (cached !== undefined) return cached;
+
+  const pts = normalizeToneCurvePoints(points);
+  let active = false;
+  if (!(pts.length === 2 && pts[0][0] === 0 && pts[0][1] === 0 && pts[1][0] === 255 && pts[1][1] === 255)) {
+    const lut = buildToneCurveLut(pts);
+    for (let i = 0; i < 256; i += 1) {
+      if (Math.abs(lut[i] - i) >= 1) {
+        active = true;
+        break;
+      }
+    }
   }
-  return false;
+  _toneCurveActiveCache.set(points, active);
+  return active;
 }
 
 
@@ -715,13 +733,15 @@ export function cloneEditSettings(settings) {
   return base;
 }
 
+const EDIT_SCALAR_KEYS = [
+  'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
+  'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'straighten',
+];
+
 export function hasActiveEdits(settings) {
   if (!settings || typeof settings !== 'object') return false;
-  const keys = [
-    'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
-    'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'straighten',
-  ];
-  for (const k of keys) {
+  for (let i = 0; i < EDIT_SCALAR_KEYS.length; i += 1) {
+    const k = EDIT_SCALAR_KEYS[i];
     if (Math.abs(Number(settings[k] || 0)) > 0.0001) return true;
   }
   if (settings.hsl && typeof settings.hsl === 'object') {
@@ -1060,6 +1080,8 @@ export class WebGLPhotoRenderer {
     this.texture = null;
     this.imageWidth = 0;
     this.imageHeight = 0;
+    this._hslFlat = new Float32Array(24);
+    this._curveRgba = new Uint8Array(256 * 4);
 
     // Full-screen quad (pos + flipped UV for top-left image origin)
     const quad = new Float32Array([
@@ -1182,7 +1204,7 @@ export class WebGLPhotoRenderer {
     gl.uniform1f(u.straightenScale, computeStraightenCropScale(straightenDeg, this.imageWidth, this.imageHeight));
     gl.uniform1f(u.aspect, this.imageWidth / Math.max(1, this.imageHeight));
 
-    const hslFlat = new Float32Array(24);
+    const hslFlat = this._hslFlat;
     for (let i = 0; i < HSL_CHANNELS.length; i += 1) {
       const ch = s.hsl?.[HSL_CHANNELS[i].key];
       hslFlat[i * 3] = Number(ch?.h || 0) / 100;
@@ -1200,7 +1222,7 @@ export class WebGLPhotoRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.curveTexture);
       if (key !== this._lastCurveKey) {
         const lut = buildToneCurveLut(normPts);
-        const rgba = new Uint8Array(256 * 4);
+        const rgba = this._curveRgba;
         for (let i = 0; i < 256; i += 1) {
           const v = lut[i];
           rgba[i * 4] = v;
