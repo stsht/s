@@ -292,6 +292,21 @@ export function EditPage() {
   const [driveModalMode, setDriveModalMode] = useState(null); // null | 'import' | 'rename'
   const [galleryUploading, setGalleryUploading] = useState(null); // { role, done, total }
   const galleryMenuRef = useRef(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef(null);
+  const stageSwipeRef = useRef(null);
+  const gridDragRef = useRef({
+    active: false,
+    pointerId: null,
+    anchorIdx: -1,
+    lastIdx: -1,
+    mode: 'add',
+    baseSelected: new Set(),
+    timer: null,
+    startX: 0,
+    startY: 0,
+    suppressClickUntil: 0,
+  });
   const [relinkVersion, setRelinkVersion] = useState(0);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
@@ -1252,22 +1267,61 @@ export function EditPage() {
         originY: panOffset.y,
       };
     } else {
-      setShowOriginal(true);
+      if (stageSwipeRef.current?.holdTimer) clearTimeout(stageSwipeRef.current.holdTimer);
+      const isTouch = e.pointerType === 'touch';
+      const holdTimer = isTouch
+        ? setTimeout(() => {
+            if (stageSwipeRef.current && !stageSwipeRef.current.moved) {
+              setShowOriginal(true);
+            }
+          }, 220)
+        : null;
+      stageSwipeRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        holdTimer,
+      };
+      if (!isTouch) setShowOriginal(true);
     }
   };
 
   const handleStagePointerMove = (e) => {
     const drag = panDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    setPanOffset({
-      x: drag.originX + (e.clientX - drag.startX),
-      y: drag.originY + (e.clientY - drag.startY),
-    });
+    if (drag && drag.pointerId === e.pointerId) {
+      setPanOffset({
+        x: drag.originX + (e.clientX - drag.startX),
+        y: drag.originY + (e.clientY - drag.startY),
+      });
+      return;
+    }
+    const swipe = stageSwipeRef.current;
+    if (swipe && swipe.pointerId === e.pointerId && !swipe.moved) {
+      if (Math.hypot(e.clientX - swipe.startX, e.clientY - swipe.startY) > 12) {
+        swipe.moved = true;
+        if (swipe.holdTimer) {
+          clearTimeout(swipe.holdTimer);
+          swipe.holdTimer = null;
+        }
+        setShowOriginal(false);
+      }
+    }
   };
 
   const handleStagePointerUp = (e) => {
     if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
       panDragRef.current = null;
+    }
+    const swipe = stageSwipeRef.current;
+    if (swipe && swipe.pointerId === e.pointerId) {
+      if (swipe.holdTimer) clearTimeout(swipe.holdTimer);
+      const dx = e.clientX - swipe.startX;
+      const dy = e.clientY - swipe.startY;
+      stageSwipeRef.current = null;
+      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        stepPhoto(dx < 0 ? 1 : -1);
+      }
     }
     setShowOriginal(false);
   };
@@ -2053,6 +2107,75 @@ export function EditPage() {
     lastClickedIdRef.current = id;
   };
 
+  const applyGridDragRange = (targetIdx) => {
+    const st = gridDragRef.current;
+    if (!st.active || st.anchorIdx < 0 || targetIdx < 0 || targetIdx === st.lastIdx) return;
+    st.lastIdx = targetIdx;
+    const lo = Math.min(st.anchorIdx, targetIdx);
+    const hi = Math.max(st.anchorIdx, targetIdx);
+    const next = new Set(st.baseSelected);
+    for (let i = lo; i <= hi; i += 1) {
+      const pid = visiblePhotos[i]?.id;
+      if (!pid) continue;
+      if (st.mode === 'add') next.add(pid);
+      else next.delete(pid);
+    }
+    setSelectedIds(next);
+  };
+
+  const handleGridCardPointerDown = (e, photo, idx) => {
+    if (e.target.closest('.edit-grid-check')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const st = gridDragRef.current;
+    if (st.timer) clearTimeout(st.timer);
+    st.active = false;
+    st.pointerId = e.pointerId;
+    st.startX = e.clientX;
+    st.startY = e.clientY;
+    st.anchorIdx = idx;
+    st.lastIdx = -1;
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      st.active = true;
+      st.baseSelected = new Set(selectedIds);
+      st.mode = selectedIds.has(photo.id) ? 'remove' : 'add';
+      lastClickedIdRef.current = photo.id;
+      applyGridDragRange(idx);
+    }, 280);
+  };
+
+  const handleGridPointerMove = (e) => {
+    const st = gridDragRef.current;
+    if (st.pointerId !== e.pointerId) return;
+    if (!st.active) {
+      if (st.timer && Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 10) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const card = el?.closest?.('[data-grid-idx]');
+    if (!card) return;
+    const hitIdx = Number(card.getAttribute('data-grid-idx'));
+    if (Number.isFinite(hitIdx)) applyGridDragRange(hitIdx);
+  };
+
+  const handleGridPointerEnd = (e) => {
+    const st = gridDragRef.current;
+    if (st.pointerId !== e.pointerId) return;
+    if (st.timer) {
+      clearTimeout(st.timer);
+      st.timer = null;
+    }
+    if (st.active) {
+      st.active = false;
+      st.suppressClickUntil = Date.now() + 350;
+    }
+    st.pointerId = null;
+  };
+
   const handleImportXmpFiles = async (e) => {
     const pickedFiles = Array.from(e.target.files || []);
     e.target.value = '';
@@ -2268,6 +2391,24 @@ export function EditPage() {
       .catch(() => {});
     return () => { active = false; };
   }, [galleryDeliveryId]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   useEffect(() => {
     if (!galleryMenuOpen) return undefined;
@@ -3214,31 +3355,6 @@ export function EditPage() {
                   ☁ Drive
                 </button>
               )}
-              {activeSession && driveLinkedCount > 0 && (
-                <button
-                  type="button"
-                  className="edit-btn edit-btn-ghost"
-                  onClick={() => setDriveModalMode('rename')}
-                  title="Batch rename files in-place in Google Drive ordered by EXIF DateTimeOriginal"
-                >
-                  Rename Drive
-                </button>
-              )}
-              {activeSession && photos.length > 0 && (
-                <button
-                  type="button"
-                  className={`edit-btn edit-btn-ghost${offlineSavedIds.has(String(activeSession.id)) ? ' is-offline-ready' : ''}`}
-                  onClick={handleSaveEventOffline}
-                  disabled={Boolean(offlineCacheProgress)}
-                  title={offlineSavedIds.has(String(activeSession.id)) ? "Click to remove local offline WebP cache for this event" : "Cache WebP previews locally on this device for offline editing"}
-                >
-                  {offlineCacheProgress
-                    ? `Caching ${offlineCacheProgress.done}/${offlineCacheProgress.total}`
-                    : offlineSavedIds.has(String(activeSession.id))
-                      ? '✓ Offline'
-                      : '↓ Offline'}
-                </button>
-              )}
               {galleryDeliveryId && photos.length > 0 && (
                 <div className="edit-gallery-menu-wrap" ref={galleryMenuRef}>
                   <button
@@ -3311,35 +3427,76 @@ export function EditPage() {
                   ) : null}
                 </div>
               )}
-              <button
-                type="button"
-                className="edit-btn edit-btn-ghost"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={Boolean(exportState)}
-              >
-                + Photos
-              </button>
-              <button
-                type="button"
-                className="edit-btn edit-btn-ghost edit-hide-sm"
-                onClick={() => folderInputRef.current?.click()}
-                disabled={Boolean(exportState)}
-              >
-                + Folder
-              </button>
+              <div className="edit-gallery-menu-wrap" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  className="edit-btn edit-btn-ghost"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  disabled={Boolean(exportState)}
+                  aria-label="More actions"
+                  title="More actions (+ Photos, Folder, XMP, Rename Drive, Offline)"
+                >
+                  ⋯
+                </button>
+                {moreMenuOpen ? (
+                  <div className="edit-more-popover" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="edit-more-item"
+                      onClick={() => { setMoreMenuOpen(false); fileInputRef.current?.click(); }}
+                    >
+                      + Add Photos (Device)
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="edit-more-item"
+                      onClick={() => { setMoreMenuOpen(false); folderInputRef.current?.click(); }}
+                    >
+                      + Add Folder (Device)
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="edit-more-item"
+                      disabled={!photos.length}
+                      onClick={() => { setMoreMenuOpen(false); xmpInputRef.current?.click(); }}
+                    >
+                      Import XMP / ZIP
+                    </button>
+                    {activeSession && driveLinkedCount > 0 ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="edit-more-item"
+                        onClick={() => { setMoreMenuOpen(false); setDriveModalMode('rename'); }}
+                      >
+                        Rename Drive (EXIF Order)
+                      </button>
+                    ) : null}
+                    {activeSession && photos.length > 0 ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="edit-more-item"
+                        disabled={Boolean(offlineCacheProgress)}
+                        onClick={() => { setMoreMenuOpen(false); handleSaveEventOffline(); }}
+                      >
+                        {offlineCacheProgress
+                          ? `Caching ${offlineCacheProgress.done}/${offlineCacheProgress.total}`
+                          : offlineSavedIds.has(String(activeSession.id))
+                            ? '✓ Remove Offline Cache'
+                            : '↓ Save Event Offline'}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             </>
           )}
           {photos.length > 0 ? (
             <>
-              <button
-                type="button"
-                className="edit-btn edit-btn-ghost edit-hide-sm"
-                onClick={() => xmpInputRef.current?.click()}
-                disabled={Boolean(exportState)}
-                title="Import 1 .xmp preset, multiple .xmp sidecars, or a .zip of .xmp files"
-              >
-                Import XMP / ZIP
-              </button>
               <button
                 type="button"
                 className="edit-btn edit-btn-primary"
@@ -3560,18 +3717,29 @@ export function EditPage() {
                 {!visiblePhotos.length ? (
                   <div className="edit-grid-empty">No photos match this filter.</div>
                 ) : (
-                  <div className="edit-grid">
-                    {visiblePhotos.map((p) => {
+                  <div
+                    className="edit-grid"
+                    onPointerMove={handleGridPointerMove}
+                    onPointerUp={handleGridPointerEnd}
+                    onPointerCancel={handleGridPointerEnd}
+                  >
+                    {visiblePhotos.map((p, pIdx) => {
                       const isActive = p.id === activePhoto?.id;
                       const isSelected = selectedIds.has(p.id);
                       const edited = hasActiveEdits(p.settings);
                       return (
                         <div
                           key={p.id}
+                          data-grid-idx={pIdx}
                           className={`edit-grid-card ${isActive ? 'is-active' : ''} ${isSelected ? 'is-selected' : ''} ${p.flag === 'rejected' ? 'is-rejected' : ''}`}
+                          onPointerDown={(e) => handleGridCardPointerDown(e, p, pIdx)}
                           onClick={(e) => {
+                            if (Date.now() < gridDragRef.current.suppressClickUntil) {
+                              e.preventDefault();
+                              return;
+                            }
                             setActiveId(p.id);
-                            if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                            if (e.ctrlKey || e.metaKey || e.shiftKey || selectedIds.size > 0) {
                               toggleSelectPhoto(p.id, e);
                             } else {
                               lastClickedIdRef.current = p.id;
