@@ -256,3 +256,18 @@ test('computeAutoStraightenFromPixels detects tilted horizon accurately and skip
   assert.equal(flatRes.detected, false);
   assert.equal(flatRes.angle, 0);
 });
+
+test('isToneCurveActive fast-paths default/empty curves and caches active curve arrays', () => {
+  assert.equal(isToneCurveActive(null), false);
+  assert.equal(isToneCurveActive([]), false);
+  assert.equal(isToneCurveActive([[0, 0], [255, 255]]), false);
+
+  const lifted = [[0, 12], [128, 140], [255, 255]];
+  assert.equal(isToneCurveActive(lifted), true);
+  // Second call hits WeakMap cache with identical result
+  assert.equal(isToneCurveActive(lifted), true);
+
+  const identity3 = [[0, 0], [128, 128], [255, 255]];
+  assert.equal(isToneCurveActive(identity3), false);
+  assert.equal(isToneCurveActive(identity3), false);
+});

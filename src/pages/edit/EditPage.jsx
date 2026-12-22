@@ -52,6 +52,7 @@ import {
   saveOfflineSessionsList,
 } from '../../utils/editOfflineStore.js';
 import { LrSlider } from './LrSlider.jsx';
+import { FilmstripThumb } from './FilmstripThumb.jsx';
 import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 import { EditDriveModal } from './EditDriveModal.jsx';
 import { createBoundedPrefetchQueue, shouldBypassWebGLRender, withRetry } from '../../utils/exportPipeline.js';
@@ -845,7 +846,7 @@ export function EditPage() {
     if (!pending.length) return 0;
 
     flushingOfflineRef.current = true;
-    setSyncStatus('saving');
+    setSyncStatus((prev) => (prev === 'saving' ? prev : 'saving'));
     let synced = 0;
     let flagTouched = false;
     try {
@@ -1241,10 +1242,35 @@ export function EditPage() {
     }
   }, [activePhoto?.id, visiblePhotos, workspaceMode]);
 
+  const liveSettingsRef = useRef(null);
+  const previewRafRef = useRef(0);
+  const showOriginalRef = useRef(false);
+  showOriginalRef.current = showOriginal;
+
+  const requestPreview = useCallback((nextSettings) => {
+    liveSettingsRef.current = nextSettings;
+    if (previewRafRef.current) return;
+    previewRafRef.current = requestAnimationFrame(() => {
+      previewRafRef.current = 0;
+      if (!rendererRef.current) return;
+      const target = liveSettingsRef.current;
+      if (!target) return;
+      rendererRef.current.render(showOriginalRef.current ? createDefaultEditSettings() : target);
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (previewRafRef.current) {
+      cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = 0;
+    }
+  }, []);
+
   useEffect(() => {
+    liveSettingsRef.current = null;
     if (viewMode !== 'single' || !activePhoto || !rendererRef.current) return;
     rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
-  }, [activePhoto?.settings, showOriginal, viewMode]);
+  }, [activePhoto?.id, activePhoto?.settings, showOriginal, viewMode]);
 
   // Destroy WebGL renderer whenever single canvas is unmounted
   useEffect(() => {
@@ -1589,28 +1615,38 @@ export function EditPage() {
     return new Set();
   }, [selectedIds, activePhoto?.id]);
 
+  const previewSetting = useCallback((key, value) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    const base = liveSettingsRef.current
+      || photosRef.current.find((p) => p.id === targetId)?.settings
+      || activePhoto.settings;
+    if (!base) return;
+    requestPreview({ ...base, [key]: value });
+  }, [activePhoto, requestPreview]);
+
   const updateSetting = useCallback((key, value) => {
-    if (!activePhoto) return;
-    const targetId = activePhoto.id;
-    let nextSettings = null;
-    setPhotos((prev) => prev.map((p) => {
-      if (p.id !== targetId) return p;
-      nextSettings = { ...p.settings, [key]: value };
-      return { ...p, settings: nextSettings };
-    }));
-    if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    liveSettingsRef.current = null;
+    const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    const nextSettings = { ...current.settings, [key]: value };
+    setPhotos((prev) => prev.map((p) => (
+      p.id === targetId ? { ...p, settings: nextSettings } : p
+    )));
+    scheduleCloudEditSave(targetId, nextSettings);
   }, [activePhoto, scheduleCloudEditSave]);
 
   const updateSettingsBatch = useCallback((patch) => {
-    if (!activePhoto || !patch) return;
-    const targetId = activePhoto.id;
-    let nextSettings = null;
-    setPhotos((prev) => prev.map((p) => {
-      if (p.id !== targetId) return p;
-      nextSettings = { ...p.settings, ...patch };
-      return { ...p, settings: nextSettings };
-    }));
-    if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
+    const targetId = activePhoto?.id;
+    if (!targetId || !patch) return;
+    liveSettingsRef.current = null;
+    const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    const nextSettings = { ...current.settings, ...patch };
+    setPhotos((prev) => prev.map((p) => (
+      p.id === targetId ? { ...p, settings: nextSettings } : p
+    )));
+    scheduleCloudEditSave(targetId, nextSettings);
   }, [activePhoto, scheduleCloudEditSave]);
 
   const handleAutoWb = useCallback(() => {
@@ -1667,25 +1703,44 @@ export function EditPage() {
     showToast(mode === 'hybrid' ? 'Matched Skin + Ambient (Hybrid)' : 'Matched Skin Only (Orange/Red HSL)');
   }, [activePhoto, skinRef, scheduleCloudEditSave, showToast]);
 
-  const updateHslSetting = useCallback((channelKey, prop, value) => {
-    if (!activePhoto) return;
-    const targetId = activePhoto.id;
-    let nextSettings = null;
-    setPhotos((prev) => prev.map((p) => {
-      if (p.id !== targetId) return p;
-      nextSettings = {
-        ...p.settings,
-        hsl: {
-          ...p.settings.hsl,
-          [channelKey]: {
-            ...p.settings.hsl[channelKey],
-            [prop]: value,
-          },
+  const previewHslSetting = useCallback((channelKey, prop, value) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    const base = liveSettingsRef.current
+      || photosRef.current.find((p) => p.id === targetId)?.settings
+      || activePhoto.settings;
+    if (!base) return;
+    requestPreview({
+      ...base,
+      hsl: {
+        ...base.hsl,
+        [channelKey]: {
+          ...base.hsl[channelKey],
+          [prop]: value,
         },
-      };
-      return { ...p, settings: nextSettings };
-    }));
-    if (nextSettings) scheduleCloudEditSave(targetId, nextSettings);
+      },
+    });
+  }, [activePhoto, requestPreview]);
+
+  const updateHslSetting = useCallback((channelKey, prop, value) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    liveSettingsRef.current = null;
+    const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    const nextSettings = {
+      ...current.settings,
+      hsl: {
+        ...current.settings.hsl,
+        [channelKey]: {
+          ...current.settings.hsl[channelKey],
+          [prop]: value,
+        },
+      },
+    };
+    setPhotos((prev) => prev.map((p) => (
+      p.id === targetId ? { ...p, settings: nextSettings } : p
+    )));
+    scheduleCloudEditSave(targetId, nextSettings);
   }, [activePhoto, scheduleCloudEditSave]);
 
   const pushUndoEntry = useCallback((entry) => {
@@ -1984,8 +2039,8 @@ export function EditPage() {
     setCompareRightId(prevLeft);
   }, [activePhoto, compareRightPhoto]);
 
-  useEffect(() => {
-    const onKeyDown = (e) => {
+  const keyDownHandlerRef = useRef(null);
+  keyDownHandlerRef.current = (e) => {
       if (workspaceMode === 'home') return;
       if (exportOpen || newSessionOpen || deleteTarget) {
         if (e.key === 'Escape') {
@@ -2098,6 +2153,8 @@ export function EditPage() {
       }
     };
 
+  useEffect(() => {
+    const onKeyDown = (e) => keyDownHandlerRef.current?.(e);
     const onKeyUp = (e) => {
       if ((e.key === '\\' || e.code === 'Backslash') && holdOriginalRef.current) {
         holdOriginalRef.current = false;
@@ -2120,31 +2177,7 @@ export function EditPage() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [
-    workspaceMode,
-    exportOpen,
-    newSessionOpen,
-    deleteTarget,
-    viewMode,
-    compareTargetSlot,
-    zoomScale,
-    photoFullscreen,
-    wbPickerActive,
-    skinPickerActive,
-    handleUndo,
-    handleRedo,
-    handleCopySettings,
-    handlePasteSettings,
-    handleSmartPasteSettings,
-    stepPhoto,
-    stepCompareRight,
-    cycleZoom,
-    applyFlag,
-    applyRating,
-    visiblePhotos,
-    selectedIds.size,
-    showToast,
-  ]);
+  }, []);
 
   const toggleSelectPhoto = (id, event = null) => {
     const isShift = Boolean(event?.shiftKey);
@@ -2168,6 +2201,23 @@ export function EditPage() {
     });
     lastClickedIdRef.current = id;
   };
+
+  const toggleSelectPhotoRef = useRef(toggleSelectPhoto);
+  toggleSelectPhotoRef.current = toggleSelectPhoto;
+
+  const handleCompareThumbSelect = useCallback((photoId) => {
+    if (compareTargetSlot === 'left') setActiveId(photoId);
+    else setCompareRightId(photoId);
+  }, [compareTargetSlot]);
+
+  const handleSingleThumbSelect = useCallback((photoId, e) => {
+    setActiveId(photoId);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      toggleSelectPhotoRef.current?.(photoId, e);
+    } else {
+      lastClickedIdRef.current = photoId;
+    }
+  }, []);
 
   const applyGridDragRange = (targetIdx) => {
     const st = gridDragRef.current;
@@ -2400,13 +2450,13 @@ export function EditPage() {
 
   const missingLocalOriginals = useMemo(() => {
     void relinkVersion;
-    if (exportFormat !== 'jpeg') return [];
+    if (!exportOpen || exportFormat !== 'jpeg') return [];
     const missing = [];
     for (const p of exportTargetPhotos) {
       if (!findLinkedLocalFile(p) && !p?.driveFileId) missing.push(p);
     }
     return missing;
-  }, [exportFormat, exportTargetPhotos, findLinkedLocalFile, relinkVersion]);
+  }, [exportOpen, exportFormat, exportTargetPhotos, findLinkedLocalFile, relinkVersion]);
 
   const resolveSourceBlobForExport = async (item, format) => {
     const localFile = findLinkedLocalFile(item);
@@ -4077,30 +4127,19 @@ export function EditPage() {
 
                 {visiblePhotos.length > 1 ? (
                   <div ref={filmstripRef} className="edit-filmstrip" role="listbox" aria-label="Loaded photos">
-                    {visiblePhotos.map((p) => {
-                      const isLeft = p.id === activePhoto?.id;
-                      const isRight = p.id === compareRightPhoto?.id;
-                      const edited = hasActiveEdits(p.settings);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          data-photo-id={p.id}
-                          className={`edit-thumb ${isLeft ? 'is-active' : ''} ${isRight ? 'is-selected' : ''} ${p.flag === 'rejected' ? 'is-rejected' : ''}`}
-                          onClick={(e) => {
-                            e.currentTarget.blur();
-                            if (compareTargetSlot === 'left') setActiveId(p.id);
-                            else setCompareRightId(p.id);
-                          }}
-                          title={p.name}
-                        >
-                          {p.thumbUrl ? <img src={p.thumbUrl} alt={p.name} loading="lazy" /> : null}
-                          {p.flag === 'picked' ? <span className="edit-strip-flag is-picked" /> : null}
-                          {p.flag === 'rejected' ? <span className="edit-strip-flag is-rejected" /> : null}
-                          {edited ? <span className="edit-thumb-dot" title="Edited" /> : null}
-                        </button>
-                      );
-                    })}
+                    {visiblePhotos.map((p) => (
+                      <FilmstripThumb
+                        key={p.id}
+                        id={p.id}
+                        name={p.name}
+                        thumbUrl={p.thumbUrl}
+                        flag={p.flag}
+                        edited={hasActiveEdits(p.settings)}
+                        isActive={p.id === activePhoto?.id}
+                        isSelected={p.id === compareRightPhoto?.id}
+                        onSelect={handleCompareThumbSelect}
+                      />
+                    ))}
                   </div>
                 ) : null}
               </>
@@ -4166,34 +4205,19 @@ export function EditPage() {
 
                 {visiblePhotos.length > 1 ? (
                   <div ref={filmstripRef} className="edit-filmstrip" role="listbox" aria-label="Loaded photos">
-                    {visiblePhotos.map((p) => {
-                      const isActive = p.id === activePhoto?.id;
-                      const isSelected = selectedIds.has(p.id);
-                      const edited = hasActiveEdits(p.settings);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          data-photo-id={p.id}
-                          className={`edit-thumb ${isActive ? 'is-active' : ''} ${isSelected ? 'is-selected' : ''} ${p.flag === 'rejected' ? 'is-rejected' : ''}`}
-                          onClick={(e) => {
-                            e.currentTarget.blur();
-                            setActiveId(p.id);
-                            if (e.ctrlKey || e.metaKey || e.shiftKey) {
-                              toggleSelectPhoto(p.id, e);
-                            } else {
-                              lastClickedIdRef.current = p.id;
-                            }
-                          }}
-                          title={p.name}
-                        >
-                          {p.thumbUrl ? <img src={p.thumbUrl} alt={p.name} loading="lazy" /> : null}
-                          {p.flag === 'picked' ? <span className="edit-strip-flag is-picked" /> : null}
-                          {p.flag === 'rejected' ? <span className="edit-strip-flag is-rejected" /> : null}
-                          {edited ? <span className="edit-thumb-dot" title="Edited" /> : null}
-                        </button>
-                      );
-                    })}
+                    {visiblePhotos.map((p) => (
+                      <FilmstripThumb
+                        key={p.id}
+                        id={p.id}
+                        name={p.name}
+                        thumbUrl={p.thumbUrl}
+                        flag={p.flag}
+                        edited={hasActiveEdits(p.settings)}
+                        isActive={p.id === activePhoto?.id}
+                        isSelected={selectedIds.has(p.id)}
+                        onSelect={handleSingleThumbSelect}
+                      />
+                    ))}
                   </div>
                 ) : null}
               </>
@@ -4286,36 +4310,43 @@ export function EditPage() {
                       step={0.05}
                       tapStep={0.1}
                       formatValue={(v) => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))}
-                      onChange={(v) => updateSetting('exposure', v)}
+                      onInput={(v) => previewSetting('exposure', v)}
+                      onCommit={(v) => updateSetting('exposure', v)}
                     />
                     <LrSlider
                       label="Contrast"
                       value={activeSettings.contrast}
-                      onChange={(v) => updateSetting('contrast', v)}
+                      onInput={(v) => previewSetting('contrast', v)}
+                      onCommit={(v) => updateSetting('contrast', v)}
                     />
                     <LrSlider
                       label="Highlights"
                       value={activeSettings.highlights}
-                      onChange={(v) => updateSetting('highlights', v)}
+                      onInput={(v) => previewSetting('highlights', v)}
+                      onCommit={(v) => updateSetting('highlights', v)}
                     />
                     <LrSlider
                       label="Shadows"
                       value={activeSettings.shadows}
-                      onChange={(v) => updateSetting('shadows', v)}
+                      onInput={(v) => previewSetting('shadows', v)}
+                      onCommit={(v) => updateSetting('shadows', v)}
                     />
                     <LrSlider
                       label="Whites"
                       value={activeSettings.whites}
-                      onChange={(v) => updateSetting('whites', v)}
+                      onInput={(v) => previewSetting('whites', v)}
+                      onCommit={(v) => updateSetting('whites', v)}
                     />
                     <LrSlider
                       label="Blacks"
                       value={activeSettings.blacks}
-                      onChange={(v) => updateSetting('blacks', v)}
+                      onInput={(v) => previewSetting('blacks', v)}
+                      onCommit={(v) => updateSetting('blacks', v)}
                     />
                     <ToneCurveEditor
                       points={activeSettings.toneCurve}
-                      onChange={(pts) => updateSetting('toneCurve', pts)}
+                      onInput={(pts) => previewSetting('toneCurve', pts)}
+                      onCommit={(pts) => updateSetting('toneCurve', pts)}
                     />
                   </div>
                 ) : null}
@@ -4374,23 +4405,27 @@ export function EditPage() {
                       label="Temp"
                       value={activeSettings.temp}
                       trackGradient="linear-gradient(90deg, #3b82f6 0%, #64748b 50%, #f59e0b 100%)"
-                      onChange={(v) => updateSetting('temp', v)}
+                      onInput={(v) => previewSetting('temp', v)}
+                      onCommit={(v) => updateSetting('temp', v)}
                     />
                     <LrSlider
                       label="Tint"
                       value={activeSettings.tint}
                       trackGradient="linear-gradient(90deg, #22c55e 0%, #64748b 50%, #ec4899 100%)"
-                      onChange={(v) => updateSetting('tint', v)}
+                      onInput={(v) => previewSetting('tint', v)}
+                      onCommit={(v) => updateSetting('tint', v)}
                     />
                     <LrSlider
                       label="Vibrance"
                       value={activeSettings.vibrance}
-                      onChange={(v) => updateSetting('vibrance', v)}
+                      onInput={(v) => previewSetting('vibrance', v)}
+                      onCommit={(v) => updateSetting('vibrance', v)}
                     />
                     <LrSlider
                       label="Saturation"
                       value={activeSettings.saturation}
-                      onChange={(v) => updateSetting('saturation', v)}
+                      onInput={(v) => previewSetting('saturation', v)}
+                      onCommit={(v) => updateSetting('saturation', v)}
                     />
 
                     <div className="edit-wb-box edit-skin-box">
@@ -4472,17 +4507,20 @@ export function EditPage() {
                       <LrSlider
                         label={`${activeChannelMeta.label} Hue`}
                         value={activeHsl.h}
-                        onChange={(v) => updateHslSetting(activeHslChannel, 'h', v)}
+                        onInput={(v) => previewHslSetting(activeHslChannel, 'h', v)}
+                        onCommit={(v) => updateHslSetting(activeHslChannel, 'h', v)}
                       />
                       <LrSlider
                         label={`${activeChannelMeta.label} Saturation`}
                         value={activeHsl.s}
-                        onChange={(v) => updateHslSetting(activeHslChannel, 's', v)}
+                        onInput={(v) => previewHslSetting(activeHslChannel, 's', v)}
+                        onCommit={(v) => updateHslSetting(activeHslChannel, 's', v)}
                       />
                       <LrSlider
                         label={`${activeChannelMeta.label} Luminance`}
                         value={activeHsl.l}
-                        onChange={(v) => updateHslSetting(activeHslChannel, 'l', v)}
+                        onInput={(v) => previewHslSetting(activeHslChannel, 'l', v)}
+                        onCommit={(v) => updateHslSetting(activeHslChannel, 'l', v)}
                       />
                     </div>
                   </div>
@@ -4493,17 +4531,20 @@ export function EditPage() {
                     <LrSlider
                       label="Texture"
                       value={activeSettings.texture}
-                      onChange={(v) => updateSetting('texture', v)}
+                      onInput={(v) => previewSetting('texture', v)}
+                      onCommit={(v) => updateSetting('texture', v)}
                     />
                     <LrSlider
                       label="Clarity"
                       value={activeSettings.clarity}
-                      onChange={(v) => updateSetting('clarity', v)}
+                      onInput={(v) => previewSetting('clarity', v)}
+                      onCommit={(v) => updateSetting('clarity', v)}
                     />
                     <LrSlider
                       label="Dehaze"
                       value={activeSettings.dehaze}
-                      onChange={(v) => updateSetting('dehaze', v)}
+                      onInput={(v) => previewSetting('dehaze', v)}
+                      onCommit={(v) => updateSetting('dehaze', v)}
                     />
                     <div className="edit-wb-box edit-skin-box">
                       <div className="edit-wb-row">
@@ -4562,7 +4603,8 @@ export function EditPage() {
                         step={0.1}
                         tapStep={0.1}
                         formatValue={(v) => `${v > 0 ? '+' : ''}${Number(v || 0).toFixed(1)}°`}
-                        onChange={(v) => updateSetting('straighten', v)}
+                        onInput={(v) => previewSetting('straighten', v)}
+                        onCommit={(v) => updateSetting('straighten', v)}
                       />
                     </div>
                   </div>

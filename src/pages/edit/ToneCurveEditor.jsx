@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_TONE_CURVE,
   TONE_CURVE_PRESETS,
@@ -15,14 +15,48 @@ function pointsMatchPreset(a, b) {
   return true;
 }
 
-export function ToneCurveEditor({ points, onChange }) {
+export function ToneCurveEditor({ points, onChange, onInput, onCommit }) {
   const [open, setOpen] = useState(false);
   const svgRef = useRef(null);
   const dragIdxRef = useRef(-1);
+  const draftPtsRef = useRef(null);
+  const rafRef = useRef(0);
+  const pendingPtsRef = useRef(null);
   const lastTapRef = useRef({ idx: -1, time: 0 });
   const [draggingIdx, setDraggingIdx] = useState(-1);
+  const [draftPoints, setDraftPoints] = useState(null);
 
-  const normPoints = useMemo(() => normalizeToneCurvePoints(points), [points]);
+  const emitInput = onInput || onChange;
+  const emitCommit = onCommit || onChange;
+
+  const cancelPendingRaf = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    pendingPtsRef.current = null;
+  }, []);
+
+  useEffect(() => () => cancelPendingRaf(), [cancelPendingRaf]);
+
+  const scheduleLiveInput = useCallback((nextPts) => {
+    draftPtsRef.current = nextPts;
+    setDraftPoints(nextPts);
+    pendingPtsRef.current = nextPts;
+    if (!rafRef.current) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = 0;
+        const pts = pendingPtsRef.current;
+        pendingPtsRef.current = null;
+        if (pts && emitInput) {
+          emitInput(pts);
+        }
+      });
+    }
+  }, [emitInput]);
+
+  const propNormPoints = useMemo(() => normalizeToneCurvePoints(points), [points]);
+  const normPoints = draftPoints || propNormPoints;
   const active = useMemo(() => isToneCurveActive(normPoints), [normPoints]);
 
   const activePresetId = useMemo(() => {
@@ -57,13 +91,14 @@ export function ToneCurveEditor({ points, onChange }) {
   const handleSvgPointerDown = useCallback((e) => {
     e.preventDefault();
     const [cx, cy] = clientToCurveCoords(e.clientX, e.clientY);
+    const currentPts = draftPtsRef.current || propNormPoints;
 
-    // Hit-test existing control points (generous 22-unit radius for touch)
+    // Hit-test existing control points (generous 24-unit radius for touch)
     let hitIdx = -1;
     let bestDist = 24;
-    for (let i = 0; i < normPoints.length; i += 1) {
-      const dx = normPoints[i][0] - cx;
-      const dy = normPoints[i][1] - cy;
+    for (let i = 0; i < currentPts.length; i += 1) {
+      const dx = currentPts[i][0] - cx;
+      const dy = currentPts[i][1] - cy;
       const dist = Math.hypot(dx, dy);
       if (dist < bestDist) {
         bestDist = dist;
@@ -72,12 +107,15 @@ export function ToneCurveEditor({ points, onChange }) {
     }
 
     const now = Date.now();
-    if (hitIdx > 0 && hitIdx < normPoints.length - 1) {
+    if (hitIdx > 0 && hitIdx < currentPts.length - 1) {
       // Double-tap/double-click interior point deletes it
       if (lastTapRef.current.idx === hitIdx && now - lastTapRef.current.time < 320) {
         lastTapRef.current = { idx: -1, time: 0 };
-        const next = normPoints.filter((_, idx) => idx !== hitIdx);
-        onChange(next);
+        const next = currentPts.filter((_, idx) => idx !== hitIdx);
+        cancelPendingRaf();
+        draftPtsRef.current = null;
+        setDraftPoints(null);
+        if (emitCommit) emitCommit(next);
         return;
       }
       lastTapRef.current = { idx: hitIdx, time: now };
@@ -87,16 +125,17 @@ export function ToneCurveEditor({ points, onChange }) {
 
     if (hitIdx >= 0) {
       dragIdxRef.current = hitIdx;
+      draftPtsRef.current = currentPts;
       setDraggingIdx(hitIdx);
     } else {
       // Insert new point sorted by X (capped at 12 points for smooth control)
-      if (normPoints.length >= 12) return;
+      if (currentPts.length >= 12) return;
       const clampedX = Math.min(252, Math.max(3, cx));
-      const next = [...normPoints, [clampedX, cy]].sort((a, b) => a[0] - b[0]);
+      const next = [...currentPts, [clampedX, cy]].sort((a, b) => a[0] - b[0]);
       const insertedIdx = next.findIndex((pt) => pt[0] === clampedX && pt[1] === cy);
       dragIdxRef.current = insertedIdx;
       setDraggingIdx(insertedIdx);
-      onChange(next);
+      scheduleLiveInput(next);
     }
 
     try {
@@ -104,15 +143,16 @@ export function ToneCurveEditor({ points, onChange }) {
     } catch {
       // Ignore if pointer capture unavailable
     }
-  }, [clientToCurveCoords, normPoints, onChange]);
+  }, [clientToCurveCoords, propNormPoints, cancelPendingRaf, emitCommit, scheduleLiveInput]);
 
   const handleSvgPointerMove = useCallback((e) => {
     const idx = dragIdxRef.current;
-    if (idx < 0 || idx >= normPoints.length) return;
+    const currentPts = draftPtsRef.current || propNormPoints;
+    if (idx < 0 || idx >= currentPts.length) return;
     e.preventDefault();
     const [cx, cy] = clientToCurveCoords(e.clientX, e.clientY);
 
-    const next = normPoints.map((pt) => [pt[0], pt[1]]);
+    const next = currentPts.map((pt) => [pt[0], pt[1]]);
     if (idx === 0) {
       // Black point: keep x=0 (or allow slight horizontal crush up to neighbor - 6)
       const maxX = Math.max(0, next[1][0] - 6);
@@ -126,20 +166,27 @@ export function ToneCurveEditor({ points, onChange }) {
       const maxX = next[idx + 1][0] - 4;
       next[idx] = [Math.min(maxX, Math.max(minX, cx)), cy];
     }
-    onChange(next);
-  }, [clientToCurveCoords, normPoints, onChange]);
+    scheduleLiveInput(next);
+  }, [clientToCurveCoords, propNormPoints, scheduleLiveInput]);
 
   const handleSvgPointerUp = useCallback((e) => {
     if (dragIdxRef.current >= 0) {
       dragIdxRef.current = -1;
       setDraggingIdx(-1);
+      cancelPendingRaf();
+      const finalPts = draftPtsRef.current;
+      draftPtsRef.current = null;
+      setDraftPoints(null);
+      if (finalPts && emitCommit) {
+        emitCommit(finalPts);
+      }
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         // Ignore
       }
     }
-  }, []);
+  }, [cancelPendingRaf, emitCommit]);
 
   return (
     <div className="edit-curve-section">
@@ -160,7 +207,7 @@ export function ToneCurveEditor({ points, onChange }) {
           <button
             type="button"
             className="edit-curve-reset"
-            onClick={() => onChange(DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]))}
+            onClick={() => emitCommit && emitCommit(DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]))}
           >
             Reset
           </button>
@@ -175,7 +222,7 @@ export function ToneCurveEditor({ points, onChange }) {
                 key={preset.id}
                 type="button"
                 className={`edit-curve-preset-btn ${activePresetId === preset.id ? 'is-active' : ''}`}
-                onClick={() => onChange(preset.points.map(([x, y]) => [x, y]))}
+                onClick={() => emitCommit && emitCommit(preset.points.map(([x, y]) => [x, y]))}
               >
                 {preset.label}
               </button>
