@@ -1,14 +1,48 @@
 :root {
-  --edit-bg: #111216;
-  --edit-surface: #181a20;
-  --edit-surface-2: #22252e;
-  --edit-border: rgba(255, 255, 255, 0.09);
-  --edit-text: #f3f4f6;
-  --edit-muted: #9ca3af;
-  --edit-accent: #3b82f6;
-  --edit-accent-soft: rgba(59, 130, 246, 0.16);
-  --edit-picked: #22c55e;
-  --edit-danger: #ef4444;
+  /* Neutral dark grays (R = G = B) so photo color grading has zero color cast */
+  --edit-bg: #121212;
+  --edit-stage: #161616;
+  --edit-surface: #1a1a1a;
+  --edit-surface-2: #1e1e1e;
+  --edit-rail: #2e2e2e;
+  --edit-border: rgba(255, 255, 255, 0.08);
+  --edit-border-strong: rgba(255, 255, 255, 0.18);
+  --edit-text: #ededed;
+  --edit-muted: #a3a3a3;
+  --edit-accent: #e6e6e6;
+  --edit-accent-soft: rgba(230, 230, 230, 0.12);
+  --edit-focus: #8ab4f8;
+  --edit-picked: #3fb950;
+  --edit-danger: #e5534b;
+  --edit-star: #e3b341;
+
+  /* Squircle radii (no pill shapes) */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+
+  /* Fine-pointer control sizes */
+  --chip-h: 28px;
+  --chip-icon-w: 30px;
+  --btn-h: 32px;
+  --slider-hit: 32px;
+  --star-hit: 24px;
+  --swatch-size: 26px;
+  --thumb-w: 66px;
+  --thumb-h: 48px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --chip-h: 36px;
+    --chip-icon-w: 36px;
+    --btn-h: 38px;
+    --slider-hit: 44px;
+    --star-hit: 34px;
+    --swatch-size: 32px;
+    --thumb-w: 76px;
+    --thumb-h: 56px;
+  }
 }
 
 * {
@@ -116,17 +150,18 @@ html, body {
 
 .edit-btn-soft {
   background: var(--edit-accent-soft);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.3);
+  color: var(--edit-text);
+  border-color: var(--edit-border-strong);
 }
 
 .edit-btn-soft:hover:not(:disabled) {
-  background: rgba(59, 130, 246, 0.25);
+  background: rgba(230, 230, 230, 0.2);
 }
 
 .edit-btn-primary {
   background: var(--edit-accent);
-  color: #ffffff;
+  color: #121212;
+  font-weight: 600;
 }
 
 .edit-btn-primary:hover:not(:disabled) {
@@ -210,7 +245,7 @@ html, body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: #0b0c0f;
+  background: var(--edit-stage);
 }
 
 .edit-subbar {
@@ -247,9 +282,9 @@ html, body {
 }
 
 .edit-chip {
-  height: 26px;
+  height: var(--chip-h);
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--edit-border);
   background: rgba(255, 255, 255, 0.04);
   color: var(--edit-muted);
@@ -266,8 +301,8 @@ html, body {
 
 .edit-chip.is-active {
   background: var(--edit-accent-soft);
-  border-color: rgba(59, 130, 246, 0.45);
-  color: #bfdbfe;
+  border-color: var(--edit-border-strong);
+  color: var(--edit-text);
 }
 
 .edit-chip.is-picked {
@@ -299,15 +334,20 @@ html, body {
 .edit-star {
   background: none;
   border: none;
-  padding: 2px 3px;
-  font-size: 14px;
+  min-width: var(--star-hit);
+  height: var(--star-hit);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
   color: rgba(255, 255, 255, 0.22);
   cursor: pointer;
   line-height: 1;
 }
 
 .edit-star.is-on {
-  color: #f59e0b;
+  color: var(--edit-star);
 }
 
 .edit-canvas-wrap {
@@ -327,8 +367,8 @@ html, body {
   width: auto;
   height: auto;
   object-fit: contain;
-  border-radius: 4px;
-  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+  border-radius: 2px;
+  box-shadow: none;
 }
 
 .edit-ba-pill {
@@ -337,10 +377,10 @@ html, body {
   left: 50%;
   transform: translateX(-50%);
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
   font-size: 11px;
   font-weight: 500;
-  background: rgba(17, 18, 22, 0.72);
+  background: rgba(18, 18, 18, 0.78);
   color: var(--edit-muted);
   border: 1px solid var(--edit-border);
   pointer-events: none;
@@ -348,9 +388,10 @@ html, body {
 }
 
 .edit-ba-pill.is-before {
-  background: rgba(245, 158, 11, 0.9);
-  color: #111216;
+  background: var(--edit-accent);
+  color: #121212;
   border-color: transparent;
+  font-weight: 600;
 }
 
 .edit-grid-wrap {
@@ -378,11 +419,13 @@ html, body {
 .edit-grid-card {
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   overflow: hidden;
   background: var(--edit-surface);
   border: 2px solid transparent;
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: 160px 140px;
   transition: border-color 0.12s ease, opacity 0.12s ease;
 }
 
@@ -491,15 +534,17 @@ html, body {
 
 .edit-thumb {
   position: relative;
-  width: 66px;
-  height: 48px;
+  width: var(--thumb-w);
+  height: var(--thumb-h);
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   border: 2px solid transparent;
   background: #000;
   cursor: pointer;
   flex-shrink: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: var(--thumb-w) var(--thumb-h);
 }
 
 .edit-thumb.is-active {
@@ -544,7 +589,7 @@ html, body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #38bdf8;
+  background: var(--edit-accent);
   box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.65);
 }
 
@@ -569,7 +614,7 @@ html, body {
 .edit-quick-actions .edit-btn {
   flex: 1;
   min-width: 52px;
-  height: 30px;
+  height: var(--btn-h);
   padding: 0 6px;
   font-size: 11.5px;
 }
@@ -636,13 +681,13 @@ html, body {
 }
 
 .edit-slider.is-modified .edit-slider-value {
-  color: #93c5fd;
+  color: var(--edit-text);
   font-weight: 600;
 }
 
 .edit-slider-track-hit {
   position: relative;
-  height: 32px;
+  height: var(--slider-hit);
   display: flex;
   align-items: center;
   touch-action: none;
@@ -654,15 +699,15 @@ html, body {
   position: relative;
   width: 100%;
   height: 4px;
-  border-radius: 999px;
-  background: var(--edit-surface-2);
+  border-radius: var(--r-sm);
+  background: var(--edit-rail);
 }
 
 .edit-slider-fill {
   position: absolute;
   top: 0;
   bottom: 0;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--edit-accent);
 }
 
@@ -720,8 +765,8 @@ html, body {
 
 .edit-swatch {
   position: relative;
-  width: 26px;
-  height: 26px;
+  width: var(--swatch-size);
+  height: var(--swatch-size);
   border-radius: 50%;
   border: 2px solid transparent;
   background: var(--swatch);
@@ -867,7 +912,7 @@ html, body {
   left: 50%;
   transform: translateX(-50%);
   padding: 8px 16px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
   background: rgba(17, 18, 22, 0.92);
   border: 1px solid var(--edit-border);
   color: #ffffff;
@@ -889,9 +934,20 @@ html, body {
 
   .edit-inspector {
     width: 100%;
-    height: 46dvh;
+    height: 38dvh;
     border-left: none;
     border-top: 1px solid var(--edit-border);
+  }
+
+  .edit-filmstrip {
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  .edit-thumb {
+    width: 58px;
+    height: 44px;
+    contain-intrinsic-size: 58px 44px;
   }
 }
 
@@ -907,7 +963,7 @@ html, body {
   font-size: 10.5px;
   font-weight: 600;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
   white-space: nowrap;
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.08);
@@ -952,7 +1008,7 @@ html, body {
   display: inline-block;
   margin-left: 6px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
   font-size: 10px;
   font-weight: 600;
   vertical-align: middle;
@@ -1194,7 +1250,7 @@ html, body {
   font-size: 10.5px;
   font-weight: 600;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
 }
 
 .edit-kind-pill.is-db {
@@ -1408,7 +1464,7 @@ html, body {
   right: 14px;
   z-index: 20;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(17, 18, 22, 0.52);
   backdrop-filter: blur(10px);
@@ -1577,7 +1633,7 @@ html, body {
 
 .edit-curve-reset {
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-md);
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: transparent;
   color: rgba(255, 255, 255, 0.68);
@@ -2367,7 +2423,7 @@ html, body {
 }
 
 .edit-chip-icon {
-  width: 28px;
+  width: var(--chip-icon-w);
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -2415,7 +2471,7 @@ html, body {
   width: 240px;
   padding: 10px;
   border-radius: 10px;
-  background: #171920;
+  background: var(--edit-surface-2);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
   display: flex;
