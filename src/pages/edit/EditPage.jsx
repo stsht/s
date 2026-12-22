@@ -4297,7 +4297,7 @@ export function EditPage() {
                     className={`edit-chip ${exportFormat === 'webp' ? 'is-active' : ''}`}
                     onClick={() => {
                       setExportFormat('webp');
-                      setExportMaxEdge(1200);
+                      setExportMaxEdge(1600);
                       setExportQuality(0.8);
                     }}
                   >
@@ -4308,8 +4308,8 @@ export function EditPage() {
 
               {exportFormat === 'webp' ? (
                 <div className="edit-relink-box is-ok">
-                  <strong>Cloud Smart-Preview Ready</strong>
-                  <span>Exports directly from Cloud R2 WebP previews — no local folder needed.</span>
+                  <strong>Fast =s1600 Ready</strong>
+                  <span>Exports lightweight 1600px previews directly (unedited photos skip conversion; edited photos render at 1600px).</span>
                 </div>
               ) : missingLocalOriginals.length === 0 ? (
                 <div className="edit-relink-box is-ok">
@@ -4348,42 +4348,45 @@ export function EditPage() {
                 </div>
               )}
 
-              <div className="edit-field">
-                <label>Resolution (Long Edge)</label>
-                <div className="edit-scope-row">
-                  {[
-                    { val: 0, label: 'Original' },
-                    { val: 2048, label: '2048px' },
-                    { val: 1600, label: '1600px' },
-                    { val: 1200, label: '1200px (AI)' },
-                  ].map((r) => (
-                    <button
-                      key={r.val}
-                      type="button"
-                      className={`edit-chip ${exportMaxEdge === r.val ? 'is-active' : ''}`}
-                      onClick={() => setExportMaxEdge(r.val)}
-                    >
-                      {r.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {exportFormat === 'jpeg' ? (
+                <>
+                  <div className="edit-field">
+                    <label>Resolution (Long Edge)</label>
+                    <div className="edit-scope-row">
+                      {[
+                        { val: 0, label: 'Original' },
+                        { val: 2048, label: '2048px' },
+                        { val: 1600, label: '1600px' },
+                      ].map((r) => (
+                        <button
+                          key={r.val}
+                          type="button"
+                          className={`edit-chip ${exportMaxEdge === r.val ? 'is-active' : ''}`}
+                          onClick={() => setExportMaxEdge(r.val)}
+                        >
+                          {r.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <div className="edit-field">
-                <label>Quality</label>
-                <div className="edit-scope-row">
-                  {[0.3, 0.6, 0.7, 0.8, 0.9, 1.0].map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={`edit-chip ${exportQuality === val ? 'is-active' : ''}`}
-                      onClick={() => setExportQuality(val)}
-                    >
-                      {Math.round(val * 100)}%
-                    </button>
-                  ))}
-                </div>
-              </div>
+                  <div className="edit-field">
+                    <label>Quality</label>
+                    <div className="edit-scope-row">
+                      {[0.3, 0.6, 0.7, 0.8, 0.9, 1.0].map((val) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`edit-chip ${exportQuality === val ? 'is-active' : ''}`}
+                          onClick={() => setExportQuality(val)}
+                        >
+                          {Math.round(val * 100)}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : null}
             </div>
             <div className="edit-modal-foot">
               <button type="button" className="edit-btn edit-btn-ghost" onClick={() => setExportOpen(false)}>
@@ -4396,10 +4399,10 @@ export function EditPage() {
                 onClick={handleRunExport}
               >
                 {exportDestination === 'drive' && activeSession?.title
-                  ? `Upload ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'WebP' : 'JPEG'} to Drive`
+                  ? `Upload ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'Photos' : 'JPEG'} to Drive`
                   : exportTargetPhotos.length > 1
-                    ? `Export ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'WebP' : 'JPEG'} (ZIP)`
-                    : `Export 1 ${exportFormat === 'webp' ? 'WebP' : 'JPEG'}`}
+                    ? `Export ${exportTargetPhotos.length} ${exportFormat === 'webp' ? 'Photos' : 'JPEG'} (ZIP)`
+                    : `Export 1 ${exportFormat === 'webp' ? 'Photo' : 'JPEG'}`}
               </button>
             </div>
           </div>
