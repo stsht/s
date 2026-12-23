@@ -1064,13 +1064,14 @@ function createProgram(gl) {
 }
 
 export class WebGLPhotoRenderer {
-  constructor(canvas) {
+  constructor(canvas, options = {}) {
+    const { preserveDrawingBuffer = true } = options;
     const gl = canvas.getContext('webgl', {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer,
       powerPreference: 'high-performance',
     });
     if (!gl) throw new Error('WebGL is not supported on this browser.');
@@ -1252,6 +1253,11 @@ export class WebGLPhotoRenderer {
     }
     if (this.buffer) gl.deleteBuffer(this.buffer);
     if (this.program) gl.deleteProgram(this.program);
+    try {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {
+      // Ignore browsers that block manual context loss
+    }
   }
 }
 

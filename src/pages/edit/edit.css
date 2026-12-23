@@ -2574,3 +2574,34 @@ html, body {
   justify-content: center;
   gap: 10px;
 }
+
+/* PR #401: Mounted hidden inspector + floating hold-to-view Before button */
+.edit-inspector[data-panel="hidden"] {
+  display: none;
+}
+
+.edit-before-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 12;
+  height: var(--chip-h);
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--edit-border-strong);
+  background: rgba(18, 18, 18, 0.8);
+  color: var(--edit-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
+}
+
+.edit-before-btn.is-before {
+  background: var(--edit-accent);
+  color: #121212;
+  border-color: transparent;
+  font-weight: 600;
+}

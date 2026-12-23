@@ -1146,8 +1146,17 @@ export function EditPage() {
     }
   }, [visiblePhotos, activeId]);
 
+  const panOffsetRef = useRef({ x: 0, y: 0 });
+  const isCoarsePointer = useMemo(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false
+  ), []);
+
   // Reset zoom & pan when switching photos or view mode
   useEffect(() => {
+    panOffsetRef.current = { x: 0, y: 0 };
+    if (canvasRef.current) canvasRef.current.style.transform = '';
     setZoomScale(1);
     setPanOffset({ x: 0, y: 0 });
     setShowOriginal(false);
@@ -1157,7 +1166,7 @@ export function EditPage() {
     if ((viewMode !== 'single' && viewMode !== 'compare') || !activePhoto || !filmstripRef.current) return;
     const activeBtn = filmstripRef.current.querySelector(`[data-photo-id="${activePhoto.id}"]`);
     if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-      activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      activeBtn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
     }
   }, [activePhoto?.id, viewMode]);
 
@@ -1179,15 +1188,40 @@ export function EditPage() {
     const cache = preloadedImageCacheRef.current;
     const url = activePhoto.proxyUrl;
 
-    const renderDecoded = (decodedImg) => {
+    const canvas = canvasRef.current;
+    const onContextLost = (ev) => {
+      ev.preventDefault();
+      if (rendererRef.current) {
+        rendererRef.current = null;
+      }
+    };
+    const onContextRestored = () => {
+      if (!cancelled && activeImageRef.current && canvasRef.current) {
+        try {
+          rendererRef.current = new WebGLPhotoRenderer(canvasRef.current, { preserveDrawingBuffer: false });
+          rendererRef.current.setImage(activeImageRef.current);
+          rendererRef.current.render(showOriginalRef.current ? createDefaultEditSettings() : activePhoto.settings);
+        } catch (err) {
+          setError(err?.message || 'WebGL context restore failed.');
+        }
+      }
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+
+    const renderDecoded = async (decodedImg) => {
       if (cancelled || !canvasRef.current) return;
       try {
+        if (typeof decodedImg.decode === 'function') {
+          await decodedImg.decode().catch(() => {});
+        }
+        if (cancelled || !canvasRef.current) return;
         if (!rendererRef.current) {
-          rendererRef.current = new WebGLPhotoRenderer(canvasRef.current);
+          rendererRef.current = new WebGLPhotoRenderer(canvasRef.current, { preserveDrawingBuffer: false });
         }
         activeImageRef.current = decodedImg;
         rendererRef.current.setImage(decodedImg);
-        rendererRef.current.render(showOriginal ? createDefaultEditSettings() : activePhoto.settings);
+        rendererRef.current.render(showOriginalRef.current ? createDefaultEditSettings() : activePhoto.settings);
       } catch (err) {
         setError(err?.message || 'WebGL initialization failed.');
       }
@@ -1196,7 +1230,11 @@ export function EditPage() {
     const cached = cache.get(url);
     if (cached && cached.complete && cached.naturalWidth > 0) {
       renderDecoded(cached);
-      return () => { cancelled = true; };
+      return () => {
+        cancelled = true;
+        canvas.removeEventListener('webglcontextlost', onContextLost, false);
+        canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
+      };
     }
 
     const img = new Image();
@@ -1216,6 +1254,8 @@ export function EditPage() {
 
     return () => {
       cancelled = true;
+      canvas.removeEventListener('webglcontextlost', onContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
     };
   }, [activePhoto?.id, activePhoto?.proxyUrl, viewMode]);
 
@@ -1238,6 +1278,9 @@ export function EditPage() {
       const preImg = new Image();
       preImg.decoding = 'async';
       preImg.src = url;
+      if (Math.abs(offset) <= 3 && typeof preImg.decode === 'function') {
+        preImg.decode().catch(() => {});
+      }
       cache.set(url, preImg);
     }
   }, [activePhoto?.id, visiblePhotos, workspaceMode]);
@@ -1285,7 +1328,11 @@ export function EditPage() {
       const next = explicitScale !== null
         ? explicitScale
         : (prev === 1 ? 2 : prev === 2 ? 3 : 1);
-      if (next === 1) setPanOffset({ x: 0, y: 0 });
+      if (next === 1) {
+        panOffsetRef.current = { x: 0, y: 0 };
+        if (canvasRef.current) canvasRef.current.style.transform = '';
+        setPanOffset({ x: 0, y: 0 });
+      }
       return next;
     });
   }, []);
@@ -1351,19 +1398,17 @@ export function EditPage() {
         pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
-        originX: panOffset.x,
-        originY: panOffset.y,
+        originX: panOffsetRef.current.x,
+        originY: panOffsetRef.current.y,
       };
     } else {
       if (stageSwipeRef.current?.holdTimer) clearTimeout(stageSwipeRef.current.holdTimer);
       const isTouch = e.pointerType === 'touch';
-      const holdTimer = isTouch
-        ? setTimeout(() => {
-            if (stageSwipeRef.current && !stageSwipeRef.current.moved) {
-              setShowOriginal(true);
-            }
-          }, 220)
-        : null;
+      const holdTimer = setTimeout(() => {
+        if (stageSwipeRef.current && !stageSwipeRef.current.moved) {
+          setShowOriginal(true);
+        }
+      }, isTouch ? 220 : 180);
       stageSwipeRef.current = {
         pointerId: e.pointerId,
         startX: e.clientX,
@@ -1371,17 +1416,18 @@ export function EditPage() {
         moved: false,
         holdTimer,
       };
-      if (!isTouch) setShowOriginal(true);
     }
   };
 
   const handleStagePointerMove = (e) => {
     const drag = panDragRef.current;
     if (drag && drag.pointerId === e.pointerId) {
-      setPanOffset({
-        x: drag.originX + (e.clientX - drag.startX),
-        y: drag.originY + (e.clientY - drag.startY),
-      });
+      const nextX = drag.originX + (e.clientX - drag.startX);
+      const nextY = drag.originY + (e.clientY - drag.startY);
+      panOffsetRef.current = { x: nextX, y: nextY };
+      if (canvasRef.current) {
+        canvasRef.current.style.transform = `translate3d(${nextX}px, ${nextY}px, 0) scale(${zoomScale})`;
+      }
       return;
     }
     const swipe = stageSwipeRef.current;
@@ -1400,6 +1446,7 @@ export function EditPage() {
   const handleStagePointerUp = (e) => {
     if (panDragRef.current && panDragRef.current.pointerId === e.pointerId) {
       panDragRef.current = null;
+      setPanOffset({ ...panOffsetRef.current });
     }
     const swipe = stageSwipeRef.current;
     if (swipe && swipe.pointerId === e.pointerId) {
@@ -3685,7 +3732,7 @@ export function EditPage() {
               </button>
             </div>
             <p className="edit-empty-tip">
-              Shortcuts: ←/→ navigate · P Pick · X Reject · Z Zoom · C Compare · G Grid · Tab Hide Panel · Ctrl+Z Undo
+              Shortcuts: ←/→ navigate · P Pick · X Reject · Z Zoom · C Compare · G Grid · Tab Fullscreen · Ctrl+Z Undo
             </p>
           </div>
         </main>
@@ -3949,7 +3996,7 @@ export function EditPage() {
                   type="button"
                   className={`edit-chip edit-chip-icon ${inspectorHidden ? 'is-active' : ''}`}
                   onClick={() => setInspectorHidden((v) => !v)}
-                  title={inspectorHidden ? 'Show Panel (Tab)' : 'Hide Panel (Tab)'}
+                  title={inspectorHidden ? 'Show Panel' : 'Hide Panel'}
                   aria-label={inspectorHidden ? 'Show Panel' : 'Hide Panel'}
                 >
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -4174,8 +4221,28 @@ export function EditPage() {
                             ? `Zoom ${zoomScale * 100}% · Drag to pan · Double-tap or Z to fit`
                             : showOriginal
                               ? 'Original (Before)'
-                              : 'Hold \\ for Original · Tab for Fullscreen · Z to Zoom'}
+                              : isCoarsePointer
+                                ? 'Swipe ←/→ · Hold Before or photo'
+                                : 'Hold \\ for Original · Tab for Fullscreen · Z to Zoom'}
                       </div>
+                      <button
+                        type="button"
+                        className={`edit-before-btn ${showOriginal ? 'is-before' : ''}`}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          setShowOriginal(true);
+                        }}
+                        onPointerUp={(e) => {
+                          e.stopPropagation();
+                          setShowOriginal(false);
+                        }}
+                        onPointerLeave={() => setShowOriginal(false)}
+                        onPointerCancel={() => setShowOriginal(false)}
+                        title="Hold to view Original (Before)"
+                        aria-label="Hold to view Original"
+                      >
+                        ◐ Before
+                      </button>
                       {photoFullscreen ? (
                         <button
                           type="button"
@@ -4224,8 +4291,7 @@ export function EditPage() {
             )}
           </section>
 
-          {!inspectorHidden ? (
-            <aside className="edit-inspector">
+          <aside className="edit-inspector" data-panel={inspectorHidden ? 'hidden' : 'open'}>
               <div className="edit-quick-actions">
                 <button type="button" className="edit-btn edit-btn-ghost" onClick={handleCopySettings} title="Copy Settings (Ctrl+C)">
                   Copy
@@ -4610,8 +4676,7 @@ export function EditPage() {
                   </div>
                 ) : null}
               </div>
-            </aside>
-          ) : null}
+          </aside>
         </div>
       )}
 
