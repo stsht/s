@@ -3,6 +3,8 @@ import { clampSliderValue, computeLrSliderTapValue } from '../../utils/webglPhot
 
 const DRAG_THRESHOLD_PX = 6;
 const HOLD_THRESHOLD_MS = 220;
+const FINE_MODE_VERTICAL_PX = 40;
+const FINE_MODE_SCALE = 0.25;
 
 export function LrSlider({
   label,
@@ -25,6 +27,7 @@ export function LrSlider({
   const pendingValRef = useRef(null);
   const lastTapResetRef = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const [fineMode, setFineMode] = useState(false);
   const [draftValue, setDraftValue] = useState(null);
 
   const emitInput = onInput || onChange;
@@ -65,11 +68,21 @@ export function LrSlider({
     }
   };
 
-  const valueFromClientX = (clientX) => {
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return value;
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    return clampSliderValue(min + ratio * (max - min), min, max, step);
+  const valueFromDelta = (g, clientX, clientY) => {
+    const width = g.rect?.width || 1;
+    const dy = Math.abs(clientY - g.startY);
+    const isFine = dy > FINE_MODE_VERTICAL_PX;
+    if (isFine !== g.isFine) {
+      // Re-anchor smoothly when entering/leaving fine mode so value never jumps
+      g.anchorX = clientX;
+      g.anchorValue = g.lastValue;
+      g.isFine = isFine;
+      setFineMode(isFine);
+    }
+    const dx = clientX - g.anchorX;
+    const scale = isFine ? FINE_MODE_SCALE : 1;
+    const deltaVal = (dx / width) * (max - min) * scale;
+    return clampSliderValue(g.anchorValue + deltaVal, min, max, step);
   };
 
   const handlePointerDown = (e) => {
@@ -91,8 +104,11 @@ export function LrSlider({
       pointerId: e.pointerId,
       startX,
       startY,
+      anchorX: startX,
+      anchorValue: value,
       rect,
       isScrubbing: false,
+      isFine: false,
       startValue: value,
       lastValue: value,
     };
@@ -102,10 +118,9 @@ export function LrSlider({
     holdTimerRef.current = setTimeout(() => {
       if (gestureRef.current && gestureRef.current.pointerId === e.pointerId) {
         gestureRef.current.isScrubbing = true;
+        gestureRef.current.anchorX = gestureRef.current.lastX ?? startX;
+        gestureRef.current.anchorValue = gestureRef.current.startValue;
         setDragging(true);
-        const nextVal = valueFromClientX(gestureRef.current.lastX ?? startX);
-        gestureRef.current.lastValue = nextVal;
-        scheduleLiveInput(nextVal);
       }
     }, HOLD_THRESHOLD_MS);
   };
@@ -118,10 +133,12 @@ export function LrSlider({
     if (!g.isScrubbing && dist >= DRAG_THRESHOLD_PX) {
       clearHoldTimer();
       g.isScrubbing = true;
+      g.anchorX = e.clientX;
+      g.anchorValue = g.startValue;
       setDragging(true);
     }
     if (g.isScrubbing) {
-      const nextVal = valueFromClientX(e.clientX);
+      const nextVal = valueFromDelta(g, e.clientX, e.clientY);
       if (nextVal !== g.lastValue) {
         g.lastValue = nextVal;
         scheduleLiveInput(nextVal);
@@ -136,6 +153,7 @@ export function LrSlider({
     cancelPendingRaf();
     gestureRef.current = null;
     setDragging(false);
+    setFineMode(false);
     setDraftValue(null);
 
     try {
@@ -152,7 +170,9 @@ export function LrSlider({
     }
 
     if (g.isScrubbing) {
-      if (emitCommit) emitCommit(g.lastValue);
+      if (emitCommit && g.lastValue !== g.startValue) {
+        emitCommit(g.lastValue);
+      }
     } else {
       const rect = g.rect;
       const tapRatio = rect.width > 0
@@ -193,14 +213,17 @@ export function LrSlider({
     : (shownValue > 0 ? `+${shownValue}` : `${shownValue}`);
 
   return (
-    <div className={`edit-slider ${dragging ? 'is-dragging' : ''} ${isModified ? 'is-modified' : ''}`}>
+    <div className={`edit-slider ${dragging ? 'is-dragging' : ''} ${fineMode ? 'is-fine' : ''} ${isModified ? 'is-modified' : ''}`}>
       <div
         className="edit-slider-head"
         onClick={handleHeaderTap}
         onDoubleClick={() => emitCommit && emitCommit(defaultValue)}
         title="Double-tap or double-click to reset to 0"
       >
-        <span className="edit-slider-label">{label}</span>
+        <span className="edit-slider-label">
+          {label}
+          {fineMode ? <span className="edit-slider-fine-tag">0.25×</span> : null}
+        </span>
         <span className="edit-slider-value">{displayVal}</span>
       </div>
       <div
