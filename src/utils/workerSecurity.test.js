@@ -525,7 +525,7 @@ test('ss_guest_session allows read-only guest highlights & Drive links, is rejec
       envWithBucket,
       {},
     );
-    assert.equal(revokedHlRes.status, 404);
+    assert.equal(revokedHlRes.status, 401);
 
     const revokedOpenRes = await worker.fetch(
       makeReq(`/api/open-link?deliveryId=${PASSWORDED_DELIVERY.id}&service=gd`, { ip, headers }),
@@ -1962,5 +1962,195 @@ test('GET /api/db?q= matches folder names, Hanzi names via Pinyin, @usernames, a
       const res = await queryIds(phone);
       assert.deepEqual(res.clients.map((c) => c.client_id), ['c-angeline'], `Expected phone query "${phone}" to match Angeline Tan`);
     }
+  });
+});
+
+function toBase64Url(bytes) {
+  return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function mockEncryptDriveToken(secret, plaintext) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`ss-gallery-aes-gcm-v1|${secret}`));
+  const key = await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt']);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext));
+  return `ss_drive_enc:v1:${toBase64Url(iv)}.${toBase64Url(new Uint8Array(ct))}`;
+}
+
+test('PR 1 security: Drive proxy blocks SVG/HTML (415) and enforces CSP + nosniff + attachment on full downloads', async () => {
+  const ip = '198.51.100.71';
+  const env = {
+    ...BASE_ENV,
+    ENCRYPTION_KEY: 'test-drive-encryption-key-32-bytes!!',
+    GOOGLE_DRIVE_CLIENT_ID: 'cid',
+    GOOGLE_DRIVE_CLIENT_SECRET: 'csec',
+  };
+  const loginRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    env,
+    {},
+  );
+  assert.equal(loginRes.status, 200);
+  const adminCookie = String(loginRes.headers.get('set-cookie') || '').split(';')[0];
+  const encAccess = await mockEncryptDriveToken(env.ENCRYPTION_KEY, 'ya29.mock-token');
+  const encRefresh = await mockEncryptDriveToken(env.ENCRYPTION_KEY, '1//mock-refresh');
+
+  await withMockFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/google_drive_connections?')) {
+      return new Response(JSON.stringify([{
+        id: 'conn-1',
+        google_email: 'studio@starshots.id',
+        access_token_enc: encAccess,
+        refresh_token_enc: encRefresh,
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/drive/v3/files/svgfile12345?fields=')) {
+      return new Response(JSON.stringify({ name: 'xss.svg', mimeType: 'image/svg+xml' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/drive/v3/files/htmlfile12345?fields=')) {
+      return new Response(JSON.stringify({ name: 'evil.html', mimeType: 'text/html' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/drive/v3/files/jpgfile12345?fields=')) {
+      return new Response(JSON.stringify({ name: 'shot 01.jpg', mimeType: 'image/jpeg' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/drive/v3/files/jpgfile12345?alt=media')) {
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }, async () => {
+    const svgRes = await worker.fetch(
+      makeReq('/api/google-drive-file?id=svgfile12345&variant=full', { ip, headers: { cookie: adminCookie } }),
+      env,
+      {},
+    );
+    assert.equal(svgRes.status, 415);
+
+    const htmlRes = await worker.fetch(
+      makeReq('/api/google-drive-file?id=htmlfile12345&variant=full', { ip, headers: { cookie: adminCookie } }),
+      env,
+      {},
+    );
+    assert.equal(htmlRes.status, 415);
+
+    const jpgRes = await worker.fetch(
+      makeReq('/api/google-drive-file?id=jpgfile12345&variant=full', { ip, headers: { cookie: adminCookie } }),
+      env,
+      {},
+    );
+    assert.equal(jpgRes.status, 200);
+    assert.equal(jpgRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(jpgRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+    assert.match(jpgRes.headers.get('content-disposition') || '', /^attachment; filename="shot 01\.jpg"$/);
+  });
+});
+
+test('PR 1 security: cookie-less public API probes fail 401 without DB hits, open-link does not leak shortCode, and guest drive-file requires guest cookie', async () => {
+  const ip = '198.51.100.72';
+  const envWithBucket = { ...BASE_ENV, PROOFING_BUCKET: { async get() { return null; } } };
+  let dbCalls = 0;
+
+  await withMockFetch(async (url) => {
+    dbCalls += 1;
+    throw new Error(`Unexpected DB/network call on unauthenticated request: ${url}`);
+  }, async () => {
+    const probes = [
+      '/api/public-invoice?slug=nonexistent-slug',
+      '/api/public-print-photos?slug=nonexistent-slug',
+      '/api/public-payment-proofs?slug=nonexistent-slug',
+      '/api/public-print-image?slug=nonexistent-slug&id=p1',
+      '/api/public-highlight-image?slug=nonexistent-slug&id=h1',
+      '/api/open-link?deliveryId=del-1&service=gd',
+      '/api/public-drive-file?deliveryId=del-1&fileId=jpgfile12345&guestCode=guest1234567',
+    ];
+    for (const path of probes) {
+      const res = await worker.fetch(makeReq(path, { ip }), envWithBucket, {});
+      assert.equal(res.status, 401, `Expected 401 for unauthenticated ${path}, got ${res.status}`);
+      assert.equal(res.headers.get('location'), null, `${path} must not leak Location redirect`);
+    }
+    assert.equal(dbCalls, 0, 'Unauthenticated probes must not hit Supabase');
+  });
+});
+
+test('PR 1 security: vault session cannot bypass vendor delivery even when clients.title is empty', async () => {
+  const ip = '198.51.100.73';
+  const vaultCode = 'vltcode12345';
+  const salt = '0123456789abcdef0123456789abcdef';
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode('secret123'), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' },
+    keyMat,
+    256,
+  );
+  const digestB64 = toBase64Url(new Uint8Array(bits));
+  const clientRow = {
+    id: 'client-blank-title',
+    name: 'Amanda',
+    title: '',
+    vault_enabled: true,
+    vault_code: vaultCode,
+    vault_passcode_hash: `pbkdf2_sha256$100000$${salt}$${digestB64}`,
+  };
+  const vendorDelivery = {
+    ...PASSWORDED_DELIVERY,
+    id: 'del-vendor-1',
+    client_id: 'client-blank-title',
+    title: '',
+    short_code: 'vndcode12345',
+    event_key: '2026-06-01|amanda',
+  };
+  const vendorInvoice = {
+    id: 'inv-vendor-1',
+    client_id: 'client-blank-title',
+    event_key: '2026-06-01|amanda',
+    invoice_data: { delivery_id: 'del-vendor-1', invoiceType: 'vendor' },
+  };
+
+  await withMockFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/clients?')) {
+      return new Response(JSON.stringify([clientRow]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/deliveries?')) {
+      return new Response(JSON.stringify([vendorDelivery]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/invoices?')) {
+      return new Response(JSON.stringify([vendorInvoice]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('/rest/v1/delivery_highlights?') || u.includes('/rest/v1/delivery_links?')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }, async () => {
+    const unlockRes = await worker.fetch(
+      makeReq('/api/vault-unlock', { method: 'POST', ip, body: { code: vaultCode, passcode: 'secret123' } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(unlockRes.status, 200);
+    const vaultCookie = String(unlockRes.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(vaultCookie.startsWith('ss_vault_session='), 'Vault unlock should issue ss_vault_session');
+
+    // Attempt to access vendor delivery's invoice via client's vault cookie -> must be 401
+    const invRes = await worker.fetch(
+      makeReq(`/api/public-invoice?slug=${vendorDelivery.short_code}`, { ip, headers: { cookie: vaultCookie } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(invRes.status, 401, 'Vault session must not access vendor-scoped delivery');
   });
 });

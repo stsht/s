@@ -506,7 +506,8 @@ async function readVaultSessionForDelivery(request, env, deliveryOrId) {
   if (!client?.id || !client.vault_enabled || clientVaultVersion(client) !== vaultSession.vaultVersion) {
     return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
   }
-  if (isVendorScopedDelivery(delivery, client, null)) {
+  const linkedInvoice = await findInvoiceForDelivery(env, delivery).catch(() => null);
+  if (isVendorScopedDelivery(delivery, client, linkedInvoice)) {
     return { valid: false, expiresAt: 0, passwordVersion: 0, viaVault: false, vaultCode: '' };
   }
   return {
@@ -1251,9 +1252,9 @@ function normalizeClientContact(value = '') {
     .trim();
 }
 
-function cleanClientTitle(value = '') {
-  const title = cleanText(value, 20);
-  return title ?? 'Ms.';
+function cleanClientTitle(value) {
+  if (value === undefined || value === null) return 'Ms.';
+  return cleanText(value, 20);
 }
 
 function cleanClientPayload(raw = {}) {
@@ -2629,6 +2630,54 @@ async function handleUnlock(request, env) {
   );
 }
 
+function hasAnyOwnerSessionCookie(request) {
+  return Boolean(
+    getCookie(request, ADMIN_SESSION_COOKIE)
+    || getCookie(request, GALLERY_SESSION_COOKIE)
+    || getCookie(request, VAULT_SESSION_COOKIE)
+  );
+}
+
+async function resolveAuthorizedPublicDelivery(request, env, lookup, options = {}) {
+  const {
+    rateLimitScope = '',
+    limit = 60,
+    windowMs = 60 * 1000,
+    blockMs = 5 * 60 * 1000,
+    jsonError = true,
+    unauthMessage = 'Unlock the delivery first.',
+  } = options;
+
+  if (rateLimitScope) {
+    const limited = enforceRateLimit(request, rateLimitScope, { limit, windowMs, blockMs }, false);
+    if (limited) return { error: limited };
+  }
+
+  const fail = (status, msg) => (
+    jsonError ? json({ error: msg }, status) : new Response(msg, { status })
+  );
+
+  // Fast-fail 401 before any DB lookup when caller presents no session cookie (closes 404-vs-401 oracle)
+  if (!hasAnyOwnerSessionCookie(request)) {
+    return { error: fail(401, unauthMessage) };
+  }
+
+  const isAdmin = await verifyAdminSessionCookie(request, env);
+  const delivery = await getDeliveryByLookup(env, lookup);
+  if (!delivery?.id) {
+    return { error: fail(isAdmin ? 404 : 401, isAdmin ? 'Delivery not found.' : unauthMessage) };
+  }
+  if (!isAdmin && !cleanShortCode(lookup) && shouldBlockFolderSlug(delivery)) {
+    return { error: fail(401, unauthMessage) };
+  }
+
+  const authorized = isAdmin || await verifyGallerySessionCookie(request, env, delivery);
+  if (!authorized) {
+    return { error: fail(401, unauthMessage) };
+  }
+  return { delivery, isAdmin };
+}
+
 async function handlePublicPasswordChange(request, env) {
   const body = await request.json().catch(() => ({}));
   const slug = String(body.slug || body.shortCode || '').trim();
@@ -2652,13 +2701,9 @@ async function handlePublicPasswordChange(request, env) {
   }
 
   try {
-    const delivery = await getDeliveryByLookup(env, slug);
-    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-
-    // Strictly owner (valid v3/v2 ss_gallery_session) or admin only; ss_guest_session is rejected with 401.
-    const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery);
-    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    const resolved = await resolveAuthorizedPublicDelivery(request, env, slug);
+    if (resolved.error) return resolved.error;
+    const { delivery } = resolved;
 
     // Constant-time PBKDF2 verification of currentPassword
     if (!(await verifyGalleryPassword(delivery, currentPassword))) {
@@ -2781,6 +2826,8 @@ async function handleClick(request, env) {
 }
 
 async function handleOpenLink(request, env) {
+  const limited = enforceRateLimit(request, 'open-link', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
+  if (limited) return limited;
   const url = new URL(request.url);
   const deliveryId = String(url.searchParams.get('deliveryId') || url.searchParams.get('delivery_id') || '').trim();
   const service = cleanService(url.searchParams.get('service'));
@@ -2790,18 +2837,10 @@ async function handleOpenLink(request, env) {
   const isGalleryUnlocked = isAdmin || await verifyGallerySessionCookie(request, env, deliveryId);
   const isGuestUnlocked = !isGalleryUnlocked && await verifyGuestSessionForDeliveryId(request, env, deliveryId);
   if (!isGalleryUnlocked && !isGuestUnlocked) {
-    const delivery = await getDeliveryById(env, deliveryId).catch(() => null);
-    const shortCode = delivery ? (deliveryShortCode(delivery) || explicitShortCode(delivery)) : '';
-    if (shortCode) {
-      return new Response(null, {
-        status: 302,
-        headers: {
-          Location: `/${encodeURIComponent(shortCode)}`,
-          'Cache-Control': 'no-store'
-        }
-      });
-    }
-    return new Response('Unauthorized. Please unlock the delivery page first.', { status: 401 });
+    return new Response('Unauthorized. Please unlock the delivery page first.', {
+      status: 401,
+      headers: { 'Cache-Control': 'no-store' }
+    });
   }
 
   const rows = await supabaseFetch(
@@ -4687,22 +4726,27 @@ async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
 
     let allowedDeliveryId = null;
     if (isPublic) {
+      const limited = enforceRateLimit(request, 'public-highlight-image', { limit: 120, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
+      if (limited) return limited;
       const guestCode = cleanGuestCode(url.searchParams.get('guestCode') || '');
       if (guestCode) {
+        if (!getCookie(request, ADMIN_SESSION_COOKIE) && !getCookie(request, GUEST_SESSION_COOKIE)) {
+          return new Response('Unauthorized.', { status: 401 });
+        }
+        const isAdmin = await verifyAdminSessionCookie(request, env);
         const delivery = await getDeliveryByGuestCode(env, guestCode);
-        if (!delivery?.id) return new Response('Not found.', { status: 404 });
-        const authorized = await verifyAdminSessionCookie(request, env)
-          || await verifyGuestSessionCookie(request, env, delivery);
+        if (!delivery?.id) return new Response(isAdmin ? 'Not found.' : 'Unauthorized.', { status: isAdmin ? 404 : 401 });
+        const authorized = isAdmin || await verifyGuestSessionCookie(request, env, delivery);
         if (!authorized) return new Response('Unauthorized.', { status: 401 });
         allowedDeliveryId = delivery.id;
       } else {
         const slug = String(url.searchParams.get('slug') || '').trim();
-        const delivery = await getDeliveryByLookup(env, slug);
-        if (!delivery?.id) return new Response('Not found.', { status: 404 });
-        const authorized = await verifyAdminSessionCookie(request, env)
-          || await verifyGallerySessionCookie(request, env, delivery);
-        if (!authorized) return new Response('Unauthorized.', { status: 401 });
-        allowedDeliveryId = delivery.id;
+        const resolved = await resolveAuthorizedPublicDelivery(request, env, slug, {
+          jsonError: false,
+          unauthMessage: 'Unauthorized.',
+        });
+        if (resolved.error) return resolved.error;
+        allowedDeliveryId = resolved.delivery.id;
       }
     } else {
       if (!(await verifyAdminSessionCookie(request, env))) return new Response('Unauthorized.', { status: 401 });
@@ -4816,13 +4860,9 @@ async function handlePublicGuestShareUpdate(request, env) {
     const slug = String(body.slug || '').trim();
     if (!slug) return json({ error: 'Missing delivery slug.' }, 400);
 
-    const delivery = await getDeliveryByLookup(env, slug);
-    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-
-    // Strictly owner (ss_gallery_session) or admin only; ss_guest_session is rejected with 401.
-    const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery);
-    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    const resolved = await resolveAuthorizedPublicDelivery(request, env, slug);
+    if (resolved.error) return resolved.error;
+    const { delivery } = resolved;
 
     const regenerate = Boolean(body.regenerate);
     let nextCode = cleanGuestCode(delivery.guest_code);
@@ -5151,7 +5191,8 @@ async function handleVaultHighlightImageGet(request, env) {
       if (!client?.id || !client.vault_enabled || clientVaultVersion(client) !== session.vaultVersion) {
         return new Response('Unauthorized.', { status: 401 });
       }
-      if (isVendorScopedDelivery(delivery, client, null)) {
+      const linkedInvoice = await findInvoiceForDelivery(env, delivery).catch(() => null);
+      if (isVendorScopedDelivery(delivery, client, linkedInvoice)) {
         return new Response('Unauthorized.', { status: 401 });
       }
     }
@@ -5351,12 +5392,14 @@ async function handlePrintPhotoImageGet(request, env, isPublic = false) {
     let allowedDeliveryId = null;
     if (isPublic) {
       const slug = String(url.searchParams.get('slug') || '').trim();
-      const delivery = await getDeliveryByLookup(env, slug);
-      if (!delivery?.id) return new Response('Not found.', { status: 404 });
-      const authorized = await verifyAdminSessionCookie(request, env)
-        || await verifyGallerySessionCookie(request, env, delivery);
-      if (!authorized) return new Response('Unauthorized.', { status: 401 });
-      allowedDeliveryId = delivery.id;
+      const resolved = await resolveAuthorizedPublicDelivery(request, env, slug, {
+        rateLimitScope: 'public-print-image',
+        limit: 120,
+        jsonError: false,
+        unauthMessage: 'Unauthorized.',
+      });
+      if (resolved.error) return resolved.error;
+      allowedDeliveryId = resolved.delivery.id;
     } else {
       if (!(await verifyAdminSessionCookie(request, env))) return new Response('Unauthorized.', { status: 401 });
     }
@@ -5389,11 +5432,12 @@ async function handlePublicPrintPhotosGet(request, env) {
   try {
     const url = new URL(request.url);
     const slug = String(url.searchParams.get('slug') || '').trim();
-    const delivery = await getDeliveryByLookup(env, slug);
-    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-    const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery);
-    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    const resolved = await resolveAuthorizedPublicDelivery(request, env, slug, {
+      rateLimitScope: 'public-print-photos',
+      limit: 60,
+    });
+    if (resolved.error) return resolved.error;
+    const { delivery } = resolved;
 
     const photos = await loadPrintPhotosForDelivery(env, delivery.id);
     return json({
@@ -5418,11 +5462,12 @@ async function handlePublicPrintToggle(request, env) {
     const nextSelected = !!body.selected;
     if (!slug || !photoId) return json({ error: 'Missing slug or photoId.' }, 400);
 
-    const delivery = await getDeliveryByLookup(env, slug);
-    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-    const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery);
-    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    const resolved = await resolveAuthorizedPublicDelivery(request, env, slug, {
+      rateLimitScope: 'public-print-toggle',
+      limit: 60,
+    });
+    if (resolved.error) return resolved.error;
+    const { delivery } = resolved;
     if (delivery.print_submitted_at) {
       return json({ error: 'Print selection has already been submitted.' }, 409);
     }
@@ -5604,11 +5649,9 @@ async function handlePublicPrintExtraRequest(request, env, ctx) {
     const body = await request.json().catch(() => ({}));
     const slug = String(body.slug || '').trim();
     if (!slug) return json({ error: 'Missing slug.' }, 400);
-    const delivery = await getDeliveryByLookup(env, slug);
-    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-    const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery);
-    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    const resolved = await resolveAuthorizedPublicDelivery(request, env, slug);
+    if (resolved.error) return resolved.error;
+    const { delivery } = resolved;
 
     const origin = new URL(request.url).origin;
     scheduleBackgroundTask(ctx, (async () => {
@@ -5632,11 +5675,12 @@ async function handlePublicPrintSubmit(request, env, ctx) {
     const body = await request.json().catch(() => ({}));
     const slug = String(body.slug || '').trim();
     if (!slug) return json({ error: 'Missing slug.' }, 400);
-    const delivery = await getDeliveryByLookup(env, slug);
-    if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-    const authorized = await verifyAdminSessionCookie(request, env)
-      || await verifyGallerySessionCookie(request, env, delivery);
-    if (!authorized) return json({ error: 'Unlock the delivery first.' }, 401);
+    const resolved = await resolveAuthorizedPublicDelivery(request, env, slug, {
+      rateLimitScope: 'public-print-submit',
+      limit: 20,
+    });
+    if (resolved.error) return resolved.error;
+    const { delivery } = resolved;
 
     const submittedAt = delivery.print_submitted_at || new Date().toISOString();
     if (!delivery.print_submitted_at) {
@@ -5670,12 +5714,12 @@ async function handlePublicInvoiceGet(request, env) {
   const lookup = String(url.searchParams.get('slug') || url.searchParams.get('shortCode') || '').trim();
   if (!lookup) return json({ error: 'Missing delivery code.' }, 400);
 
-  const delivery = await getDeliveryByLookup(env, lookup);
-  if (!delivery?.id) return json({ error: 'Delivery not found.' }, 404);
-
-  const allowed = await verifyAdminSessionCookie(request, env)
-    || await verifyGallerySessionCookie(request, env, delivery);
-  if (!allowed) return json({ error: 'Unlock the delivery first.' }, 401);
+  const resolved = await resolveAuthorizedPublicDelivery(request, env, lookup, {
+    rateLimitScope: 'public-invoice',
+    limit: 60,
+  });
+  if (resolved.error) return resolved.error;
+  const { delivery } = resolved;
 
   const invoice = await findInvoiceForDelivery(env, delivery);
   if (!invoice?.id) return json({ error: 'Invoice not found for this delivery.' }, 404);
@@ -5869,12 +5913,12 @@ function sanitizePublicPaymentProof(proof = {}) {
 }
 
 async function authorizePublicPaymentProofRequest(request, env, lookup = '') {
-  const delivery = await getDeliveryByLookup(env, lookup);
-  if (!delivery?.id) return { error: json({ error: 'Delivery not found.' }, 404) };
-
-  const authorized = await verifyAdminSessionCookie(request, env)
-    || await verifyGallerySessionCookie(request, env, delivery);
-  if (!authorized) return { error: json({ error: 'Unlock the delivery first.' }, 401) };
+  const resolved = await resolveAuthorizedPublicDelivery(request, env, lookup, {
+    rateLimitScope: 'public-payment-proofs',
+    limit: 60,
+  });
+  if (resolved.error) return { error: resolved.error };
+  const { delivery } = resolved;
 
   const invoice = await findInvoiceForDelivery(env, delivery);
   if (!invoice?.id || invoiceRecordType(invoice) !== 'client' || invoiceDeliveryScore(invoice, delivery) < 70) {
@@ -7408,7 +7452,7 @@ async function handleGoogleDriveListImages(request, env) {
     const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
     listUrl.searchParams.set(
       'q',
-      `'${folderId}' in parents and trashed = false and (mimeType contains 'image/')`,
+      `'${folderId}' in parents and trashed = false and (mimeType contains 'image/') and mimeType != 'image/svg+xml'`,
     );
     listUrl.searchParams.set(
       'fields',
@@ -7443,6 +7487,40 @@ async function handleGoogleDriveListImages(request, env) {
   }
 }
 
+const SAFE_PROXY_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/heic',
+  'image/heif',
+]);
+
+function normalizeProxyMime(raw) {
+  return String(raw || '').split(';')[0].trim().toLowerCase();
+}
+
+function isSafeProxyImageMime(raw) {
+  const mime = normalizeProxyMime(raw);
+  return Boolean(mime && SAFE_PROXY_IMAGE_MIMES.has(mime));
+}
+
+function isSafeDriveThumbUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    return u.protocol === 'https:' && (u.hostname === 'drive.google.com' || u.hostname.endsWith('.googleusercontent.com'));
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDownloadFilename(rawName, fallback = 'photo.jpg') {
+  const clean = String(rawName || fallback).replace(/["\\\r\n;]+/g, '_').trim();
+  return clean || fallback;
+}
+
 async function handleGoogleDriveFileGet(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   try {
@@ -7456,28 +7534,34 @@ async function handleGoogleDriveFileGet(request, env) {
     const variant = String(url.searchParams.get('variant') || 'thumb').trim().toLowerCase();
     if (!fileId) return json({ error: 'Invalid file id.' }, 400);
 
-    if (variant === 'thumb' || variant === 'preview') {
-      const metaRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=thumbnailLink,mimeType&supportsAllDrives=true`,
-        { headers: { Authorization: `Bearer ${session.accessToken}` } },
-      );
-      if (metaRes.ok) {
-        const meta = await metaRes.json().catch(() => ({}));
-        if (meta?.thumbnailLink) {
-          const sizePx = variant === 'preview' ? 2048 : 800;
-          const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
-          const thumbRes = await fetch(sizedUrl, {
-            headers: { Authorization: `Bearer ${session.accessToken}` },
+    const metaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=name,thumbnailLink,mimeType&supportsAllDrives=true`,
+      { headers: { Authorization: `Bearer ${session.accessToken}` } },
+    );
+    const meta = metaRes.ok ? await metaRes.json().catch(() => ({})) : {};
+    if (meta?.mimeType && !isSafeProxyImageMime(meta.mimeType)) {
+      return json({ error: 'Unsupported media type.' }, 415);
+    }
+
+    if ((variant === 'thumb' || variant === 'preview') && meta?.thumbnailLink) {
+      const sizePx = variant === 'preview' ? 2048 : 800;
+      const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
+      if (isSafeDriveThumbUrl(sizedUrl)) {
+        const thumbRes = await fetch(sizedUrl, {
+          headers: { Authorization: `Bearer ${session.accessToken}` },
+          redirect: 'manual',
+        });
+        const thumbMime = normalizeProxyMime(thumbRes.headers.get('Content-Type') || 'image/jpeg');
+        if (thumbRes.ok && isSafeProxyImageMime(thumbMime)) {
+          return new Response(thumbRes.body, {
+            status: 200,
+            headers: {
+              'Content-Type': thumbMime,
+              'Cache-Control': 'private, max-age=86400',
+              'X-Content-Type-Options': 'nosniff',
+              'Content-Security-Policy': "default-src 'none'; sandbox",
+            },
           });
-          if (thumbRes.ok) {
-            return new Response(thumbRes.body, {
-              status: 200,
-              headers: {
-                'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
-                'Cache-Control': 'private, max-age=86400',
-              },
-            });
-          }
         }
       }
     }
@@ -7489,13 +7573,20 @@ async function handleGoogleDriveFileGet(request, env) {
     if (!mediaRes.ok) {
       return json({ error: 'Could not read file from Google Drive.' }, mediaRes.status);
     }
-    return new Response(mediaRes.body, {
-      status: 200,
-      headers: {
-        'Content-Type': mediaRes.headers.get('Content-Type') || 'image/jpeg',
-        'Cache-Control': 'private, max-age=86400',
-      },
-    });
+    const mediaMime = normalizeProxyMime(mediaRes.headers.get('Content-Type') || meta?.mimeType || '');
+    if (!isSafeProxyImageMime(mediaMime)) {
+      return json({ error: 'Unsupported media type.' }, 415);
+    }
+    const headers = {
+      'Content-Type': mediaMime,
+      'Cache-Control': 'private, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    };
+    if (variant === 'full') {
+      headers['Content-Disposition'] = `attachment; filename="${sanitizeDownloadFilename(meta?.name)}"`;
+    }
+    return new Response(mediaRes.body, { status: 200, headers });
   } catch (error) {
     return json({ error: publicServerError('google-drive-file', error, 'Could not fetch Drive file.') }, 500);
   }
@@ -7514,29 +7605,33 @@ function buildSizedDriveThumbUrl(rawUrl, sizePx) {
 }
 
 async function streamGoogleDriveFileResponse(accessToken, fileId, variant = 'preview') {
-  if (variant === 'thumb' || variant === 'preview') {
-    const metaRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=thumbnailLink,mimeType&supportsAllDrives=true`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-    if (metaRes.ok) {
-      const meta = await metaRes.json().catch(() => ({}));
-      if (meta?.thumbnailLink) {
-        const sizePx = variant === 'preview' ? 2048 : 800;
-        const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
-        const thumbRes = await fetch(sizedUrl, {
-          headers: { Authorization: `Bearer ${accessToken}` },
+  const metaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=name,thumbnailLink,mimeType&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  const meta = metaRes.ok ? await metaRes.json().catch(() => ({})) : {};
+  if (meta?.mimeType && !isSafeProxyImageMime(meta.mimeType)) {
+    return new Response('Unsupported media type.', { status: 415 });
+  }
+  if ((variant === 'thumb' || variant === 'preview') && meta?.thumbnailLink) {
+    const sizePx = variant === 'preview' ? 2048 : 800;
+    const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
+    if (isSafeDriveThumbUrl(sizedUrl)) {
+      const thumbRes = await fetch(sizedUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        redirect: 'manual',
+      });
+      const thumbMime = normalizeProxyMime(thumbRes.headers.get('Content-Type') || 'image/jpeg');
+      if (thumbRes.ok && isSafeProxyImageMime(thumbMime)) {
+        return new Response(thumbRes.body, {
+          status: 200,
+          headers: {
+            'Content-Type': thumbMime,
+            'Cache-Control': 'private, max-age=86400',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+          },
         });
-        if (thumbRes.ok) {
-          return new Response(thumbRes.body, {
-            status: 200,
-            headers: {
-              'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
-              'Cache-Control': 'private, max-age=86400',
-              'X-Content-Type-Options': 'nosniff',
-            },
-          });
-        }
       }
     }
   }
@@ -7547,14 +7642,20 @@ async function streamGoogleDriveFileResponse(accessToken, fileId, variant = 'pre
   if (!mediaRes.ok) {
     return new Response('Could not read file from Google Drive.', { status: mediaRes.status });
   }
-  return new Response(mediaRes.body, {
-    status: 200,
-    headers: {
-      'Content-Type': mediaRes.headers.get('Content-Type') || 'image/jpeg',
-      'Cache-Control': 'private, max-age=86400',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+  const mediaMime = normalizeProxyMime(mediaRes.headers.get('Content-Type') || meta?.mimeType || '');
+  if (!isSafeProxyImageMime(mediaMime)) {
+    return new Response('Unsupported media type.', { status: 415 });
+  }
+  const headers = {
+    'Content-Type': mediaMime,
+    'Cache-Control': 'private, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  };
+  if (variant === 'full') {
+    headers['Content-Disposition'] = `attachment; filename="${sanitizeDownloadFilename(meta?.name)}"`;
+  }
+  return new Response(mediaRes.body, { status: 200, headers });
 }
 
 async function handleCullImportDrive(request, env) {
@@ -7590,7 +7691,7 @@ async function handleCullImportDrive(request, env) {
       const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
       listUrl.searchParams.set(
         'q',
-        `'${folderId}' in parents and trashed = false and (mimeType contains 'image/')`,
+        `'${folderId}' in parents and trashed = false and (mimeType contains 'image/') and mimeType != 'image/svg+xml'`,
       );
       listUrl.searchParams.set(
         'fields',
@@ -8116,9 +8217,13 @@ async function resolvePublicGalleryDeliveryAccess(request, env, deliveryId, gues
   if (!cleanId) return null;
 
   if (cleanGuest) {
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    if (!isAdmin && !getCookie(request, GUEST_SESSION_COOKIE)) return null;
     const guestDelivery = await getDeliveryByGuestCode(env, cleanGuest);
     if (guestDelivery?.id && String(guestDelivery.id) === cleanId) {
-      return guestDelivery;
+      if (isAdmin || await verifyGuestSessionCookie(request, env, guestDelivery)) {
+        return guestDelivery;
+      }
     }
     return null;
   }
@@ -8209,7 +8314,7 @@ async function handlePublicDriveGalleryGet(request, env) {
       const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
       listUrl.searchParams.set(
         'q',
-        `'${folderId}' in parents and trashed = false and (mimeType contains 'image/')`,
+        `'${folderId}' in parents and trashed = false and (mimeType contains 'image/') and mimeType != 'image/svg+xml'`,
       );
       listUrl.searchParams.set(
         'fields',
@@ -8284,6 +8389,14 @@ async function handlePublicDriveFileGet(request, env) {
     const forceDownload = url.searchParams.get('download') === '1';
     if (!deliveryId || !fileId) return new Response('Invalid request.', { status: 400 });
 
+    const limited = enforceRateLimit(
+      request,
+      variant === 'full' ? 'public-drive-full' : 'public-drive-file',
+      { limit: variant === 'full' ? 30 : 120, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 },
+      false,
+    );
+    if (limited) return limited;
+
     const delivery = await resolvePublicGalleryDeliveryAccess(request, env, deliveryId, guestCode);
     if (!delivery?.id) return new Response('Unauthorized.', { status: 401 });
 
@@ -8305,22 +8418,30 @@ async function handlePublicDriveFileGet(request, env) {
     if (!meta?.id || meta.trashed || !Array.isArray(meta.parents) || !meta.parents.includes(folderId)) {
       return new Response('Forbidden.', { status: 403 });
     }
+    if (!isSafeProxyImageMime(meta.mimeType)) {
+      return new Response('Unsupported media type.', { status: 415 });
+    }
 
     if ((variant === 'thumb' || variant === 'preview') && meta.thumbnailLink) {
       const sizePx = variant === 'preview' ? 2048 : 800;
       const sizedUrl = buildSizedDriveThumbUrl(meta.thumbnailLink, sizePx);
-      const thumbRes = await fetch(sizedUrl, {
-        headers: { Authorization: `Bearer ${session.accessToken}` },
-      });
-      if (thumbRes.ok) {
-        return new Response(thumbRes.body, {
-          status: 200,
-          headers: {
-            'Content-Type': thumbRes.headers.get('Content-Type') || 'image/jpeg',
-            'Cache-Control': 'private, max-age=86400',
-            'X-Content-Type-Options': 'nosniff',
-          },
+      if (isSafeDriveThumbUrl(sizedUrl)) {
+        const thumbRes = await fetch(sizedUrl, {
+          headers: { Authorization: `Bearer ${session.accessToken}` },
+          redirect: 'manual',
         });
+        const thumbMime = normalizeProxyMime(thumbRes.headers.get('Content-Type') || 'image/jpeg');
+        if (thumbRes.ok && isSafeProxyImageMime(thumbMime)) {
+          return new Response(thumbRes.body, {
+            status: 200,
+            headers: {
+              'Content-Type': thumbMime,
+              'Cache-Control': 'private, max-age=86400',
+              'X-Content-Type-Options': 'nosniff',
+              'Content-Security-Policy': "default-src 'none'; sandbox",
+            },
+          });
+        }
       }
     }
 
@@ -8330,14 +8451,18 @@ async function handlePublicDriveFileGet(request, env) {
     );
     if (!mediaRes.ok) return new Response('Could not read photo.', { status: mediaRes.status });
 
+    const mediaMime = normalizeProxyMime(mediaRes.headers.get('Content-Type') || meta.mimeType || '');
+    if (!isSafeProxyImageMime(mediaMime)) {
+      return new Response('Unsupported media type.', { status: 415 });
+    }
     const headers = {
-      'Content-Type': mediaRes.headers.get('Content-Type') || meta.mimeType || 'image/jpeg',
+      'Content-Type': mediaMime,
       'Cache-Control': 'private, max-age=86400',
       'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
     };
-    if (forceDownload) {
-      const safeName = String(meta.name || 'photo.jpg').replace(/["\\\r\n]+/g, '_');
-      headers['Content-Disposition'] = `attachment; filename="${safeName}"`;
+    if (forceDownload || variant === 'full') {
+      headers['Content-Disposition'] = `attachment; filename="${sanitizeDownloadFilename(meta.name)}"`;
     }
     return new Response(mediaRes.body, { status: 200, headers });
   } catch (error) {
