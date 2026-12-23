@@ -258,6 +258,29 @@ export function EditPage() {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [activeTab, setActiveTab] = useState('light'); // 'light' | 'color' | 'effects'
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
+  const [pasteAllConfirm, setPasteAllConfirm] = useState(false);
+  const pasteAllConfirmTimerRef = useRef(null);
+  const [openSections, setOpenSections] = useState(() => {
+    const defaults = { basic: true, wb: true, skin: false, hsl: true, presence: true, geometry: true };
+    try {
+      const raw = localStorage.getItem('ss_edit_sections_v1');
+      if (raw) return { ...defaults, ...JSON.parse(raw) };
+    } catch {
+      // Ignore storage errors
+    }
+    return defaults;
+  });
+  const toggleSection = useCallback((key) => {
+    setOpenSections((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('ss_edit_sections_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [showOriginal, setShowOriginal] = useState(false);
   const [photoFullscreen, setPhotoFullscreen] = useState(false);
   const [wbPickerActive, setWbPickerActive] = useState(false);
@@ -1662,6 +1685,12 @@ export function EditPage() {
     return new Set();
   }, [selectedIds, activePhoto?.id]);
 
+  const pushUndoEntry = useCallback((entry) => {
+    if (!entry?.changes?.length) return;
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), entry]);
+    setRedoStack([]);
+  }, []);
+
   const previewSetting = useCallback((key, value) => {
     const targetId = activePhoto?.id;
     if (!targetId) return;
@@ -1677,24 +1706,37 @@ export function EditPage() {
     if (!targetId) return;
     liveSettingsRef.current = null;
     const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    if (current.settings?.[key] === value) return;
+    const prevClone = cloneEditSettings(current.settings);
     const nextSettings = { ...current.settings, [key]: value };
+    pushUndoEntry({
+      type: 'settings',
+      label: key,
+      changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(nextSettings) }],
+    });
     setPhotos((prev) => prev.map((p) => (
       p.id === targetId ? { ...p, settings: nextSettings } : p
     )));
     scheduleCloudEditSave(targetId, nextSettings);
-  }, [activePhoto, scheduleCloudEditSave]);
+  }, [activePhoto, pushUndoEntry, scheduleCloudEditSave]);
 
-  const updateSettingsBatch = useCallback((patch) => {
+  const updateSettingsBatch = useCallback((patch, label = 'adjustment') => {
     const targetId = activePhoto?.id;
     if (!targetId || !patch) return;
     liveSettingsRef.current = null;
     const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    const prevClone = cloneEditSettings(current.settings);
     const nextSettings = { ...current.settings, ...patch };
+    pushUndoEntry({
+      type: 'settings',
+      label,
+      changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(nextSettings) }],
+    });
     setPhotos((prev) => prev.map((p) => (
       p.id === targetId ? { ...p, settings: nextSettings } : p
     )));
     scheduleCloudEditSave(targetId, nextSettings);
-  }, [activePhoto, scheduleCloudEditSave]);
+  }, [activePhoto, pushUndoEntry, scheduleCloudEditSave]);
 
   const handleAutoWb = useCallback(() => {
     const img = activeImageRef.current;
@@ -1745,10 +1787,16 @@ export function EditPage() {
     }
     const matched = computeSkinMatchSettings(skinRef.stats, targetStats, activePhoto.settings, mode);
     const targetId = activePhoto.id;
+    const prevClone = cloneEditSettings(activePhoto.settings);
+    pushUndoEntry({
+      type: 'settings',
+      label: 'Skin Match',
+      changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(matched) }],
+    });
     setPhotos((prev) => prev.map((p) => (p.id === targetId ? { ...p, settings: matched } : p)));
     scheduleCloudEditSave(targetId, matched);
     showToast(mode === 'hybrid' ? 'Matched Skin + Ambient (Hybrid)' : 'Matched Skin Only (Orange/Red HSL)');
-  }, [activePhoto, skinRef, scheduleCloudEditSave, showToast]);
+  }, [activePhoto, skinRef, pushUndoEntry, scheduleCloudEditSave, showToast]);
 
   const previewHslSetting = useCallback((channelKey, prop, value) => {
     const targetId = activePhoto?.id;
@@ -1774,6 +1822,8 @@ export function EditPage() {
     if (!targetId) return;
     liveSettingsRef.current = null;
     const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    if (current.settings?.hsl?.[channelKey]?.[prop] === value) return;
+    const prevClone = cloneEditSettings(current.settings);
     const nextSettings = {
       ...current.settings,
       hsl: {
@@ -1784,17 +1834,16 @@ export function EditPage() {
         },
       },
     };
+    pushUndoEntry({
+      type: 'settings',
+      label: `${channelKey} HSL`,
+      changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(nextSettings) }],
+    });
     setPhotos((prev) => prev.map((p) => (
       p.id === targetId ? { ...p, settings: nextSettings } : p
     )));
     scheduleCloudEditSave(targetId, nextSettings);
-  }, [activePhoto, scheduleCloudEditSave]);
-
-  const pushUndoEntry = useCallback((entry) => {
-    if (!entry?.changes?.length) return;
-    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), entry]);
-    setRedoStack([]);
-  }, []);
+  }, [activePhoto, pushUndoEntry, scheduleCloudEditSave]);
 
   const applyFlag = useCallback((flag, explicitIds = null) => {
     const targets = explicitIds ? new Set(explicitIds) : getTargetIds();
@@ -1889,6 +1938,30 @@ export function EditPage() {
         else persistBatchPhotosCloud(ids, { rating: val });
       }
       showToast(isUndo ? 'Undid star rating' : 'Redid star rating');
+    } else if (entry.type === 'settings') {
+      liveSettingsRef.current = null;
+      setPhotos((prev) => prev.map((p) => {
+        const c = byId.get(p.id);
+        if (!c) return p;
+        return { ...p, settings: cloneEditSettings(isUndo ? c.prev : c.next) };
+      }));
+      if (entry.changes.length === 1) {
+        const c = entry.changes[0];
+        persistSinglePhotoCloud(c.id, { editSettings: isUndo ? c.prev : c.next });
+      } else {
+        const CONCURRENCY = 6;
+        (async () => {
+          for (let i = 0; i < entry.changes.length; i += CONCURRENCY) {
+            await Promise.allSettled(
+              entry.changes.slice(i, i + CONCURRENCY).map((c) => (
+                persistSinglePhotoCloud(c.id, { editSettings: isUndo ? c.prev : c.next })
+              )),
+            );
+          }
+        })();
+      }
+      const lbl = entry.label ? ` ${entry.label}` : ' edit';
+      showToast(isUndo ? `Undid${lbl}` : `Redid${lbl}`);
     }
   }, [persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
@@ -1912,6 +1985,13 @@ export function EditPage() {
     const targets = getTargetIds();
     if (!targets.size) return;
     const resetSettings = createDefaultEditSettings();
+    const changes = [];
+    for (const p of photosRef.current) {
+      if (targets.has(p.id)) {
+        changes.push({ id: p.id, prev: cloneEditSettings(p.settings), next: cloneEditSettings(resetSettings) });
+      }
+    }
+    if (changes.length) pushUndoEntry({ type: 'settings', label: 'Reset', changes });
     setPhotos((prev) => prev.map((p) => (
       targets.has(p.id) ? { ...p, settings: createDefaultEditSettings() } : p
     )));
@@ -1921,7 +2001,7 @@ export function EditPage() {
       persistBatchPhotosCloud(targets, { editSettings: resetSettings });
     }
     showToast(targets.size > 1 ? `Reset ${targets.size} photos` : 'Reset photo adjustments');
-  }, [getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+  }, [getTargetIds, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const handleCopySettings = useCallback(() => {
     if (!activePhoto) return;
@@ -1947,6 +2027,13 @@ export function EditPage() {
     if (!copiedSettings) return;
     const targets = getTargetIds();
     if (!targets.size) return;
+    const changes = [];
+    for (const p of photosRef.current) {
+      if (targets.has(p.id)) {
+        changes.push({ id: p.id, prev: cloneEditSettings(p.settings), next: cloneEditSettings(copiedSettings) });
+      }
+    }
+    if (changes.length) pushUndoEntry({ type: 'settings', label: 'Paste', changes });
     setPhotos((prev) => prev.map((p) => (
       targets.has(p.id) ? { ...p, settings: cloneEditSettings(copiedSettings) } : p
     )));
@@ -1956,7 +2043,7 @@ export function EditPage() {
       persistBatchPhotosCloud(targets, { editSettings: copiedSettings });
     }
     showToast(targets.size > 1 ? `Pasted settings to ${targets.size} selected photos` : 'Pasted settings');
-  }, [copiedSettings, getTargetIds, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
+  }, [copiedSettings, getTargetIds, pushUndoEntry, persistSinglePhotoCloud, persistBatchPhotosCloud, showToast]);
 
   const handleSmartPasteSettings = useCallback(async () => {
     if (!copiedSettings || smartPasting) return;
@@ -1964,6 +2051,13 @@ export function EditPage() {
     if (!targets.size) return;
 
     if (!copiedSkinLuma) {
+      const changes = [];
+      for (const p of photosRef.current) {
+        if (targets.has(p.id)) {
+          changes.push({ id: p.id, prev: cloneEditSettings(p.settings), next: cloneEditSettings(copiedSettings) });
+        }
+      }
+      if (changes.length) pushUndoEntry({ type: 'settings', label: 'Smart Paste', changes });
       setPhotos((prev) => prev.map((p) => (
         targets.has(p.id) ? { ...p, settings: cloneEditSettings(copiedSettings) } : p
       )));
@@ -2007,6 +2101,14 @@ export function EditPage() {
         }
       }
 
+      const changes = [];
+      for (const p of photosRef.current) {
+        const res = resultsById.get(p.id);
+        if (res) {
+          changes.push({ id: p.id, prev: cloneEditSettings(p.settings), next: cloneEditSettings(res.settings) });
+        }
+      }
+      if (changes.length) pushUndoEntry({ type: 'settings', label: 'Smart Paste', changes });
       setPhotos((prev) => prev.map((p) => {
         const res = resultsById.get(p.id);
         return res ? { ...p, settings: res.settings } : p;
@@ -2051,11 +2153,29 @@ export function EditPage() {
 
   const handlePasteAll = useCallback(() => {
     if (!copiedSettings || !photos.length) return;
+    if (photos.length > 20 && !pasteAllConfirm) {
+      setPasteAllConfirm(true);
+      if (pasteAllConfirmTimerRef.current) clearTimeout(pasteAllConfirmTimerRef.current);
+      pasteAllConfirmTimerRef.current = setTimeout(() => setPasteAllConfirm(false), 4000);
+      showToast(`Tap Paste All again to apply to all ${photos.length} photos`);
+      return;
+    }
+    setPasteAllConfirm(false);
+    if (pasteAllConfirmTimerRef.current) {
+      clearTimeout(pasteAllConfirmTimerRef.current);
+      pasteAllConfirmTimerRef.current = null;
+    }
+    const changes = photosRef.current.map((p) => ({
+      id: p.id,
+      prev: cloneEditSettings(p.settings),
+      next: cloneEditSettings(copiedSettings),
+    }));
+    if (changes.length) pushUndoEntry({ type: 'settings', label: 'Paste All', changes });
     const allIds = photos.map((p) => p.id);
     setPhotos((prev) => prev.map((p) => ({ ...p, settings: cloneEditSettings(copiedSettings) })));
     persistBatchPhotosCloud(allIds, { editSettings: copiedSettings });
-    showToast(`Applied settings to all ${photos.length} photos`);
-  }, [copiedSettings, photos, persistBatchPhotosCloud, showToast]);
+    showToast(`Applied settings to all ${photos.length} photos (Ctrl+Z to undo)`);
+  }, [copiedSettings, photos, pasteAllConfirm, pushUndoEntry, persistBatchPhotosCloud, showToast]);
 
   const stepPhoto = useCallback((delta) => {
     if (!visiblePhotos.length) return;
@@ -3925,8 +4045,8 @@ export function EditPage() {
                   className="edit-chip edit-chip-icon"
                   disabled={!undoStack.length}
                   onClick={handleUndo}
-                  title="Undo Cull (Ctrl+Z)"
-                  aria-label="Undo Cull"
+                  title="Undo (Ctrl+Z)"
+                  aria-label="Undo"
                 >
                   ↶
                 </button>
@@ -3935,8 +4055,8 @@ export function EditPage() {
                   className="edit-chip edit-chip-icon"
                   disabled={!redoStack.length}
                   onClick={handleRedo}
-                  title="Redo Cull (Ctrl+Y)"
-                  aria-label="Redo Cull"
+                  title="Redo (Ctrl+Y)"
+                  aria-label="Redo"
                 >
                   ↷
                 </button>
@@ -4321,11 +4441,12 @@ export function EditPage() {
                 {photos.length > 1 ? (
                   <button
                     type="button"
-                    className="edit-btn edit-btn-ghost"
+                    className={`edit-btn edit-btn-ghost ${pasteAllConfirm ? 'is-confirm-warn' : ''}`}
                     disabled={!copiedSettings}
                     onClick={handlePasteAll}
+                    title="Apply copied settings to ALL photos in this session"
                   >
-                    Paste All
+                    {pasteAllConfirm ? `Confirm (${photos.length})?` : 'Paste All'}
                   </button>
                 ) : null}
                 <button
@@ -4348,9 +4469,26 @@ export function EditPage() {
 
               <div className="edit-tabs" role="tablist">
                 {[
-                  { id: 'light', label: 'Light' },
-                  { id: 'color', label: 'Color & HSL' },
-                  { id: 'effects', label: 'Effects' },
+                  {
+                    id: 'light',
+                    label: 'Light',
+                    dirty: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001)
+                      || (Array.isArray(activeSettings.toneCurve) && activeSettings.toneCurve.length > 2),
+                  },
+                  {
+                    id: 'color',
+                    label: 'Color & HSL',
+                    dirty: ['temp', 'tint', 'vibrance', 'saturation'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001)
+                      || HSL_CHANNELS.some((ch) => {
+                        const c = activeSettings.hsl?.[ch.key];
+                        return c && (Math.abs(c.h || 0) > 0.0001 || Math.abs(c.s || 0) > 0.0001 || Math.abs(c.l || 0) > 0.0001);
+                      }),
+                  },
+                  {
+                    id: 'effects',
+                    label: 'Effects',
+                    dirty: ['texture', 'clarity', 'dehaze', 'straighten'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001),
+                  },
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -4361,6 +4499,7 @@ export function EditPage() {
                     onClick={() => setActiveTab(t.id)}
                   >
                     {t.label}
+                    {t.dirty ? <span className="edit-tab-dot" aria-hidden="true" /> : null}
                   </button>
                 ))}
               </div>
@@ -4368,47 +4507,66 @@ export function EditPage() {
               <div className="edit-sliders-scroll">
                 {activeTab === 'light' ? (
                   <div className="edit-slider-group">
-                    <LrSlider
-                      label="Exposure"
-                      value={activeSettings.exposure}
-                      min={-4}
-                      max={4}
-                      step={0.05}
-                      tapStep={0.1}
-                      formatValue={(v) => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))}
-                      onInput={(v) => previewSetting('exposure', v)}
-                      onCommit={(v) => updateSetting('exposure', v)}
-                    />
-                    <LrSlider
-                      label="Contrast"
-                      value={activeSettings.contrast}
-                      onInput={(v) => previewSetting('contrast', v)}
-                      onCommit={(v) => updateSetting('contrast', v)}
-                    />
-                    <LrSlider
-                      label="Highlights"
-                      value={activeSettings.highlights}
-                      onInput={(v) => previewSetting('highlights', v)}
-                      onCommit={(v) => updateSetting('highlights', v)}
-                    />
-                    <LrSlider
-                      label="Shadows"
-                      value={activeSettings.shadows}
-                      onInput={(v) => previewSetting('shadows', v)}
-                      onCommit={(v) => updateSetting('shadows', v)}
-                    />
-                    <LrSlider
-                      label="Whites"
-                      value={activeSettings.whites}
-                      onInput={(v) => previewSetting('whites', v)}
-                      onCommit={(v) => updateSetting('whites', v)}
-                    />
-                    <LrSlider
-                      label="Blacks"
-                      value={activeSettings.blacks}
-                      onInput={(v) => previewSetting('blacks', v)}
-                      onCommit={(v) => updateSetting('blacks', v)}
-                    />
+                    <div className="edit-sec-head">
+                      <button type="button" className="edit-sec-toggle" onClick={() => toggleSection('basic')} aria-expanded={openSections.basic}>
+                        <span>{openSections.basic ? '▾' : '▸'} BASIC</span>
+                      </button>
+                      {['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001) ? (
+                        <button
+                          type="button"
+                          className="edit-sec-reset"
+                          onClick={() => updateSettingsBatch({ exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0 }, 'Basic reset')}
+                          title="Reset Basic Light sliders"
+                        >
+                          ⟲
+                        </button>
+                      ) : null}
+                    </div>
+                    {openSections.basic ? (
+                      <>
+                        <LrSlider
+                          label="Exposure"
+                          value={activeSettings.exposure}
+                          min={-4}
+                          max={4}
+                          step={0.05}
+                          tapStep={0.1}
+                          formatValue={(v) => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))}
+                          onInput={(v) => previewSetting('exposure', v)}
+                          onCommit={(v) => updateSetting('exposure', v)}
+                        />
+                        <LrSlider
+                          label="Contrast"
+                          value={activeSettings.contrast}
+                          onInput={(v) => previewSetting('contrast', v)}
+                          onCommit={(v) => updateSetting('contrast', v)}
+                        />
+                        <LrSlider
+                          label="Highlights"
+                          value={activeSettings.highlights}
+                          onInput={(v) => previewSetting('highlights', v)}
+                          onCommit={(v) => updateSetting('highlights', v)}
+                        />
+                        <LrSlider
+                          label="Shadows"
+                          value={activeSettings.shadows}
+                          onInput={(v) => previewSetting('shadows', v)}
+                          onCommit={(v) => updateSetting('shadows', v)}
+                        />
+                        <LrSlider
+                          label="Whites"
+                          value={activeSettings.whites}
+                          onInput={(v) => previewSetting('whites', v)}
+                          onCommit={(v) => updateSetting('whites', v)}
+                        />
+                        <LrSlider
+                          label="Blacks"
+                          value={activeSettings.blacks}
+                          onInput={(v) => previewSetting('blacks', v)}
+                          onCommit={(v) => updateSetting('blacks', v)}
+                        />
+                      </>
+                    ) : null}
                     <ToneCurveEditor
                       points={activeSettings.toneCurve}
                       onInput={(pts) => previewSetting('toneCurve', pts)}
@@ -4594,24 +4752,43 @@ export function EditPage() {
 
                 {activeTab === 'effects' ? (
                   <div className="edit-slider-group">
-                    <LrSlider
-                      label="Texture"
-                      value={activeSettings.texture}
-                      onInput={(v) => previewSetting('texture', v)}
-                      onCommit={(v) => updateSetting('texture', v)}
-                    />
-                    <LrSlider
-                      label="Clarity"
-                      value={activeSettings.clarity}
-                      onInput={(v) => previewSetting('clarity', v)}
-                      onCommit={(v) => updateSetting('clarity', v)}
-                    />
-                    <LrSlider
-                      label="Dehaze"
-                      value={activeSettings.dehaze}
-                      onInput={(v) => previewSetting('dehaze', v)}
-                      onCommit={(v) => updateSetting('dehaze', v)}
-                    />
+                    <div className="edit-sec-head">
+                      <button type="button" className="edit-sec-toggle" onClick={() => toggleSection('presence')} aria-expanded={openSections.presence}>
+                        <span>{openSections.presence ? '▾' : '▸'} PRESENCE</span>
+                      </button>
+                      {['texture', 'clarity', 'dehaze'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001) ? (
+                        <button
+                          type="button"
+                          className="edit-sec-reset"
+                          onClick={() => updateSettingsBatch({ texture: 0, clarity: 0, dehaze: 0 }, 'Presence reset')}
+                          title="Reset Presence sliders"
+                        >
+                          ⟲
+                        </button>
+                      ) : null}
+                    </div>
+                    {openSections.presence ? (
+                      <>
+                        <LrSlider
+                          label="Texture"
+                          value={activeSettings.texture}
+                          onInput={(v) => previewSetting('texture', v)}
+                          onCommit={(v) => updateSetting('texture', v)}
+                        />
+                        <LrSlider
+                          label="Clarity"
+                          value={activeSettings.clarity}
+                          onInput={(v) => previewSetting('clarity', v)}
+                          onCommit={(v) => updateSetting('clarity', v)}
+                        />
+                        <LrSlider
+                          label="Dehaze"
+                          value={activeSettings.dehaze}
+                          onInput={(v) => previewSetting('dehaze', v)}
+                          onCommit={(v) => updateSetting('dehaze', v)}
+                        />
+                      </>
+                    ) : null}
                     <div className="edit-wb-box edit-skin-box">
                       <div className="edit-wb-row">
                         <span className="edit-wb-label">Straighten</span>
