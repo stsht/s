@@ -875,15 +875,11 @@ async function verifyGalleryPassword(delivery, password) {
   if (!attempt) return false;
   const hash = String(delivery?.password_hash || '').trim();
   const salt = String(delivery?.password_salt || '').trim();
-  if (hash && salt) {
-    const parsed = parseGalleryHash(hash);
-    if (!Number.isFinite(parsed.iterations) || parsed.iterations < 10000 || parsed.iterations > 500000) return false;
-    const digest = await deriveGalleryPasswordDigest(attempt, salt, parsed.iterations);
-    return safeEqual(digest, parsed.digest);
-  }
-  const stored = String(delivery?.password || '').trim();
-  if (!stored || stored === '[protected]') return false;
-  return safeEqual(stored, attempt);
+  if (!hash || !salt) return false;
+  const parsed = parseGalleryHash(hash);
+  if (!Number.isFinite(parsed.iterations) || parsed.iterations < 10000 || parsed.iterations > 500000) return false;
+  const digest = await deriveGalleryPasswordDigest(attempt, salt, parsed.iterations);
+  return safeEqual(digest, parsed.digest);
 }
 
 function cleanSlug(value) {
@@ -9088,7 +9084,7 @@ async function handleCullSessionsGet(request, env) {
 
     const invoicesPromise = supabaseFetch(
       env,
-      '/rest/v1/invoices?select=id,client_id,client_name,client_title,client_contact,event_date,event_key,invoice_type,invoice_data,updated_at&order=updated_at.desc&limit=120'
+      '/rest/v1/invoices?select=id,client_id,client_name,client_title,client_contact,event_date,event_key,invoice_data,updated_at&order=updated_at.desc&limit=120'
     ).catch(() => []);
 
     const [{ items, upgradeMigrationMissing, linkMigrationMissing }, deliveries, invoices] = await Promise.all([
