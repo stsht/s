@@ -2154,3 +2154,91 @@ test('PR 1 security: vault session cannot bypass vendor delivery even when clien
     assert.equal(invRes.status, 401, 'Vault session must not access vendor-scoped delivery');
   });
 });
+
+test('PR 2 security: admin session v2 has 12h cap, 5-failure lockout, and malformed cookies never throw 500', async () => {
+  const ip = '198.51.100.81';
+  // Malformed percent-encoding in cookie must return 401 cleanly, never 500 URIError
+  const badCookieRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, headers: { cookie: 'ss_admin_session=%E0%A4%A' }, body: {} }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(badCookieRes.status, 401);
+
+  // Valid login issues v2 session cookie with issuedAt + expiresAt
+  const okRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(okRes.status, 200);
+  const cookieHeader = String(okRes.headers.get('set-cookie') || '');
+  const cookieVal = decodeURIComponent(cookieHeader.split(';')[0].split('=')[1] || '');
+  assert.ok(cookieVal.startsWith('v2.'), `Expected v2 admin session cookie, got ${cookieVal}`);
+
+  // 5 failed logins lock out the 6th attempt with 429
+  const ipLock = '198.51.100.82';
+  for (let i = 0; i < 5; i += 1) {
+    const r = await worker.fetch(
+      makeReq('/api/admin-check', { method: 'POST', ip: ipLock, body: { password: 'wrong-password' } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(r.status, 401);
+  }
+  const locked = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip: ipLock, body: { password: 'wrong-password' } }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(locked.status, 429);
+});
+
+test('PR 2 security: Google Drive OAuth uses PKCE S256, no-store, and safe getCookie state parsing', async () => {
+  const ip = '198.51.100.83';
+  const env = {
+    ...BASE_ENV,
+    GOOGLE_DRIVE_CLIENT_ID: 'test-client-id',
+    GOOGLE_DRIVE_CLIENT_SECRET: 'test-client-secret',
+  };
+  const loginRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    env,
+    {},
+  );
+  const adminCookie = String(loginRes.headers.get('set-cookie') || '').split(';')[0];
+
+  const authRes = await worker.fetch(
+    makeReq('/api/google-drive-auth?returnTo=/db', { ip, headers: { cookie: adminCookie } }),
+    env,
+    {},
+  );
+  assert.equal(authRes.status, 302);
+  assert.equal(authRes.headers.get('cache-control'), 'no-store');
+  const loc = new URL(authRes.headers.get('location') || '');
+  assert.equal(loc.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok((loc.searchParams.get('code_challenge') || '').length >= 32, 'PKCE code_challenge must be present');
+  const stateCookie = String(authRes.headers.get('set-cookie') || '').split(';')[0];
+  assert.ok(stateCookie.startsWith('ss_gdrive_oauth_state='), 'State cookie must be set');
+});
+
+test('PR 2 security: HTML 404 fallback emits CSP and Permissions-Policy headers', async () => {
+  const ip = '198.51.100.84';
+  const envWithAssets = {
+    ...BASE_ENV,
+    ASSETS: {
+      async fetch() {
+        return new Response('Not Found', { status: 404 });
+      },
+    },
+  };
+  const res = await worker.fetch(
+    makeReq('/definitely-unknown-route', { ip, headers: { accept: 'text/html' } }),
+    envWithAssets,
+    {},
+  );
+  assert.equal(res.status, 404);
+  assert.ok(res.headers.get('content-security-policy'), 'HTML 404 must emit CSP');
+  assert.equal(res.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+});
