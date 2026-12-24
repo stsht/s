@@ -2242,3 +2242,37 @@ test('PR 2 security: HTML 404 fallback emits CSP and Permissions-Policy headers'
   assert.equal(res.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
 });
+
+test('PR 3 security: verifyGalleryPassword rejects plaintext-only legacy rows when hash/salt are missing', async () => {
+  const ip = '198.51.100.85';
+  const plaintextOnlyDelivery = {
+    id: 'del-legacy-plain',
+    title: 'Ms.',
+    client_name: 'Legacy User',
+    short_code: 'legcode12345',
+    password_hash: '',
+    password_salt: '',
+    password: 'legacy-plain-password',
+  };
+
+  await withMockFetch(async (url) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/deliveries?')) {
+      return new Response(JSON.stringify([plaintextOnlyDelivery]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/rest/v1/delivery_access_logs?')) {
+      return new Response(JSON.stringify([]), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }, async () => {
+    const res = await worker.fetch(
+      makeReq('/api/unlock', { method: 'POST', ip, body: { slug: plaintextOnlyDelivery.short_code, password: 'legacy-plain-password' } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(res.status, 401, 'Plaintext fallback must be completely removed');
+  });
+});
