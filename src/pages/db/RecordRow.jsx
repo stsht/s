@@ -1281,6 +1281,7 @@ export function RecordRow({
   row,
   tone,
   eventLinkHref,
+  addLinkHref = '',
   buildSessionLinkHref,
   eventInvoiceHref,
   eventVendorInvoiceHref,
@@ -1499,6 +1500,21 @@ export function RecordRow({
                   </button>
                   {menuOpen ? (
                     <div className="record-row-overflow-menu" role="menu">
+                      {addLinkHref ? (
+                        <a
+                          role="menuitem"
+                          className="client-overflow-item"
+                          href={addLinkHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setMenuOpen(false);
+                          }}
+                        >
+                          + Add Link to Event
+                        </a>
+                      ) : null}
                       <button
                         type="button"
                         role="menuitem"
@@ -1698,16 +1714,40 @@ export function RecordRow({
                   </div>
                 );
               })}
-              {sharedDeliveries.map((shared, idx) => (
-                <div className="record-row-session-item is-shared" key={shared.id || `shared-${idx}`}>
-                  <div className="record-row-session-meta"><strong>Shared Gallery</strong><span>All Sessions</span></div>
-                  <div className="record-row-session-actions">
-                    <button type="button" className={actionClass(shared.delivery_done === true ? ' is-complete' : ' is-created')} onClick={(event) => { event.stopPropagation(); onViewLinks?.(shared); }}>
-                      <span className="record-row-status-dot" aria-hidden="true" /><span>{shared.delivery_done === true ? 'Delivered' : 'Processing'}</span>
-                    </button>
+              {sharedDeliveries.map((shared, idx) => {
+                const folderLabel = String(shared.folder_name || '').trim() || 'Shared Gallery';
+                const subLabel = bookingSessions.length > 0
+                  ? 'All Sessions'
+                  : (compactEventDateLabel(shared.event_date || '') || shared.short_code || 'Gallery');
+                return (
+                  <div className="record-row-session-item is-shared" key={shared.id || `shared-${idx}`}>
+                    <div className="record-row-session-meta">
+                      <strong>{folderLabel}</strong>
+                      <span>{subLabel}</span>
+                    </div>
+                    <div className="record-row-session-actions">
+                      <button type="button" className={actionClass(shared.delivery_done === true ? ' is-complete' : ' is-created')} onClick={(event) => { event.stopPropagation(); onViewLinks?.(shared); }}>
+                        <span className="record-row-status-dot" aria-hidden="true" /><span>{shared.delivery_done === true ? 'Delivered' : 'Processing'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {addLinkHref ? (
+                <div className="record-row-session-item is-shared">
+                  <div className="record-row-session-meta">
+                    <a
+                      className="record-row-session-add"
+                      href={addLinkHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      + Add Link to Event
+                    </a>
                   </div>
                 </div>
-              ))}
+              ) : null}
             </div>
           ) : null}
 
