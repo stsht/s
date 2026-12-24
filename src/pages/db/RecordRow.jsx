@@ -1719,6 +1719,10 @@ export function RecordRow({
                 const subLabel = bookingSessions.length > 0
                   ? 'All Sessions'
                   : (compactEventDateLabel(shared.event_date || '') || shared.short_code || 'Gallery');
+                const sharedCull = findSessionCull ? findSessionCull('', shared.id) : null;
+                const sharedCullHref = buildSessionCullHref
+                  ? buildSessionCullHref('', '', shared.event_date || '', shared.id)
+                  : eventCullHref;
                 return (
                   <div className="record-row-session-item is-shared" key={shared.id || `shared-${idx}`}>
                     <div className="record-row-session-meta">
@@ -1726,6 +1730,26 @@ export function RecordRow({
                       <span>{subLabel}</span>
                     </div>
                     <div className="record-row-session-actions">
+                      <a
+                        className={actionClass(
+                          sharedCull
+                            ? (sharedCull.total > 0 && sharedCull.unflagged === 0 ? ' is-complete' : ' is-created')
+                            : ''
+                        )}
+                        href={sharedCullHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={
+                          sharedCull
+                            ? `Open Edits for ${folderLabel} (${sharedCull.picked}/${sharedCull.total} picked)`
+                            : `Start Edits for ${folderLabel} in /edit`
+                        }
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <span className="record-row-status-dot" aria-hidden="true" />
+                        <span>{sharedCull ? 'Edits' : 'Start Edits'}</span>
+                        {sharedCull && sharedCull.total > 0 ? <span className="record-row-count">{sharedCull.picked}/{sharedCull.total}</span> : null}
+                      </a>
                       <button type="button" className={actionClass(shared.delivery_done === true ? ' is-complete' : ' is-created')} onClick={(event) => { event.stopPropagation(); onViewLinks?.(shared); }}>
                         <span className="record-row-status-dot" aria-hidden="true" /><span>{shared.delivery_done === true ? 'Delivered' : 'Processing'}</span>
                       </button>

@@ -146,13 +146,17 @@ export function ClientEventRow({
     }
     if (rowEventKey) {
       const byEvent = list.find(
-        (s) => String(s?.event_key || '') === rowEventKey && String(s?.booking_session_id || '') === targetSessionId
+        (s) => String(s?.event_key || '') === rowEventKey
+          && String(s?.booking_session_id || '') === targetSessionId
+          && (!targetDeliveryId || !s?.delivery_id || String(s.delivery_id) === targetDeliveryId)
       );
       if (byEvent) return byEvent;
     }
     if (!targetSessionId && targetInvoiceId) {
       const byInvoice = list.find(
-        (s) => String(s?.invoice_id || '') === targetInvoiceId && !String(s?.booking_session_id || '')
+        (s) => String(s?.invoice_id || '') === targetInvoiceId
+          && !String(s?.booking_session_id || '')
+          && (!targetDeliveryId || !s?.delivery_id || String(s.delivery_id) === targetDeliveryId)
       );
       if (byInvoice) return byInvoice;
     }
@@ -163,7 +167,10 @@ export function ClientEventRow({
     if (existing?.id) {
       return createRecordUrl('/edit/', { session: existing.id });
     }
-    const baseName = String(row.delivery?.folder_name || row.name || name || 'Untitled Event').trim();
+    const matchedDelivery = deliveryId && Array.isArray(row.deliveries)
+      ? row.deliveries.find((d) => String(d?.id || '') === String(deliveryId))
+      : null;
+    const baseName = String(matchedDelivery?.folder_name || row.delivery?.folder_name || row.name || name || 'Untitled Event').trim();
     const fullTitle = sessionLabel ? `${baseName} · ${sessionLabel}` : baseName;
     return createRecordUrl('/edit/', {
       eventKey: rowEventKey || undefined,
