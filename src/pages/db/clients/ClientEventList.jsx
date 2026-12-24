@@ -54,16 +54,16 @@ export function ClientEventList({
             </button>
           </div>
           <div className="create-event-choices">
-            <a className="ghost-button compact" href={newEventLinkHref} target="_blank" rel="noopener noreferrer">
+            <a className="ghost-button compact" href={newEventLinkHref} target="_blank" rel="noopener noreferrer" onClick={onCloseCreate}>
               Create Client Links
             </a>
-            <a className="ghost-button compact" href={newEventInvoiceHref} target="_blank" rel="noopener noreferrer">
+            <a className="ghost-button compact" href={newEventInvoiceHref} target="_blank" rel="noopener noreferrer" onClick={onCloseCreate}>
               Create Client Invoice
             </a>
-            <a className="ghost-button compact" href={newEventVendorLinkHref} target="_blank" rel="noopener noreferrer">
+            <a className="ghost-button compact" href={newEventVendorLinkHref} target="_blank" rel="noopener noreferrer" onClick={onCloseCreate}>
               Create Vendor Links
             </a>
-            <a className="ghost-button compact" href={newEventVendorInvoiceHref} target="_blank" rel="noopener noreferrer">
+            <a className="ghost-button compact" href={newEventVendorInvoiceHref} target="_blank" rel="noopener noreferrer" onClick={onCloseCreate}>
               Create Vendor Invoice
             </a>
           </div>

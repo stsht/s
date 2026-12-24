@@ -186,6 +186,7 @@ export function ClientEventRow({
       row={row}
       tone={eventDateTone(row.eventDate, todayIso)}
       eventLinkHref={eventLinkHref}
+      addLinkHref={buildSessionLinkHref('', row.eventDate)}
       buildSessionLinkHref={buildSessionLinkHref}
       eventInvoiceHref={eventInvoiceHref}
       eventVendorInvoiceHref={eventVendorInvoiceHref}
