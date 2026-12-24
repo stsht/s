@@ -2276,3 +2276,133 @@ test('PR 3 security: verifyGalleryPassword rejects plaintext-only legacy rows wh
     assert.equal(res.status, 401, 'Plaintext fallback must be completely removed');
   });
 });
+
+test('Error sanitization: payment-proof-submit returns 400 for validation errors and 500 sanitized for internal errors', async () => {
+  const ip = '198.51.100.86';
+
+  // 1. Validation error (empty images) -> 400 with safe validation message
+  const valRes = await worker.fetch(
+    makeReq('/api/payment-proof-submit', {
+      method: 'POST',
+      ip,
+      body: { slug: 'abc123def456', images: [] },
+    }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(valRes.status, 400);
+  const valData = await valRes.json();
+  assert.equal(valData.error, 'Please upload at least one payment proof.');
+
+  // 2. Internal error (missing Supabase env vars) -> 500 sanitized, never leaks internal message
+  const loginRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip: '198.51.100.87', body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(loginRes.status, 200);
+  const adminCookie = String(loginRes.headers.get('set-cookie') || '').split(';')[0];
+  const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const brokenEnv = { ...BASE_ENV, SUPABASE_URL: '', SUPABASE_SECRET_KEY: '' };
+  const errRes = await worker.fetch(
+    makeReq('/api/payment-proof-submit', {
+      method: 'POST',
+      ip: '198.51.100.87',
+      headers: { cookie: adminCookie },
+      body: { slug: 'abc123def456', images: [validPng] },
+    }),
+    brokenEnv,
+    {},
+  );
+  assert.equal(errRes.status, 500);
+  const errData = await errRes.json();
+  assert.equal(errData.error, 'Could not upload payment proof.');
+  assert.equal(/supabase|env|migration/i.test(JSON.stringify(errData)), false);
+});
+
+test('Error sanitization: global API catch omits Postgres/PostgREST error.code and unknown /api/* returns JSON 404', async () => {
+  const ip = '198.51.100.88';
+
+  // 1. Global API catch must not leak Postgres error.code or raw message
+  await withMockFetch(async () => {
+    return new Response(
+      JSON.stringify({ code: '42P01', message: 'relation "deliveries" does not exist', hint: 'internal-hint' }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } },
+    );
+  }, async () => {
+    const res = await worker.fetch(
+      makeReq('/api/unlock', { method: 'POST', ip, body: { slug: 'abc123def456', password: 'pw' } }),
+      BASE_ENV,
+      {},
+    );
+    assert.equal(res.status, 500);
+    const data = await res.json();
+    assert.equal(data.error, 'Server error. Please try again later.');
+    assert.equal('code' in data, false, 'Global API catch must not expose database error.code');
+    assert.equal(/42P01|deliveries|internal-hint|API configuration/i.test(JSON.stringify(data)), false);
+  });
+
+  // 2. Unknown /api/* returns JSON 404 even when Accept: text/html is sent
+  const notFoundRes = await worker.fetch(
+    makeReq('/api/does-not-exist-xyz', { ip, headers: { accept: 'text/html,application/json' } }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(notFoundRes.status, 404);
+  assert.match(String(notFoundRes.headers.get('content-type') || ''), /application\/json/i);
+  const notFoundData = await notFoundRes.json();
+  assert.equal(notFoundData.error, 'Not found.');
+});
+
+test('Error sanitization: admin print/cull catch blocks never leak raw error.message and assetOrFallback errors return 500 HTML', async () => {
+  const ip = '198.51.100.89';
+  const loginRes = await worker.fetch(
+    makeReq('/api/admin-check', { method: 'POST', ip, body: { password: BASE_ENV.ADMIN_PASSWORD } }),
+    BASE_ENV,
+    {},
+  );
+  assert.equal(loginRes.status, 200);
+  const adminCookie = String(loginRes.headers.get('set-cookie') || '').split(';')[0];
+  const leakSentinel = 'SENSITIVE_INTERNAL_DB_DETAIL_99123';
+
+  await withMockFetch(async () => {
+    throw new Error(leakSentinel);
+  }, async () => {
+    const checks = [
+      { path: '/api/print-photos?deliveryId=del-1', expected: 'Could not load print photos.' },
+      { path: '/api/cull-sessions', expected: 'Could not load culling sessions.' },
+      { path: '/api/cull-photos?sessionId=sess-1', expected: 'Could not load culling photos.' },
+    ];
+    for (const check of checks) {
+      const res = await worker.fetch(
+        makeReq(check.path, { ip, headers: { cookie: adminCookie } }),
+        BASE_ENV,
+        {},
+      );
+      assert.equal(res.status, 500, `Expected 500 on ${check.path}`);
+      const data = await res.json();
+      assert.equal(data.error, check.expected);
+      assert.equal(JSON.stringify(data).includes(leakSentinel), false, `${check.path} must not leak raw error.message`);
+    }
+  });
+
+  // assetOrFallback unexpected throw is caught inside fetch() and returns generic 500 HTML
+  const envThrowingAssets = {
+    ...BASE_ENV,
+    ASSETS: {
+      async fetch() {
+        throw new Error(leakSentinel);
+      },
+    },
+  };
+  const pageRes = await worker.fetch(
+    makeReq('/some-unmatched-page', { ip, headers: { accept: 'text/html' } }),
+    envThrowingAssets,
+    {},
+  );
+  assert.equal(pageRes.status, 500);
+  const html = await pageRes.text();
+  assert.match(html, /Something Went Wrong/);
+  assert.equal(html.includes(leakSentinel), false, '500 HTML must not leak raw error.message');
+});
+
