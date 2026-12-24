@@ -117,10 +117,10 @@ function cleanPublicProofImages(images = []) {
     .map((value) => String(value || '').trim())
     .filter(Boolean)
     .slice(0, PUBLIC_PAYMENT_PROOF_MAX_IMAGES);
-  if (!list.length) throw new Error('Please upload at least one payment proof.');
-  if (list.some((value) => !/^data:image\/(png|jpe?g|webp);base64,/i.test(value))) throw new Error('Payment proof must be an image.');
+  if (!list.length) throw userError('Please upload at least one payment proof.', 400);
+  if (list.some((value) => !/^data:image\/(png|jpe?g|webp);base64,/i.test(value))) throw userError('Payment proof must be an image.', 400);
   if (list.reduce((sum, value) => sum + value.length, 0) > PUBLIC_PAYMENT_PROOF_MAX_DATA_CHARS) {
-    throw new Error('Payment proof images are too large.');
+    throw userError('Payment proof images are too large.', 400);
   }
   return list;
 }
@@ -147,15 +147,20 @@ function hasValidImageSignature(bytes, extension) {
 
 function parsePaymentProofDataUrl(value) {
   const match = /^data:image\/(png|jpe?g|webp);base64,([a-z0-9+/=\s]+)$/i.exec(String(value || '').trim());
-  if (!match) throw new Error('Payment proof must be an image.');
+  if (!match) throw userError('Payment proof must be an image.', 400);
   const subtype = match[1].toLowerCase();
   const extension = subtype === 'jpg' || subtype === 'jpeg' ? 'jpg' : subtype;
   const mimeType = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`;
-  const binary = atob(match[2].replace(/\s+/g, ''));
+  let binary;
+  try {
+    binary = atob(match[2].replace(/\s+/g, ''));
+  } catch {
+    throw userError('Invalid image file content.', 400);
+  }
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   if (!hasValidImageSignature(bytes, extension)) {
-    throw new Error('Invalid image file content.');
+    throw userError('Invalid image file content.', 400);
   }
   return { bytes, extension, mimeType };
 }
@@ -214,9 +219,50 @@ function json(data, status = 200, headers = {}, request = null) {
   });
 }
 
+function userError(message, status = 400) {
+  const err = new Error(message);
+  err.expose = true;
+  err.status = status;
+  return err;
+}
+
 function publicServerError(scope, error, fallback) {
-  console.warn(`[api] ${scope}`, error?.status || '', error?.code || '', error?.message || error);
+  const ref = typeof crypto?.randomUUID === 'function'
+    ? crypto.randomUUID().slice(0, 8)
+    : Math.random().toString(36).slice(2, 10);
+  console.error(
+    `[api] ${scope} ref=${ref}`,
+    error?.status || '',
+    error?.code || '',
+    error?.stack || error?.message || error
+  );
   return fallback;
+}
+
+function driveUpstreamErrorResponse(scope, status, upstreamBody, fallback) {
+  const upstreamErr = upstreamBody?.error || upstreamBody;
+  const httpStatus = Number(status) || 502;
+  publicServerError(
+    scope,
+    { status: httpStatus, message: upstreamErr?.message || (typeof upstreamErr === 'string' ? upstreamErr : '') },
+    fallback
+  );
+  if (httpStatus === 401 || httpStatus === 403) {
+    return json(
+      {
+        error: 'Google Drive authorization expired or access denied. Please reconnect.',
+        ...(httpStatus === 401 ? { needsConnect: true } : {}),
+      },
+      httpStatus
+    );
+  }
+  if (httpStatus === 404) {
+    return json({ error: 'Requested Google Drive folder or file was not found.' }, 404);
+  }
+  if (httpStatus === 429) {
+    return json({ error: 'Google Drive rate limit reached. Please try again shortly.' }, 429);
+  }
+  return json({ error: fallback }, httpStatus >= 500 ? 502 : 400);
 }
 
 function safeDecodePathParam(value = '') {
@@ -3801,7 +3847,7 @@ async function handleDbUpdateDelivery(request, env) {
       if (!isSchemaError(error)) throw error;
       // The column is missing on this (un-migrated) schema. Surface
       // a clear, actionable error rather than silently no-op'ing.
-      return json({ error: 'delivery_done column missing. Apply db-migration-part-8.sql.' }, 400);
+      return json({ error: 'Database update required before updating delivery status.' }, 400);
     }
   }
 
@@ -4024,7 +4070,7 @@ async function handleDbPasswordChange(request, env) {
   if (!(await verifyAdminRequest(request, env, password))) return json({ error: 'Unauthorized.' }, 401);
   if (nextPassword.length < 4) return json({ error: 'Use at least 4 characters.' }, 400);
   if (nextPassword.length > 72) return json({ error: 'Use 72 characters or fewer.' }, 400);
-  return json({ error: 'Admin password is managed by Cloudflare Secret. Run: npx wrangler pages secret put ADMIN_PASSWORD --project-name=starshots' }, 400);
+  return json({ error: 'Admin password is managed in deployment settings and cannot be changed here.' }, 400);
 }
 
 // Cascade-delete a client and every record that belongs to them.
@@ -4758,7 +4804,7 @@ async function handleAdminDeliveryHighlightFocalUpdate(request, env) {
       );
     } catch (err) {
       if (/focal_x|focal_y|42703/i.test(String(err?.message || ''))) {
-        return json({ error: 'Run db-migration-part-28.sql in Supabase SQL Editor to save focal framing.' }, 503);
+        return json({ error: 'Database update required before saving photo framing.' }, 503);
       }
       throw err;
     }
@@ -5322,7 +5368,7 @@ async function handleAdminPrintPhotosGet(request, env) {
     if (isSchemaError(error)) {
       return json({ ok: true, printLimit: null, printSubmittedAt: null, photos: [], migrationMissing: true });
     }
-    return json({ error: error?.message || 'Could not load print photos.' }, 500);
+    return json({ error: publicServerError('print-photos', error, 'Could not load print photos.') }, 500);
   }
 }
 
@@ -5383,7 +5429,7 @@ async function handleAdminPrintPhotoUpload(request, env) {
       throw dbErr;
     }
   } catch (error) {
-    return json({ error: error?.message || 'Could not upload photo.' }, 500);
+    return json({ error: publicServerError('print-photo-upload', error, 'Could not upload photo.') }, 500);
   }
 }
 
@@ -5438,7 +5484,7 @@ async function handleAdminPrintSettings(request, env) {
       printSubmittedAt: patch.print_submitted_at !== undefined ? patch.print_submitted_at : (delivery.print_submitted_at || null)
     });
   } catch (error) {
-    return json({ error: error?.message || 'Could not update print settings.' }, 500);
+    return json({ error: publicServerError('print-settings', error, 'Could not update print settings.') }, 500);
   }
 }
 
@@ -6265,11 +6311,10 @@ async function handlePaymentProofSubmit(request, env, ctx) {
     return json({ ok: true, proofs: safeSaved });
   } catch (error) {
     await Promise.allSettled(uploadedPaths.map((path) => paymentProofStorageRequest(env, path, { method: 'DELETE' })));
-    const status = Number(error?.status) || 500;
-    const message = (error?.supabase || error?.storage)
-      ? publicServerError('payment-proof-submit', error, 'Could not upload payment proof.')
-      : (error?.message || 'Could not upload payment proof.');
-    return json({ error: message }, status);
+    if (error?.expose === true) {
+      return json({ error: error.message || 'Invalid payment proof.' }, Number(error.status) || 400);
+    }
+    return json({ error: publicServerError('payment-proof-submit', error, 'Could not upload payment proof.') }, 500);
   }
 }
 
@@ -7267,7 +7312,7 @@ async function handleGoogleDriveAuth(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   const cfg = getGoogleDriveOAuthConfig(env, request.url);
   if (!cfg.configured) {
-    return json({ error: 'Google Drive OAuth secrets are not configured in Cloudflare.' }, 503);
+    return json({ error: 'Google Drive integration is not configured.' }, 503);
   }
   const url = new URL(request.url);
   const returnTo = normalizeDriveReturnTo(url.searchParams.get('returnTo'));
@@ -7498,7 +7543,7 @@ async function handleGoogleDriveFindFolder(request, env) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return json({ error: data?.error?.message || 'Could not search Google Drive folders.' }, res.status);
+      return driveUpstreamErrorResponse('google-drive-find-folder', res.status, data, 'Could not search Google Drive folders.');
     }
     const folders = Array.isArray(data.files) ? data.files : [];
     return json({ ok: true, matchedBy: nameQuery ? 'name' : 'recent', scopedRoot, folders });
@@ -7540,7 +7585,7 @@ async function handleGoogleDriveListImages(request, env) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return json({ error: data?.error?.message || 'Could not list Drive images.' }, res.status);
+      return driveUpstreamErrorResponse('google-drive-list-images', res.status, data, 'Could not list Drive images.');
     }
 
     const files = (Array.isArray(data.files) ? data.files : []).map((f) => ({
@@ -7779,7 +7824,7 @@ async function handleCullImportDrive(request, env) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        return json({ error: data?.error?.message || 'Could not list Drive folder images.' }, res.status);
+        return driveUpstreamErrorResponse('cull-import-drive', res.status, data, 'Could not list Drive folder images.');
       }
       const batch = Array.isArray(data.files) ? data.files : [];
       allFiles.push(...batch);
@@ -8078,7 +8123,7 @@ async function handleGoogleDriveUploadPhoto(request, env) {
       );
       const patched = await patchRes.json().catch(() => ({}));
       if (!patchRes.ok || !patched?.id) {
-        return json({ error: patched?.error?.message || 'Could not update photo in Google Drive.' }, patchRes.status || 500);
+        return driveUpstreamErrorResponse('google-drive-upload-photo', patchRes.status || 502, patched, 'Could not update photo in Google Drive.');
       }
       return json({ ok: true, fileId: String(patched.id), name: String(patched.name || filename), folderId, updated: true });
     }
@@ -8118,7 +8163,7 @@ Content-Type: ${contentType}
     );
     const uploaded = await uploadRes.json().catch(() => ({}));
     if (!uploadRes.ok || !uploaded?.id) {
-      return json({ error: uploaded?.error?.message || 'Could not upload photo to Google Drive.' }, uploadRes.status || 500);
+      return driveUpstreamErrorResponse('google-drive-upload-photo', uploadRes.status || 502, uploaded, 'Could not upload photo to Google Drive.');
     }
     return json({ ok: true, fileId: String(uploaded.id), name: String(uploaded.name || filename), folderId, updated: false });
   } catch (error) {
@@ -8648,7 +8693,7 @@ async function handleCullCleanup(request, env) {
     const result = await runCullR2Cleanup(env, { includeOrphans });
     return json(result);
   } catch (error) {
-    return json({ error: error?.message || 'Could not run R2 cleanup.' }, 500);
+    return json({ error: publicServerError('cull-cleanup', error, 'Could not run R2 cleanup.') }, 500);
   }
 }
 
@@ -9115,7 +9160,7 @@ async function handleCullSessionsGet(request, env) {
     if (isSchemaError(error)) {
       return json({ ok: true, sessions: [], events: [], readyEvents: [], migrationMissing: true });
     }
-    return json({ error: error?.message || 'Could not load culling sessions.' }, 500);
+    return json({ error: publicServerError('cull-sessions', error, 'Could not load culling sessions.') }, 500);
   }
 }
 
@@ -9205,7 +9250,7 @@ async function handleCullSessionCreate(request, env) {
       session: normalizeCullSessionRow({ ...row, title: row?.title || title })
     });
   } catch (error) {
-    return json({ error: error?.message || 'Could not create culling session.' }, 500);
+    return json({ error: publicServerError('cull-sessions-create', error, 'Could not create culling session.') }, 500);
   }
 }
 
@@ -9222,7 +9267,7 @@ async function handleCullSessionDelete(request, env) {
     });
     return json({ ok: true });
   } catch (error) {
-    return json({ error: error?.message || 'Could not delete culling session.' }, 500);
+    return json({ error: publicServerError('cull-sessions-delete', error, 'Could not delete culling session.') }, 500);
   }
 }
 
@@ -9282,7 +9327,7 @@ async function handleCullPhotosGet(request, env) {
       photos: loaded.rows.map(serializeCullPhoto)
     });
   } catch (error) {
-    return json({ error: error?.message || 'Could not load culling photos.' }, 500);
+    return json({ error: publicServerError('cull-photos', error, 'Could not load culling photos.') }, 500);
   }
 }
 
@@ -9482,7 +9527,7 @@ async function handleCullPhotoUpload(request, env) {
       throw dbErr;
     }
   } catch (error) {
-    return json({ error: error?.message || 'Could not upload photo.' }, 500);
+    return json({ error: publicServerError('cull-photo-upload', error, 'Could not upload photo.') }, 500);
   }
 }
 
@@ -9535,12 +9580,12 @@ async function handleCullPhotoStatus(request, env) {
       if (isSchemaError(err)) {
         if ('edit_settings' in patch) {
           return json({
-            error: 'Run db-migration-part-22.sql in Supabase to save /edit adjustments.',
+            error: 'Database update required before saving /edit adjustments.',
             editMigrationMissing: true
           }, 409);
         }
         return json({
-          error: 'Run db-migration-part-20.sql in Supabase to save ratings and color labels.',
+          error: 'Database update required before saving ratings and color labels.',
           upgradeMigrationMissing: true
         }, 409);
       }
@@ -9558,7 +9603,7 @@ async function handleCullPhotoStatus(request, env) {
     }
     return json({ ok: true, photoId, ...patch });
   } catch (error) {
-    return json({ error: error?.message || 'Could not update photo.' }, 500);
+    return json({ error: publicServerError('cull-photo-status', error, 'Could not update photo.') }, 500);
   }
 }
 
@@ -9614,12 +9659,12 @@ async function handleCullPhotoBatch(request, env) {
       if (isSchemaError(err)) {
         if ('edit_settings' in patch) {
           return json({
-            error: 'Run db-migration-part-22.sql in Supabase to save /edit adjustments.',
+            error: 'Database update required before saving /edit adjustments.',
             editMigrationMissing: true
           }, 409);
         }
         return json({
-          error: 'Run db-migration-part-20.sql in Supabase to save ratings and color labels.',
+          error: 'Database update required before saving ratings and color labels.',
           upgradeMigrationMissing: true
         }, 409);
       }
@@ -9638,7 +9683,7 @@ async function handleCullPhotoBatch(request, env) {
 
     return json({ ok: true, count: photoIds.length });
   } catch (error) {
-    return json({ error: error?.message || 'Could not update photos.' }, 500);
+    return json({ error: publicServerError('cull-photo-batch', error, 'Could not update photos.') }, 500);
   }
 }
 
@@ -9658,7 +9703,7 @@ async function handleCullSessionUpdate(request, env) {
         if (!isSchemaError(err)) throw err;
         // Fallback when Part 20 nullable r2_key isn't applied yet
         return json({
-          error: 'Run db-migration-part-20.sql in Supabase to clear R2 previews while keeping your pick list.',
+          error: 'Database update required before clearing R2 previews while keeping your pick list.',
           upgradeMigrationMissing: true
         }, 409);
       }
@@ -9755,7 +9800,7 @@ async function handleCullSessionUpdate(request, env) {
     });
     return json({ ok: true });
   } catch (error) {
-    return json({ error: error?.message || 'Could not update session.' }, 500);
+    return json({ error: publicServerError('cull-session-update', error, 'Could not update session.') }, 500);
   }
 }
 
@@ -9971,19 +10016,52 @@ export {
   sanitizeCullEditSettings,
 };
 
+function serverErrorPage() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>StarShots · Server Error</title>
+  <style>${shellStyles()}
+    .home-card{width:min(100%,640px);text-align:center;padding:42px 34px}
+    .nf-code{font-family:"Cormorant Garamond","Times New Roman",serif;font-size:clamp(72px,18vw,128px);font-weight:300;line-height:.95;letter-spacing:-.04em;color:var(--ink);margin:0 0 4px}
+    .status-pill{display:inline-flex;align-items:center;gap:8px;margin:6px auto 18px;padding:8px 13px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.42);color:var(--soft);font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+    .nf-actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:26px}
+    .nf-btn{display:inline-flex;align-items:center;gap:8px;padding:13px 22px;border-radius:14px;border:1px solid var(--line);background:var(--solid);color:var(--ink);text-decoration:none;font-size:14px;font-weight:800;letter-spacing:.02em}
+    .nf-btn.primary{background:var(--ink);color:var(--card);border-color:transparent}
+  </style>
+</head>
+<body>
+  <div class="wrap center">
+    <main class="card home-card" role="main">
+      <p class="nf-code">500</p>
+      <div class="status-pill">Server Error</div>
+      <h1>Something Went Wrong</h1>
+      <p class="hero-copy">We could not complete your request right now. Please try again in a moment.</p>
+      <div class="nf-actions">
+        <a class="nf-btn primary" href="/">Go to Homepage</a>
+      </div>
+    </main>
+  </div>
+</body>
+</html>`;
+}
+
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === 'OPTIONS') return new Response(null, { headers: responseCorsHeaders(request) });
-    const url = new URL(request.url);
-
-    if (url.pathname.startsWith('/api/')) {
-      const originCheck = validateMutationOrigin(request);
-      if (!originCheck.ok) {
-        return json({ ok: false, error: originCheck.error }, 403, {}, request);
-      }
-    }
-
+    let url = null;
     try {
+      if (request.method === 'OPTIONS') return new Response(null, { headers: responseCorsHeaders(request) });
+      url = new URL(request.url);
+
+      if (url.pathname.startsWith('/api/')) {
+        const originCheck = validateMutationOrigin(request);
+        if (!originCheck.ok) {
+          return json({ ok: false, error: originCheck.error }, 403, {}, request);
+        }
+      }
       if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         const assetUrl = new URL(request.url);
         assetUrl.pathname = '/';
@@ -10232,25 +10310,23 @@ export default {
           new Response(notFoundPage(url.pathname), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
         );
       }
-    } catch (error) {
       if (url.pathname.startsWith('/api/')) {
-        // Log full diagnostic detail (status, PostgREST code, message)
-        // server-side, but return a short user-facing message so the
-        // /db UI never paints a raw Supabase JSON blob across the
-        // panel. The client maps this into "Database request failed.
-        // Check API configuration."
-        if (error?.supabase) {
-          console.warn(`[api] ${url.pathname} supabase ${error.status || ''} ${error.code || ''} ${error.message || ''}`);
-          return json({ error: 'Database request failed. Check API configuration.', code: error.code || undefined }, 500);
-        }
-        return json({ error: publicServerError('api-fetch', error, 'Server error.') }, 500);
+        return json({ error: 'Not found.' }, 404, {}, request);
       }
+
+      return await assetOrFallback(request, env);
+    } catch (error) {
+      if (url?.pathname?.startsWith('/api/')) {
+        if (error?.supabase) {
+          return json({ error: publicServerError(`${url.pathname} supabase`, error, 'Server error. Please try again later.') }, 500, {}, request);
+        }
+        return json({ error: publicServerError('api-fetch', error, 'Server error.') }, 500, {}, request);
+      }
+      publicServerError('page-fetch', error, 'Server error.');
       return withFreshHtmlHeaders(
-        new Response(notFoundPage(url.pathname), { status: 500, headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+        new Response(serverErrorPage(), { status: 500, headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
       );
     }
-
-    return await assetOrFallback(request, env);
   }
 };
 
