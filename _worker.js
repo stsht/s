@@ -421,16 +421,26 @@ function getCookie(request, name) {
   const cookies = String(request.headers.get('cookie') || '').split(';');
   const prefix = `${name}=`;
   const match = cookies.map((item) => item.trim()).find((item) => item.startsWith(prefix));
-  return match ? decodeURIComponent(match.slice(prefix.length)) : '';
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match.slice(prefix.length));
+  } catch {
+    return '';
+  }
 }
 
-async function createAdminSessionData(env) {
-  const expiresAt = Date.now() + ADMIN_SESSION_MS;
+const ADMIN_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+async function createAdminSessionData(env, issuedAt = Date.now()) {
+  const now = Date.now();
+  const cleanIssuedAt = Number.isSafeInteger(issuedAt) && issuedAt > 0 && issuedAt <= now ? issuedAt : now;
+  const maxAllowedExpiry = cleanIssuedAt + ADMIN_SESSION_MAX_AGE_MS;
+  const expiresAt = Math.min(now + ADMIN_SESSION_MS, maxAllowedExpiry);
   const nonce = randomToken(12);
-  const payload = `${expiresAt}.${nonce}`;
+  const payload = `v2.${cleanIssuedAt}.${expiresAt}.${nonce}`;
   const signature = await signSessionPayload(env, 'admin', payload);
   const cookie = `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(`${payload}.${signature}`)}; Path=/; HttpOnly; Secure; SameSite=Lax`;
-  return { cookie, expiresAt };
+  return { cookie, expiresAt, issuedAt: cleanIssuedAt };
 }
 
 async function createAdminSessionCookie(env) {
@@ -464,25 +474,47 @@ async function createGallerySession(env, deliveryId, passwordVersion = 1) {
 async function verifyAdminSessionCookiePayload(request, env) {
   const token = getCookie(request, ADMIN_SESSION_COOKIE);
   const parts = token.split('.');
-  if (parts.length !== 3) return { valid: false, expiresAt: 0 };
+  const now = Date.now();
+  if (parts.length === 5 && parts[0] === 'v2') {
+    const [, issuedAtRaw, expiresAtRaw, nonce, signature] = parts;
+    const issuedAt = Number(issuedAtRaw);
+    const expiresAt = Number(expiresAtRaw);
+    if (
+      !Number.isSafeInteger(issuedAt)
+      || !Number.isSafeInteger(expiresAt)
+      || issuedAt <= 0
+      || issuedAt > now + 5000
+      || expiresAt <= now
+      || expiresAt - now > ADMIN_SESSION_MS
+      || now - issuedAt > ADMIN_SESSION_MAX_AGE_MS
+      || !nonce
+      || !signature
+    ) {
+      return { valid: false, expiresAt: 0, issuedAt: 0 };
+    }
+    const payload = `v2.${issuedAtRaw}.${expiresAtRaw}.${nonce}`;
+    if (!await verifySessionSignature(env, 'admin', payload, signature)) {
+      return { valid: false, expiresAt: 0, issuedAt: 0 };
+    }
+    return { valid: true, expiresAt, issuedAt };
+  }
+  if (parts.length !== 3) return { valid: false, expiresAt: 0, issuedAt: 0 };
   const [expiresAtRaw, nonce, signature] = parts;
   const expiresAt = Number(expiresAtRaw);
-  const now = Date.now();
   if (
     !Number.isSafeInteger(expiresAt)
     || expiresAt <= now
-    // Reject legacy admin cookies minted while PR #191 temporarily
-    // issued 12-hour tokens. New admin sessions may never have more
-    // than ADMIN_SESSION_MS remaining, regardless of cookie Max-Age.
     || expiresAt - now > ADMIN_SESSION_MS
     || !nonce
     || !signature
   ) {
-    return { valid: false, expiresAt: 0 };
+    return { valid: false, expiresAt: 0, issuedAt: 0 };
   }
   const payload = `${expiresAtRaw}.${nonce}`;
-  if (!await verifySessionSignature(env, 'admin', payload, signature)) return { valid: false, expiresAt: 0 };
-  return { valid: true, expiresAt };
+  if (!await verifySessionSignature(env, 'admin', payload, signature)) {
+    return { valid: false, expiresAt: 0, issuedAt: 0 };
+  }
+  return { valid: true, expiresAt, issuedAt: now };
 }
 
 async function verifyAdminSessionCookie(request, env) {
@@ -839,15 +871,19 @@ function parseGalleryHash(value = '') {
 }
 
 async function verifyGalleryPassword(delivery, password) {
+  const attempt = String(password || '').trim();
+  if (!attempt) return false;
   const hash = String(delivery?.password_hash || '').trim();
   const salt = String(delivery?.password_salt || '').trim();
   if (hash && salt) {
     const parsed = parseGalleryHash(hash);
-    if (parsed.iterations > GALLERY_HASH_ITERATIONS) return false;
-    const digest = await deriveGalleryPasswordDigest(password, salt, parsed.iterations);
+    if (!Number.isFinite(parsed.iterations) || parsed.iterations < 10000 || parsed.iterations > 500000) return false;
+    const digest = await deriveGalleryPasswordDigest(attempt, salt, parsed.iterations);
     return safeEqual(digest, parsed.digest);
   }
-  return safeEqual(String(delivery?.password || ''), String(password || '').trim());
+  const stored = String(delivery?.password || '').trim();
+  if (!stored || stored === '[protected]') return false;
+  return safeEqual(stored, attempt);
 }
 
 function cleanSlug(value) {
@@ -935,16 +971,26 @@ function base64UrlDecodeBytes(value = '') {
   return bytes;
 }
 
-async function deriveGalleryCipherKeys(env) {
-  const secrets = [
-    env?.ENCRYPTION_KEY,
-    env?.ADMIN_PASSWORD,
-    env?.SUPABASE_SECRET_KEY,
-  ].map((s) => String(s || '').trim()).filter(Boolean);
-  const uniqueSecrets = [...new Set(secrets)];
+async function deriveGalleryCipherKeys(env, purpose = 'gallery-pass') {
+  const encKey = String(env?.ENCRYPTION_KEY || '').trim();
+  const adminPass = String(env?.ADMIN_PASSWORD || '').trim();
+  const supaKey = String(env?.SUPABASE_SECRET_KEY || '').trim();
+  const materials = [];
+  // Primary purpose-separated v2 key when ENCRYPTION_KEY is configured
+  if (encKey) {
+    materials.push(`ss-${purpose}-aes-gcm-v2|${encKey}`);
+    materials.push(`ss-gallery-aes-gcm-v1|${encKey}`);
+    if (adminPass && adminPass !== encKey) {
+      materials.push(`ss-gallery-aes-gcm-v1|${adminPass}`);
+    }
+  } else {
+    for (const secret of [...new Set([adminPass, supaKey].filter(Boolean))]) {
+      materials.push(`ss-gallery-aes-gcm-v1|${secret}`);
+    }
+  }
   const keys = [];
-  for (const secret of uniqueSecrets) {
-    const keyBytes = await sha256Bytes(`ss-gallery-aes-gcm-v1|${secret}`);
+  for (const mat of materials) {
+    const keyBytes = await sha256Bytes(mat);
     const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     keys.push(key);
   }
@@ -2163,7 +2209,8 @@ async function handleAdminCheck(request, env) {
   if (body.logout === true) {
     const expectedExpiry = Number(body.expiresAt);
     if (Number.isSafeInteger(expectedExpiry) && expectedExpiry > 0) {
-      const cookieExpiry = Number(getCookie(request, ADMIN_SESSION_COOKIE).split('.')[0]);
+      const rawParts = getCookie(request, ADMIN_SESSION_COOKIE).split('.');
+      const cookieExpiry = rawParts[0] === 'v2' ? Number(rawParts[2]) : Number(rawParts[0]);
       // A delayed logout from an older tab must not clear a newer login.
       if (cookieExpiry !== expectedExpiry) {
         return json({ ok: true, loggedOut: false }, 200);
@@ -2175,11 +2222,11 @@ async function handleAdminCheck(request, env) {
   const password = String(body.password || '').trim();
 
   // Sliding revalidation: renew the signed session cookie on active return
-  // (60-minute sliding window, session-scoped with no Max-Age).
+  // (60-minute sliding window capped at ADMIN_SESSION_MAX_AGE_MS = 12h from initial login).
   if (!password) {
     const session = await verifyAdminSessionCookiePayload(request, env);
-    if (session.valid) {
-      const renewed = await createAdminSessionData(env);
+    if (session.valid && (Date.now() - session.issuedAt) < ADMIN_SESSION_MAX_AGE_MS) {
+      const renewed = await createAdminSessionData(env, session.issuedAt);
       return json({ ok: true, expiresAt: renewed.expiresAt }, 200, { 'Set-Cookie': renewed.cookie });
     }
     return json(
@@ -2193,7 +2240,7 @@ async function handleAdminCheck(request, env) {
   if (lockout.limited) return rateLimitedResponse(lockout.retryAfter);
 
   if (!(await verifyAdminPassword(env, password))) {
-    recordFailure(request, 'admin-check', { limit: 8, windowMs: 60 * 1000, blockMs: 30 * 1000 });
+    recordFailure(request, 'admin-check', { limit: 4, windowMs: 5 * 60 * 1000, blockMs: 15 * 60 * 1000 });
     return json({ error: 'Unauthorized.' }, 401);
   }
 
@@ -2561,6 +2608,14 @@ async function handleUnlock(request, env) {
       ? enforceRateLimit(request, 'gallery-unlock', { limit: 12, windowMs: 60 * 1000, blockMs: 15 * 60 * 1000 })
       : enforceRateLimit(request, 'gallery-unlock-probe', { limit: 30, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 });
     if (limited) return limited;
+    if (password && lookup) {
+      const targetLimited = enforceRateLimit(
+        request,
+        `gallery-unlock-target:${lookup.toLowerCase()}`,
+        { limit: 25, windowMs: 60 * 1000, blockMs: 15 * 60 * 1000 },
+      );
+      if (targetLimited) return targetLimited;
+    }
   }
 
   const delivery = await getDeliveryByLookup(env, lookup);
@@ -2714,7 +2769,7 @@ async function handlePublicPasswordChange(request, env) {
     const hashed = await hashGalleryPassword(newPassword);
     const nextVersion = deliveryPasswordVersion(delivery) + 1;
     const redactPassLine = (text = '') =>
-      String(text || '').replace(/(Password\s*:\s*)([^\r\n]+)/gi, '$1[protected]');
+      String(text || '').replace(/((?:Password|𝗣𝗮𝘀𝘀𝘄𝗼𝗿𝗱)\s*:\s*)([^\r\n]+)/gi, '$1[protected]');
     const cleanWhatsapp = redactPassLine(stripPasswordHistoryMarker(delivery.generated_text_whatsapp || ''));
     const cleanInstagram = await withPasswordHistoryMarker(
       redactPassLine(delivery.generated_text_instagram || delivery.generated_text_whatsapp || ''),
@@ -3450,6 +3505,7 @@ async function handleDbRepairDelivery(request, env) {
   if (!id) return json({ error: 'Missing delivery id.' }, 400);
   if (customPasswordRequested) {
     if (!customPassword) return json({ error: 'Password cannot be empty.' }, 400);
+    if (customPassword.length < 6) return json({ error: 'Password must be at least 6 characters.' }, 400);
     if (customPassword.length > 72) return json({ error: 'Use 72 characters or fewer.' }, 400);
   }
 
@@ -4772,7 +4828,8 @@ async function handleDeliveryHighlightImageGet(request, env, isPublic = false) {
       headers: {
         'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
         'Cache-Control': 'private, max-age=2592000, immutable',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'"
       }
     });
   } catch (error) {
@@ -5091,6 +5148,12 @@ async function handleVaultUnlock(request, env) {
     const passcode = String(body.passcode || '').trim();
     if (!code) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
     if (!passcode) return json({ error: 'Enter your vault passcode.' }, 400, { 'Cache-Control': 'no-store' });
+    const targetLimited = enforceRateLimit(
+      request,
+      `vault-unlock-target:${code}`,
+      { limit: 25, windowMs: 60 * 1000, blockMs: 15 * 60 * 1000 },
+    );
+    if (targetLimited) return targetLimited;
 
     const client = await getClientByVaultCode(env, code);
     if (!client?.id) return json({ error: 'Vault not found.' }, 404, { 'Cache-Control': 'no-store' });
@@ -5213,7 +5276,8 @@ async function handleVaultHighlightImageGet(request, env) {
       headers: {
         'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
         'Cache-Control': 'private, max-age=2592000, immutable',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'"
       }
     });
   } catch (error) {
@@ -5420,7 +5484,8 @@ async function handlePrintPhotoImageGet(request, env, isPublic = false) {
       headers: {
         'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
         'Cache-Control': 'private, max-age=2592000, immutable',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'"
       }
     });
   } catch (error) {
@@ -6028,7 +6093,7 @@ async function handlePublicPaymentProofImageGet(request, env) {
       status: 200,
       headers: {
         'Content-Type': proof.mime_type || stored.headers.get('Content-Type') || 'image/jpeg',
-        'Content-Disposition': `inline; filename="${String(proof.original_filename || 'payment-proof.jpg').replace(/["\\]/g, '')}"`,
+        'Content-Disposition': `inline; filename="${String(proof.original_filename || 'payment-proof.jpg').replace(/["\\\r\n;]+/g, '')}"`,
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'"
@@ -7042,7 +7107,7 @@ function getGoogleDriveOAuthConfig(env, requestUrl) {
 async function encryptDriveToken(env, value = '') {
   const clean = String(value || '').trim();
   if (!clean) return '';
-  const keys = await deriveGalleryCipherKeys(env);
+  const keys = await deriveGalleryCipherKeys(env, 'gdrive-token');
   if (!keys.length) throw new Error('Encryption key unavailable.');
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
@@ -7063,7 +7128,7 @@ async function decryptDriveToken(env, token = '') {
   try {
     const iv = base64UrlDecodeBytes(body.slice(0, dot));
     const cipherBytes = base64UrlDecodeBytes(body.slice(dot + 1));
-    const keys = await deriveGalleryCipherKeys(env);
+    const keys = await deriveGalleryCipherKeys(env, 'gdrive-token');
     for (const key of keys) {
       try {
         const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
@@ -7211,6 +7276,8 @@ async function handleGoogleDriveAuth(request, env) {
   const url = new URL(request.url);
   const returnTo = normalizeDriveReturnTo(url.searchParams.get('returnTo'));
   const nonce = crypto.randomUUID();
+  const codeVerifier = randomToken(32);
+  const codeChallenge = base64UrlEncode(await sha256Bytes(codeVerifier));
   const state = await signDriveOAuthState(env, {
     nonce,
     returnTo,
@@ -7225,12 +7292,15 @@ async function handleGoogleDriveAuth(request, env) {
   authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('prompt', 'consent');
   authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('code_challenge', codeChallenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
 
   return new Response(null, {
     status: 302,
     headers: {
       Location: authUrl.toString(),
-      'Set-Cookie': `${GOOGLE_DRIVE_STATE_COOKIE}=${nonce}; Path=/api/google-drive-callback; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
+      'Cache-Control': 'no-store',
+      'Set-Cookie': `${GOOGLE_DRIVE_STATE_COOKIE}=${encodeURIComponent(`${nonce}.${codeVerifier}`)}; Path=/api/google-drive-callback; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
     },
   });
 }
@@ -7247,6 +7317,7 @@ async function handleGoogleDriveCallback(request, env) {
       status: 302,
       headers: {
         Location: dest.toString(),
+        'Cache-Control': 'no-store',
         'Set-Cookie': clearCookie,
       },
     });
@@ -7263,10 +7334,10 @@ async function handleGoogleDriveCallback(request, env) {
 
   const code = String(url.searchParams.get('code') || '').trim();
   const stateToken = String(url.searchParams.get('state') || '').trim();
-  const cookieHeader = String(request.headers.get('cookie') || '');
-  const cookieMatch = cookieHeader.match(new RegExp(`(?:^|;\s*)${GOOGLE_DRIVE_STATE_COOKIE}=([^;]+)`));
-  const cookieNonce = cookieMatch?.[1] ? decodeURIComponent(cookieMatch[1]) : '';
-
+  const rawStateCookie = getCookie(request, GOOGLE_DRIVE_STATE_COOKIE);
+  const dotIdx = rawStateCookie.indexOf('.');
+  const cookieNonce = dotIdx > 0 ? rawStateCookie.slice(0, dotIdx) : rawStateCookie;
+  const codeVerifier = dotIdx > 0 ? rawStateCookie.slice(dotIdx + 1) : '';
   const parsedState = await verifyDriveOAuthState(env, stateToken);
   if (!parsedState || !cookieNonce || !safeEqual(parsedState.nonce, cookieNonce) || !code) {
     return redirectWith('/db', { drive: 'error', reason: 'invalid_state' });
@@ -7288,6 +7359,7 @@ async function handleGoogleDriveCallback(request, env) {
         client_secret: cfg.clientSecret,
         redirect_uri: cfg.redirectUri,
         grant_type: 'authorization_code',
+        ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
       }),
     });
     const tokenJson = await tokenRes.json().catch(() => ({}));
@@ -7340,11 +7412,14 @@ async function handleGoogleDriveDisconnect(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   try {
     const row = await loadGoogleDriveConnectionRow(env);
-    if (row?.access_token_enc) {
-      const token = await decryptDriveToken(env, row.access_token_enc);
+    const revokeEnc = row?.refresh_token_enc || row?.access_token_enc;
+    if (revokeEnc) {
+      const token = await decryptDriveToken(env, revokeEnc);
       if (token) {
-        await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+        await fetch('https://oauth2.googleapis.com/revoke', {
           method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token }),
         }).catch(() => {});
       }
     }
@@ -9731,7 +9806,8 @@ async function handleCullPhotoImageGet(request, env) {
       headers: {
         'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
         'Cache-Control': 'private, max-age=2592000, immutable',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'"
       }
     });
   } catch (error) {
@@ -9863,6 +9939,13 @@ function withFreshHtmlHeaders(response, options = {}) {
     headers.set('X-Frame-Options', 'SAMEORIGIN');
     headers.set('Referrer-Policy', 'no-referrer');
     headers.set('Strict-Transport-Security', 'max-age=31536000');
+    headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (!headers.has('Content-Security-Policy')) {
+      headers.set(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'",
+      );
+    }
   }
 
   if (options.varyCookie !== false) {
@@ -10164,9 +10247,11 @@ export default {
           console.warn(`[api] ${url.pathname} supabase ${error.status || ''} ${error.code || ''} ${error.message || ''}`);
           return json({ error: 'Database request failed. Check API configuration.', code: error.code || undefined }, 500);
         }
-        return json({ error: error.message || 'Server error.' }, 500);
+        return json({ error: publicServerError('api-fetch', error, 'Server error.') }, 500);
       }
-      return new Response(notFoundPage(url.pathname), { status: 500, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      return withFreshHtmlHeaders(
+        new Response(notFoundPage(url.pathname), { status: 500, headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+      );
     }
 
     return await assetOrFallback(request, env);
@@ -10224,8 +10309,10 @@ async function assetOrFallback(request, env) {
   if (limited) return limited;
 
   const url = new URL(request.url);
-  return new Response(notFoundPage(url.pathname), {
-    status: 404,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' }
-  });
+  return withFreshHtmlHeaders(
+    new Response(notFoundPage(url.pathname), {
+      status: 404,
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    }),
+  );
 }
