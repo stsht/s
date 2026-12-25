@@ -7,6 +7,13 @@ const out = join(root, 'dist');
 const files = [
   'index.html',
   '404.html',
+  'robots.txt',
+  'sitemap.xml',
+  'og-cover.jpg',
+  'portfolio/family-birthday.jpg',
+  'portfolio/wedding.jpg',
+  'portfolio/portrait.jpg',
+  'portfolio/evening.jpg',
   '_redirects',
   '_worker.js',
   'animate.css',
