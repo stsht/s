@@ -3,6 +3,7 @@ import { EmptyState } from '../../components/ui/index.js';
 import { compactEventDateLabel } from './dbHelpers.js';
 import { formatClientContact } from './clients/clientContact.js';
 import { CLIENT_QUICK_FILTERS } from './databasePageDerivations.js';
+import { INQUIRY_STATUS_OPTIONS, INQUIRY_STATUS_LABELS, buildInquiryContactLink, formatInquiryTimestamp } from './inquiries/inquiryHelpers.js';
 
 const LIST_PAGE_SIZE = 80;
 
@@ -51,6 +52,8 @@ export function DatabaseList({
   tab,
   quickFilter = 'all',
   onQuickFilterChange,
+  inquiryFilter = 'all',
+  onInquiryFilterChange,
   quickFilterCounts = {},
   query,
   onQueryChange,
@@ -63,6 +66,7 @@ export function DatabaseList({
   onCreateClient,
 }) {
   const isActivityTab = tab === 'activity';
+  const isInquiriesTab = tab === 'inquiries';
   const [searchOpen, setSearchOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(LIST_PAGE_SIZE);
   const searchInputRef = useRef(null);
@@ -103,7 +107,7 @@ export function DatabaseList({
               onKeyDown={(event) => {
                 if (event.key === 'Escape') handleCloseSearch();
               }}
-              placeholder={isActivityTab ? 'Search activity…' : 'Search name, folder, contact…'}
+              placeholder={isInquiriesTab ? 'Search name, occasion, contact…' : isActivityTab ? 'Search activity…' : 'Search name, folder, contact…'}
               type="search"
               aria-label={isActivityTab ? 'Search activity' : 'Search clients, folders, or contacts'}
             />
@@ -123,7 +127,7 @@ export function DatabaseList({
         ) : (
           <div className="db-tools-row">
             <span className="db-tools-label">
-              {isActivityTab ? 'Activity' : 'Clients'}{activeRows.length ? ` · ${activeRows.length}` : ''}
+              {isInquiriesTab ? 'Inquiries' : isActivityTab ? 'Activity' : 'Clients'}{activeRows.length ? ` · ${activeRows.length}` : ''}
             </span>
             <div className="db-tools-actions">
               <button
@@ -158,7 +162,25 @@ export function DatabaseList({
           </div>
         )}
       </div>
-      {!isActivityTab && typeof onQuickFilterChange === 'function' ? (
+      {isInquiriesTab && typeof onInquiryFilterChange === 'function' ? (
+        <div className="db-quick-filters" role="group" aria-label="Inquiry status filters">
+          {INQUIRY_STATUS_OPTIONS.map((chip) => {
+            const active = inquiryFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                className={`db-quick-chip${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => onInquiryFilterChange(chip.id)}
+              >
+                <span>{chip.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {!isActivityTab && !isInquiriesTab && typeof onQuickFilterChange === 'function' ? (
         <div className="db-quick-filters" role="group" aria-label="Quick client filters">
           {CLIENT_QUICK_FILTERS.map((chip) => {
             const active = quickFilter === chip.id;
@@ -185,6 +207,9 @@ export function DatabaseList({
         {activeRows.slice(0, visibleCount).map((row, index) => {
           const isClient = tab === 'clients';
           const isActivity = tab === 'activity';
+          const isInquiry = tab === 'inquiries';
+          const inqStatus = isInquiry ? String(row.status || 'new').toLowerCase() : '';
+          const inqContact = isInquiry ? buildInquiryContactLink(row) : null;
           const title = isActivity
             ? (row.client_name || row.name || 'Delivery')
             : row.client_name || row.name || row.title || row.slug;
@@ -211,6 +236,7 @@ export function DatabaseList({
           const className = [
             'db-list-row',
             isActivity ? 'activity-row' : '',
+            isInquiry ? 'inquiry-row' : '',
             selected?.id === row.id ? 'active' : '',
             clientToneClass,
             isClient ? 'has-event-pill' : '',
@@ -236,7 +262,11 @@ export function DatabaseList({
             >
               <div className="db-list-row-text">
                 <strong>{title || 'Untitled'}</strong>
-                {isActivity ? (
+                {isInquiry ? (
+                  <span className="inq-row-sub">
+                    {[row.occasion, inqContact?.display, formatInquiryTimestamp(row.created_at)].filter(Boolean).join(' · ')}
+                  </span>
+                ) : isActivity ? (
                   <>
                     {row.folder_name ? <span className="activity-folder-line" title={row.folder_name}>{row.folder_name}</span> : null}
                     <span className="activity-action-line">{row.lastActivityLabel || 'Latest activity'}</span>
@@ -244,7 +274,11 @@ export function DatabaseList({
                   </>
                 ) : meta ? <span>{meta}</span> : null}
               </div>
-              {isClient ? (
+              {isInquiry ? (
+                <span className={`inq-status-badge is-${inqStatus}`}>
+                  {INQUIRY_STATUS_LABELS[inqStatus] || 'New'}
+                </span>
+              ) : isClient ? (
                 <span
                   className={`event-date-pill${clientPillTone ? ` event-tone-${clientPillTone}` : ''}`}
                   aria-label={`Event ${compactEventDateLabel(clientPillDate)}`}

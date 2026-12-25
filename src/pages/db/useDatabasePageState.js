@@ -16,6 +16,7 @@ import {
   getSelectedDelivery,
 } from './databasePageDerivations.js';
 import { createDatabasePageActions } from './databasePageActions.js';
+import { countNewInquiries, filterInquiries } from './inquiries/inquiryHelpers.js';
 
 export function useDatabasePageState() {
   const [tab, setTab] = useState('clients');
@@ -29,6 +30,8 @@ export function useDatabasePageState() {
   const [selected, setSelected] = useState(null);
   const [draft, setDraft] = useState({ title: 'Ms.', name: '', contact: '' });
   const [saveStatus, setSaveStatus] = useState('');
+  const [inquiryFilter, setInquiryFilter] = useState('all');
+  const [inquiryBusy, setInquiryBusy] = useState(false);
   const [mobileView, setMobileView] = useState('left');
   const mobileViewRef = useRef(mobileView);
   mobileViewRef.current = mobileView;
@@ -43,6 +46,11 @@ export function useDatabasePageState() {
   }, [query]);
   const endpoint = `/api/db${debouncedQuery.trim() ? `?q=${encodeURIComponent(debouncedQuery.trim())}` : ''}`;
   const { data, status, refetch, refresh } = useRemoteList(endpoint);
+  const {
+    data: inquiriesData,
+    status: inquiriesStatus,
+    refetch: refetchInquiries,
+  } = useRemoteList('/api/booking-inquiries');
   useEffect(() => subscribeDbRefresh(() => refetch()), [refetch]);
   const rawClients = data?.clients || [];
   const invoices = data?.invoices || [];
@@ -82,14 +90,23 @@ export function useDatabasePageState() {
     [sortedCrmClients, quickFilter, clientFlagsByRowId],
   );
 
+  const inquiries = inquiriesData?.inquiries || [];
+  const newInquiryCount = useMemo(() => countNewInquiries(inquiries), [inquiries]);
+  const filteredInquiries = useMemo(
+    () => filterInquiries(inquiries, { filter: inquiryFilter, query }),
+    [inquiries, inquiryFilter, query],
+  );
+
   const activityRows = useMemo(
     () => buildActivityRows({ deliveriesAll, query }),
     [deliveriesAll, query],
   );
 
-  const activeRows = tab === 'activity'
-    ? activityRows
-    : filteredCrmClients.map((entry) => entry.client);
+  const activeRows = tab === 'inquiries'
+    ? filteredInquiries
+    : tab === 'activity'
+      ? activityRows
+      : filteredCrmClients.map((entry) => entry.client);
   const selectedClient = getSelectedClient(selected, clients);
   const selectedDelivery = useMemo(
     () => getSelectedDelivery(selected, data),
@@ -203,9 +220,79 @@ export function useDatabasePageState() {
     refetch,
   });
 
+  const updateInquiryStatus = useCallback(async (id, nextStatus) => {
+    if (!id || !nextStatus) return;
+    setInquiryBusy(true);
+    try {
+      const resp = await fetch('/api/booking-inquiries-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id, status: nextStatus }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok && json?.ok) {
+        refetchInquiries();
+        setSelected((cur) => (cur?.type === 'inquiry' && cur.id === id ? { ...cur, data: json.inquiry || { ...cur.data, status: nextStatus } } : cur));
+      }
+    } finally {
+      setInquiryBusy(false);
+    }
+  }, [refetchInquiries]);
+
+  const deleteInquiry = useCallback(async (id) => {
+    if (!id) return;
+    if (typeof window !== 'undefined' && !window.confirm('Delete this booking inquiry?')) return;
+    setInquiryBusy(true);
+    try {
+      const resp = await fetch('/api/booking-inquiries-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id }),
+      });
+      if (resp.ok) {
+        refetchInquiries();
+        setSelected((cur) => (cur?.type === 'inquiry' && cur.id === id ? null : cur));
+        setMobileView('left');
+      }
+    } finally {
+      setInquiryBusy(false);
+    }
+  }, [refetchInquiries]);
+
+  const convertInquiryToClient = useCallback(async (inquiry) => {
+    if (!inquiry) return;
+    const rawContact = String(inquiry.contact_value || '').trim();
+    const formattedContact = String(inquiry.contact_channel || '').toLowerCase() === 'instagram'
+      ? (rawContact ? `@${rawContact.replace(/^@+/, '')}` : '')
+      : (rawContact ? `+${rawContact.replace(/[^\d]/g, '')}` : '');
+    setDraft({
+      title: 'Ms.',
+      name: String(inquiry.name || '').trim(),
+      contact: formattedContact,
+    });
+    setSaveStatus('');
+    setTab('clients');
+    setSelected({ type: 'new', data: { fromInquiryId: inquiry.id } });
+    setMobileView('right');
+    if (String(inquiry.status || 'new').toLowerCase() !== 'converted') {
+      await updateInquiryStatus(inquiry.id, 'converted');
+    }
+  }, [updateInquiryStatus]);
+
   return {
     tab,
     setTab,
+    inquiryFilter,
+    setInquiryFilter,
+    inquiryBusy,
+    inquiriesStatus,
+    newInquiryCount,
+    refetchInquiries,
+    updateInquiryStatus,
+    deleteInquiry,
+    convertInquiryToClient,
     quickFilter,
     setQuickFilter,
     quickFilterCounts,
