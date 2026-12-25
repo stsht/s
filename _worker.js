@@ -11,6 +11,8 @@ import {
 } from './src/utils/googleDrive.js';
 
 const ALLOWED_ORIGINS = new Set([
+  'https://starshots.id',
+  'https://www.starshots.id',
   'https://sshots.pages.dev',
   'https://www.sshots.pages.dev',
   'https://starshots.pages.dev',
@@ -92,7 +94,7 @@ const GALLERY_PASSWORD_LENGTH = 7;
 // Pages project host. Admin/internal routes (/db, /inv, /l)
 // do not depend on this — they are served from whatever origin the
 // operator is currently logged in to.
-const PUBLIC_SITE = 'https://sshots.pages.dev';
+const PUBLIC_SITE = 'https://starshots.id';
 const LOGO_PATH = '/logo-hero.png';
 const ADMIN_SESSION_COOKIE = 'ss_admin_session';
 const ADMIN_SESSION_MS = 60 * 60 * 1000;
@@ -7135,7 +7137,7 @@ const GOOGLE_DRIVE_TOKEN_PREFIX = 'ss_drive_enc:v1:';
 function getGoogleDriveOAuthConfig(env, requestUrl) {
   const clientId = String(env?.GOOGLE_DRIVE_CLIENT_ID || '').trim();
   const clientSecret = String(env?.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
-  const origin = requestUrl ? new URL(requestUrl).origin : 'https://sshots.pages.dev';
+  const origin = requestUrl ? new URL(requestUrl).origin : 'https://starshots.id';
   const redirectUri = `${origin}/api/google-drive-callback`;
   return {
     configured: Boolean(clientId && clientSecret),

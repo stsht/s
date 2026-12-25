@@ -1732,7 +1732,7 @@ function GalleryLinks({ payload }) {
                 if (guestShareBusy) return;
                 const origin = typeof window !== 'undefined' && window.location?.origin
                   ? window.location.origin
-                  : 'https://sshots.pages.dev';
+                  : 'https://starshots.id';
                 const copyText = async (text) => {
                   if (navigator.clipboard?.writeText) {
                     await navigator.clipboard.writeText(text);

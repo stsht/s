@@ -7,7 +7,7 @@ import {
 } from '../../../utils/salutationPrefs.js';
 import { copyToClipboard } from '../delivery/deliveryHelpers.js';
 
-const PUBLIC_ORIGIN = 'https://sshots.pages.dev';
+const PUBLIC_ORIGIN = 'https://starshots.id';
 
 export function ClientVaultSection({ client, sessionCount = 0, onRefresh }) {
   const clientId = String(client?.client_id || '').trim();
