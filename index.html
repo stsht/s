@@ -237,13 +237,13 @@
 
     /* ================= HERO ================= */
     .hero {
-      padding: 68px 0 40px;
+      padding: 52px 0 36px;
       text-align: center;
     }
 
     .hero-heading-wrap {
       max-width: 780px;
-      margin: 0 auto 48px;
+      margin: 0 auto 38px;
       padding: 0 24px;
     }
 
@@ -741,10 +741,11 @@
       backdrop-filter: blur(22px);
       -webkit-backdrop-filter: blur(22px);
       display: none;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
       padding: 20px;
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
     }
 
     .backdrop.is-open {
@@ -754,9 +755,10 @@
     .modal-sheet {
       width: 100%;
       max-width: 440px;
+      margin: auto 0;
       background: #FFFFFF;
       border-radius: 20px;
-      padding: 32px;
+      padding: 24px 28px;
       box-shadow: 0 28px 70px rgba(0, 0, 0, 0.14);
     }
 
@@ -813,7 +815,7 @@
     .field-group {
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 11px;
     }
 
     .field-label {
@@ -838,7 +840,7 @@
 
     .field-textarea {
       height: auto;
-      min-height: 78px;
+      min-height: 64px;
       padding: 11px 14px;
       resize: vertical;
     }
@@ -1074,9 +1076,9 @@
   <main id="top">
     <section class="hero">
       <div class="hero-heading-wrap">
-        <h1 class="hero-title">Photography shaped by light, delivered beautifully.</h1>
+        <h1 class="hero-title">Moments worth keeping</h1>
         <p class="hero-sub">
-          Family milestones, intimate weddings, and evening celebrations in Medan — hand-graded with calm natural color and hosted privately at starshots.id.
+          Family, birthday &amp; studio photography in Medan
         </p>
         <div class="hero-actions">
           <button type="button" class="btn-primary" id="btnOpenInquiryHero">Check Availability &rarr;</button>
@@ -1122,9 +1124,9 @@
         <div class="vault-grid">
           <div>
             <div class="vault-eyebrow">starshots.id Experience</div>
-            <h2 class="vault-title">Every celebration, neatly in one private vault.</h2>
+            <h2 class="vault-title">Your private gallery</h2>
             <p class="vault-desc">
-              Beyond shoot day, returning families and couples receive a calm, private archive built to feel effortless on phone, tablet, and desktop.
+              View, favorite, and download full-resolution photos from any device
             </p>
             <div class="vault-highlights">
               <div class="vault-point"><span class="vault-dot"></span>Direct 7- or 12-character private gallery access</div>
@@ -1155,9 +1157,9 @@
 
     <section class="inquire-section" id="inquire">
       <div class="container inquire-wrap">
-        <h2 class="inquire-title">Save your date.</h2>
+        <h2 class="inquire-title">Save your date</h2>
         <p class="inquire-sub">
-          Select an occasion below to check availability — leave your WhatsApp or Instagram and our studio will reply directly.
+          Pick your occasion and leave your WhatsApp or Instagram
         </p>
 
         <div class="occasion-picker" id="occasionPicker" role="tablist" aria-label="Select session type">
@@ -1195,7 +1197,7 @@
       </div>
       <h3 class="sheet-title" id="portalTitle">Open your gallery</h3>
       <p class="sheet-sub">
-        Enter the 7- or 12-character code from your StarShots delivery link, or paste the full URL.
+        Enter your gallery code or paste your link
       </p>
 
       <form id="portalForm" novalidate>
@@ -1225,7 +1227,7 @@
       </div>
       <h3 class="sheet-title" id="inquiryTitle">Check availability</h3>
       <p class="sheet-sub">
-        Share a few details and we will reach out via your preferred channel.
+        We'll reply via your WhatsApp or Instagram
       </p>
 
       <form id="inquiryForm" novalidate>
