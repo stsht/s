@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StarShots — Editorial Photography Studio | Medan, Indonesia</title>
+  <title>StarShots</title>
   <meta name="description" content="StarShots is an editorial photography studio based in Medan, Indonesia — documenting family milestones, children's birthdays, intimate weddings, and evening celebrations with private online client galleries." />
   <meta name="robots" content="index,follow" />
   <link rel="canonical" href="https://starshots.id/" />
@@ -13,13 +13,13 @@
   <meta property="og:site_name" content="StarShots" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://starshots.id/" />
-  <meta property="og:title" content="StarShots — Editorial Photography Studio | Medan" />
+  <meta property="og:title" content="StarShots" />
   <meta property="og:description" content="Family milestones, intimate weddings, and evening celebrations in Medan — hand-graded with calm natural color and hosted privately at starshots.id." />
   <meta property="og:image" content="https://starshots.id/og-cover.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="StarShots — Editorial Photography Studio | Medan" />
+  <meta name="twitter:title" content="StarShots" />
   <meta name="twitter:description" content="Photography shaped by light, delivered beautifully. Private client galleries &amp; editorial coverage in Medan, Indonesia." />
   <meta name="twitter:image" content="https://starshots.id/og-cover.jpg" />
 
@@ -436,18 +436,14 @@
 
     .fluid-gallery {
       display: grid;
-      grid-template-columns: repeat(12, 1fr);
-      gap: 44px 28px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 36px 24px;
       align-items: start;
     }
 
     .story-card {
       cursor: pointer;
     }
-
-    .story-card.span-7 { grid-column: span 7; }
-    .story-card.span-5 { grid-column: span 5; }
-    .story-card.span-6 { grid-column: span 6; }
 
     .story-media {
       width: 100%;
@@ -456,9 +452,8 @@
       background: var(--surface);
     }
 
-    .story-card.span-7 .story-media { aspect-ratio: 16 / 10; }
-    .story-card.span-5 .story-media { aspect-ratio: 4 / 4.2; }
-    .story-card.span-6 .story-media { aspect-ratio: 4 / 3; }
+    .story-card.is-portrait .story-media { aspect-ratio: 4 / 5; }
+    .story-card.is-landscape .story-media { aspect-ratio: 3 / 2; }
 
     .story-media img {
       width: 100%;
@@ -1017,14 +1012,8 @@
     }
 
     @media (max-width: 960px) {
-      .story-card.span-7,
-      .story-card.span-5,
-      .story-card.span-6 {
-        grid-column: span 6;
-      }
-      .story-card.span-7 .story-media,
-      .story-card.span-5 .story-media {
-        aspect-ratio: 4 / 3;
+      .fluid-gallery {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
       .vault-grid {
         grid-template-columns: 1fr;
@@ -1045,10 +1034,8 @@
       .hero-stage { aspect-ratio: 4 / 3; border-radius: 14px; }
       .work-section { padding: 72px 0; }
       .fluid-gallery { gap: 32px 16px; }
-      .story-card.span-7,
-      .story-card.span-5,
-      .story-card.span-6 {
-        grid-column: span 12;
+      .fluid-gallery {
+        grid-template-columns: 1fr;
       }
       .vault-band { padding: 72px 0; }
       .float-cluster { height: 280px; }
@@ -1099,18 +1086,18 @@
 
       <div class="container-wide">
         <div class="hero-stage" id="heroStage">
-          <div class="hero-slide is-active" data-caption="Family &amp; Birthday — Sunlit Conservatory">
-            <img src="/portfolio/family-birthday.jpg" alt="Sunlit conservatory family birthday celebration" />
+          <div class="hero-slide is-active" data-caption="Rochelle · 1st Birthday Celebration">
+            <img src="/portfolio/hero-rochelle.jpg" alt="Candid family high-five moment at Rochelle's 1st birthday" />
           </div>
-          <div class="hero-slide" data-caption="Intimate Wedding — Pavilion Vows">
-            <img src="/portfolio/wedding.jpg" alt="Sunlit editorial wedding couple portrait" loading="lazy" />
+          <div class="hero-slide" data-caption="Cleon · 4th Birthday Magic Show">
+            <img src="/portfolio/hero-cleon.jpg" alt="Candid magic show interaction at Cleon's 4th birthday" loading="lazy" />
           </div>
-          <div class="hero-slide" data-caption="Evening Celebration — Candlelight Gala">
-            <img src="/portfolio/evening.jpg" alt="Evening gala reception toast" loading="lazy" />
+          <div class="hero-slide" data-caption="Anson · 6th Birthday at School">
+            <img src="/portfolio/hero-anson.jpg" alt="Joyful candid moment at Anson's 6th birthday celebration" loading="lazy" />
           </div>
         </div>
         <div class="hero-meta-row">
-          <span class="hero-caption" id="heroCaption">Family &amp; Birthday — Sunlit Conservatory</span>
+          <span class="hero-caption" id="heroCaption">Rochelle · 1st Birthday Celebration</span>
           <div class="hero-dots" role="tablist" aria-label="Hero showcase">
             <button type="button" class="hero-dot is-active" data-slide="0" aria-label="Slide 1"></button>
             <button type="button" class="hero-dot" data-slide="1" aria-label="Slide 2"></button>
@@ -1124,11 +1111,6 @@
       <div class="container">
         <div class="section-top">
           <h2 class="section-title">Selected Work</h2>
-          <div class="seg-filter" id="segFilter" role="tablist" aria-label="Filter stories">
-            <button type="button" class="seg-btn is-active" data-filter="all">All</button>
-            <button type="button" class="seg-btn" data-filter="family">Family &amp; Weddings</button>
-            <button type="button" class="seg-btn" data-filter="events">Events &amp; Portraits</button>
-          </div>
         </div>
 
         <div class="fluid-gallery" id="fluidGallery"></div>
@@ -1154,13 +1136,13 @@
 
           <div class="float-cluster" aria-label="Floating preview of StarShots private gallery archive">
             <div class="float-card float-top-left">
-              <img src="/portfolio/wedding.jpg" alt="Wedding gallery preview" loading="lazy" />
+              <img src="/portfolio/studio-alden.jpg" alt="Alden studio milestone preview" style="object-position:center 60%;" loading="lazy" />
             </div>
             <div class="float-card float-center">
-              <img src="/portfolio/family-birthday.jpg" alt="Family birthday gallery preview" loading="lazy" />
+              <img src="/portfolio/hero-rochelle.jpg" alt="Rochelle 1st birthday candid preview" loading="lazy" />
             </div>
             <div class="float-card float-bottom-right">
-              <img src="/portfolio/evening.jpg" alt="Evening reception gallery preview" loading="lazy" />
+              <img src="/portfolio/studio-rita.jpg" alt="Family studio portrait preview" style="object-position:center 28%;" loading="lazy" />
             </div>
             <div class="float-badge">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -1320,43 +1302,53 @@
       const STORIES = [
         {
           id: 's1',
-          title: 'The Conservatory First Birthday',
-          tag: 'Family & Birthday',
-          group: 'family',
-          span: 'span-7',
-          img: '/portfolio/family-birthday.jpg',
-          pos: 'center 42%'
+          title: 'Alden · Studio Milestone',
+          tag: 'Studio',
+          orient: 'is-portrait',
+          img: '/portfolio/studio-alden.jpg',
+          pos: 'center 58%'
         },
         {
           id: 's2',
-          title: 'Atelier Window Portrait',
-          tag: 'Editorial Portrait',
-          group: 'events',
-          span: 'span-5',
-          img: '/portfolio/portrait.jpg',
-          pos: 'center 20%'
+          title: 'Ms. Rita · Family Portrait',
+          tag: 'Family Studio',
+          orient: 'is-portrait',
+          img: '/portfolio/studio-rita.jpg',
+          pos: 'center 28%'
         },
         {
           id: 's3',
-          title: 'Pavilion Garden Vows',
-          tag: 'Wedding',
-          group: 'family',
-          span: 'span-5',
-          img: '/portfolio/wedding.jpg',
-          pos: 'center 25%'
+          title: 'Genevie · Turning Three',
+          tag: 'Studio',
+          orient: 'is-portrait',
+          img: '/portfolio/studio-genevie.jpg',
+          pos: 'center 40%'
         },
         {
           id: 's4',
-          title: 'Candlelight Ballroom Reception',
-          tag: 'Evening Event',
-          group: 'events',
-          span: 'span-7',
-          img: '/portfolio/evening.jpg',
-          pos: 'center 45%'
+          title: 'Rochelle · 1st Birthday',
+          tag: 'Celebration',
+          orient: 'is-landscape',
+          img: '/portfolio/hero-rochelle.jpg',
+          pos: 'center 32%'
+        },
+        {
+          id: 's5',
+          title: 'Cleon · 4th Birthday',
+          tag: 'Celebration',
+          orient: 'is-landscape',
+          img: '/portfolio/hero-cleon.jpg',
+          pos: 'center 35%'
+        },
+        {
+          id: 's6',
+          title: 'Anson · 6th Birthday',
+          tag: 'School Party',
+          orient: 'is-landscape',
+          img: '/portfolio/hero-anson.jpg',
+          pos: 'center 30%'
         }
       ];
-
-      let activeFilter = 'all';
       let visibleStories = STORIES.slice();
       let lbIdx = 0;
       let currentSlide = 0;
@@ -1418,18 +1410,14 @@
 
       /* Fluid gallery */
       const fluidGallery = document.getElementById('fluidGallery');
-      const segFilter = document.getElementById('segFilter');
 
       function renderGallery() {
-        visibleStories = activeFilter === 'all'
-          ? STORIES
-          : STORIES.filter((item) => item.group === activeFilter);
+        visibleStories = STORIES.slice();
 
         const frag = document.createDocumentFragment();
         visibleStories.forEach((item, idx) => {
-          const spanClass = activeFilter === 'all' ? item.span : 'span-6';
           const article = document.createElement('article');
-          article.className = `story-card ${spanClass}`;
+          article.className = `story-card ${item.orient}`;
           article.setAttribute('data-idx', String(idx));
           article.tabIndex = 0;
           article.setAttribute('role', 'button');
@@ -1460,13 +1448,7 @@
         fluidGallery.replaceChildren(frag);
       }
 
-      segFilter.addEventListener('click', (e) => {
-        const btn = e.target.closest('.seg-btn');
-        if (!btn) return;
-        activeFilter = btn.getAttribute('data-filter');
-        segFilter.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
-        renderGallery();
-      });
+
       renderGallery();
 
       /* Lightbox */
