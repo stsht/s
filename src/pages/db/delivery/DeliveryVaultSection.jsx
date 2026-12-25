@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { buildVaultMessage } from '../../../features/deliveries/deliveryMessages.js';
 import { copyToClipboard } from './deliveryHelpers.js';
 
-const PUBLIC_ORIGIN = 'https://sshots.pages.dev';
+const PUBLIC_ORIGIN = 'https://starshots.id';
 
 export function DeliveryVaultSection({ delivery, onUpdated }) {
   const vault = delivery?.client_vault || null;

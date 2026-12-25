@@ -591,7 +591,7 @@ export function LinkGeneratorPage() {
   // What the delivery card displays. Mirrors the legacy logic:
   // saved → strip protocol; valid candidate slug+pass → "Save first";
   // otherwise → site host as a placeholder hint.
-  const fallbackHost = typeof window !== 'undefined' ? window.location.host : 'sshots.pages.dev';
+  const fallbackHost = typeof window !== 'undefined' ? window.location.host : 'starshots.id';
   const deliveryDisplay = info.shortLink
     ? info.shortLink.replace(/^https?:\/\//, '')
     : info.slug && info.pass

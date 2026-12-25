@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { copyToClipboard } from './deliveryHelpers.js';
 
-const PUBLIC_ORIGIN = 'https://sshots.pages.dev';
+const PUBLIC_ORIGIN = 'https://starshots.id';
 
 export function DeliveryGuestShareSection({ delivery, onUpdated }) {
   const [busy, setBusy] = useState(false);
