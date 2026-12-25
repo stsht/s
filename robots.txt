@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /$
+Allow: /portfolio/
+Allow: /og-cover.jpg
+Disallow: /db
+Disallow: /edit
+Disallow: /cull
+Disallow: /g
+Disallow: /v/
+Disallow: /s/
+Disallow: /inv
+Disallow: /l
+Disallow: /t
+Disallow: /mlbb
+Disallow: /api/
+
+Sitemap: https://starshots.id/sitemap.xml

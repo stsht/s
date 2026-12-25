@@ -1,322 +1,1737 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="robots" content="noindex,nofollow">
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <meta property="og:title" content="StarShots" />
-  <meta property="og:description" content="Private Photo Delivery &amp; Personal Vault" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StarShots — Editorial Photography Studio | Medan, Indonesia</title>
+  <meta name="description" content="StarShots is an editorial photography studio based in Medan, Indonesia — documenting family milestones, children's birthdays, intimate weddings, and evening celebrations with private online client galleries." />
+  <meta name="robots" content="index,follow" />
+  <link rel="canonical" href="https://starshots.id/" />
+
+  <!-- Open Graph & Social Preview -->
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://sshots.pages.dev/icon-maskable-512.png" />
-  <meta property="og:image:width" content="512" />
-  <meta property="og:image:height" content="512" />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:image" content="https://sshots.pages.dev/icon-maskable-512.png" />
-  <title>StarShots — Private Client Portal</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta property="og:site_name" content="StarShots" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://starshots.id/" />
+  <meta property="og:title" content="StarShots — Editorial Photography Studio | Medan" />
+  <meta property="og:description" content="Family milestones, intimate weddings, and evening celebrations in Medan — hand-graded with calm natural color and hosted privately at starshots.id." />
+  <meta property="og:image" content="https://starshots.id/og-cover.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="StarShots — Editorial Photography Studio | Medan" />
+  <meta name="twitter:description" content="Photography shaped by light, delivered beautifully. Private client galleries &amp; editorial coverage in Medan, Indonesia." />
+  <meta name="twitter:image" content="https://starshots.id/og-cover.jpg" />
+
+  <!-- Icons & PWA -->
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#FFFFFF" />
+
+  <!-- Structured Data (LocalBusiness / Photography Studio) -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "ProfessionalService",
+      "name": "StarShots",
+      "url": "https://starshots.id/",
+      "logo": "https://starshots.id/logo-hero.png",
+      "image": "https://starshots.id/og-cover.jpg",
+      "description": "Editorial photography studio in Medan, Indonesia specializing in family milestones, children's birthdays, intimate weddings, and evening celebrations with private online client galleries.",
+      "address": {
+        "@type": "PostalAddress",
+        "addressLocality": "Medan",
+        "addressRegion": "North Sumatra",
+        "addressCountry": "ID"
+      },
+      "areaServed": "Medan, Indonesia",
+      "sameAs": [
+        "https://instagram.com/starshots.id"
+      ]
+    }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
   <style>
     :root {
-      color-scheme: light;
-      --bg: #ffffff;
-      --panel: #ffffff;
-      --field: #f8faff;
-      --ink: #1f1a17;
-      --muted: #5f6673;
-      --line: #dfe7f2;
-      --line-strong: #c8d5e8;
-      --accent: #5f95f5;
-      --danger: #b91c1c;
-      --shadow: 0 30px 90px rgba(15, 23, 42, 0.09);
-      --font: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --bg: #FFFFFF;
+      --surface: #F5F5F7;
+      --surface-hover: #ECECEF;
+      --ink: #1D1D1F;
+      --ink-2: #6E6E73;
+      --ink-3: #86868B;
+      --btn-radius: 10px;
+      --media-radius: 18px;
+      --shadow-float: 0 22px 54px rgba(0, 0, 0, 0.10), 0 4px 12px rgba(0, 0, 0, 0.04);
+      --font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        color-scheme: dark;
-        --bg: #111216;
-        --panel: #1e2024;
-        --field: #16181c;
-        --ink: #f6f8ff;
-        --muted: #9aa3b2;
-        --line: #2c2f35;
-        --line-strong: #3a3e46;
-        --accent: #8ab4ff;
-        --danger: #fca5a5;
-        --shadow: 0 30px 90px rgba(0, 0, 0, 0.44);
-      }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    a:focus:not(:focus-visible), button:focus:not(:focus-visible) { outline: none; }
-    a img, button img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
-    html, body { margin: 0; min-height: 100%; -webkit-text-size-adjust: 100%; }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
     body {
-      min-height: 100dvh; font-family: var(--font); color: var(--ink); background: var(--bg);
-      -webkit-font-smoothing: antialiased; position: relative; isolation: isolate;
-      padding: 20px; display: grid; place-items: center;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
     }
-    .ss-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: var(--bg); }
-    .ss-bg::before {
-      content: ""; position: absolute; inset: 0;
-      background: radial-gradient(ellipse 72rem 34rem at 50% 112%, rgba(17,17,17,.045), transparent 72%),
-        radial-gradient(ellipse 52rem 28rem at 0% 0%, rgba(17,17,17,.022), transparent 70%),
-        radial-gradient(ellipse 52rem 28rem at 100% 100%, rgba(17,17,17,.028), transparent 70%);
+
+    img {
+      display: block;
+      max-width: 100%;
     }
-    @media (prefers-color-scheme: dark) {
-      .ss-bg::before {
-        background: radial-gradient(ellipse 72rem 34rem at 50% 112%, rgba(255,255,255,.055), transparent 72%),
-          radial-gradient(ellipse 52rem 28rem at 0% 0%, rgba(255,255,255,.022), transparent 70%),
-          radial-gradient(ellipse 52rem 28rem at 100% 100%, rgba(255,255,255,.032), transparent 70%);
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font-family: inherit;
+      background: none;
+      border: none;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    .container-wide {
+      width: 100%;
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* ================= NAVBAR ================= */
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      height: 64px;
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      transition: background-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .header.is-scrolled {
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+    }
+
+    .header-inner {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand img {
+      height: 22px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+    }
+
+    .nav a {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--ink-2);
+      transition: color 0.2s ease;
+    }
+
+    .nav a:hover {
+      color: var(--ink);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn-nav-portal {
+      height: 36px;
+      padding: 0 15px;
+      border-radius: var(--btn-radius);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      transition: background-color 0.2s ease;
+    }
+
+    .btn-nav-portal:hover {
+      background: var(--surface-hover);
+    }
+
+    .menu-btn {
+      display: none;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--btn-radius);
+      background: var(--surface);
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mobile-menu {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      padding: 12px 24px 20px;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+    }
+
+    .mobile-menu.is-open {
+      display: flex;
+    }
+
+    .mobile-menu a {
+      padding: 11px 12px;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .mobile-menu a:hover {
+      background: var(--surface);
+    }
+
+    /* ================= HERO ================= */
+    .hero {
+      padding: 68px 0 40px;
+      text-align: center;
+    }
+
+    .hero-heading-wrap {
+      max-width: 780px;
+      margin: 0 auto 48px;
+      padding: 0 24px;
+    }
+
+    .hero-title {
+      font-size: clamp(2.4rem, 5.2vw, 4.15rem);
+      font-weight: 700;
+      line-height: 1.07;
+      letter-spacing: -0.038em;
+      color: var(--ink);
+      margin-bottom: 18px;
+    }
+
+    .hero-sub {
+      font-size: clamp(1rem, 1.8vw, 1.18rem);
+      font-weight: 400;
+      line-height: 1.55;
+      color: var(--ink-2);
+      max-width: 540px;
+      margin: 0 auto 30px;
+      letter-spacing: -0.01em;
+    }
+
+    .hero-actions {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 46px;
+      padding: 0 24px;
+      border-radius: var(--btn-radius);
+      background: var(--ink);
+      color: #FFFFFF;
+      font-size: 0.9rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      transition: transform 0.18s ease, opacity 0.2s ease;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.88;
+      transform: translateY(-1px);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-soft {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 46px;
+      padding: 0 22px;
+      border-radius: var(--btn-radius);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.9rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      transition: background-color 0.2s ease;
+    }
+
+    .btn-soft:hover {
+      background: var(--surface-hover);
+    }
+
+    .hero-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 700px;
+      border-radius: var(--media-radius);
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .hero-slide {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      transition: opacity 1.1s ease;
+    }
+
+    .hero-slide.is-active {
+      opacity: 1;
+    }
+
+    .hero-slide img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 40%;
+      transform: scale(1.025);
+      transition: transform 6.5s ease-out;
+    }
+
+    .hero-slide.is-active img {
+      transform: scale(1);
+    }
+
+    .hero-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 6px 0;
+      gap: 16px;
+    }
+
+    .hero-caption {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--ink-3);
+    }
+
+    .hero-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hero-dot {
+      width: 24px;
+      height: 4px;
+      border-radius: 3px;
+      background: #E2E2E6;
+      transition: width 0.25s ease, background-color 0.25s ease;
+    }
+
+    .hero-dot.is-active {
+      width: 40px;
+      background: var(--ink);
+    }
+
+    /* ================= FLUID EDITORIAL GALLERY ================= */
+    .work-section {
+      padding: 112px 0 120px;
+    }
+
+    .section-top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 44px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      font-size: clamp(1.85rem, 3.2vw, 2.5rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+
+    .seg-filter {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: var(--btn-radius);
+      background: var(--surface);
+      gap: 2px;
+    }
+
+    .seg-btn {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 7px;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--ink-2);
+      transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .seg-btn.is-active {
+      background: #FFFFFF;
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+
+    .fluid-gallery {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 44px 28px;
+      align-items: start;
+    }
+
+    .story-card {
+      cursor: pointer;
+    }
+
+    .story-card.span-7 { grid-column: span 7; }
+    .story-card.span-5 { grid-column: span 5; }
+    .story-card.span-6 { grid-column: span 6; }
+
+    .story-media {
+      width: 100%;
+      overflow: hidden;
+      border-radius: var(--media-radius);
+      background: var(--surface);
+    }
+
+    .story-card.span-7 .story-media { aspect-ratio: 16 / 10; }
+    .story-card.span-5 .story-media { aspect-ratio: 4 / 4.2; }
+    .story-card.span-6 .story-media { aspect-ratio: 4 / 3; }
+
+    .story-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .story-card:hover .story-media img {
+      transform: scale(1.03);
+    }
+
+    .story-label-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 4px 0;
+    }
+
+    .story-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    .story-tag {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+
+    /* ================= PRIVATE VAULT BAND ================= */
+    .vault-band {
+      background: var(--surface);
+      padding: 104px 0;
+    }
+
+    .vault-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.05fr;
+      gap: 64px;
+      align-items: center;
+    }
+
+    .vault-eyebrow {
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      margin-bottom: 12px;
+    }
+
+    .vault-title {
+      font-size: clamp(2rem, 3.5vw, 2.75rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      margin-bottom: 16px;
+    }
+
+    .vault-desc {
+      font-size: 1rem;
+      line-height: 1.65;
+      color: var(--ink-2);
+      max-width: 440px;
+      margin-bottom: 28px;
+    }
+
+    .vault-highlights {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 32px;
+    }
+
+    .vault-point {
+      font-size: 0.92rem;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .vault-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 2px;
+      background: var(--ink);
+      flex-shrink: 0;
+    }
+
+    .float-cluster {
+      position: relative;
+      height: 410px;
+      width: 100%;
+    }
+
+    .float-card {
+      position: absolute;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #FFFFFF;
+      padding: 6px;
+      box-shadow: var(--shadow-float);
+      will-change: transform;
+    }
+
+    .float-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 11px;
+    }
+
+    .float-center {
+      width: 62%;
+      aspect-ratio: 4 / 3;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 3;
+      animation: floatMain 6.5s ease-in-out infinite;
+    }
+
+    .float-top-left {
+      width: 34%;
+      aspect-ratio: 4 / 3;
+      top: 6%;
+      left: 0%;
+      z-index: 2;
+      animation: floatAltA 7.2s ease-in-out infinite;
+    }
+
+    .float-bottom-right {
+      width: 36%;
+      aspect-ratio: 4 / 3;
+      bottom: 4%;
+      right: 0%;
+      z-index: 4;
+      animation: floatAltB 6.8s ease-in-out infinite;
+    }
+
+    .float-badge {
+      position: absolute;
+      top: 10%;
+      right: 8%;
+      z-index: 5;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      padding: 10px 14px;
+      border-radius: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.10);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      animation: floatBadge 5.8s ease-in-out infinite;
+    }
+
+    @keyframes floatMain {
+      0%, 100% { transform: translate(-50%, -50%) translateY(0px); }
+      50% { transform: translate(-50%, -50%) translateY(-8px); }
+    }
+
+    @keyframes floatAltA {
+      0%, 100% { transform: translateY(0px) rotate(-1.5deg); }
+      50% { transform: translateY(9px) rotate(-0.5deg); }
+    }
+
+    @keyframes floatAltB {
+      0%, 100% { transform: translateY(0px) rotate(1.5deg); }
+      50% { transform: translateY(-9px) rotate(0.5deg); }
+    }
+
+    @keyframes floatBadge {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .float-center, .float-top-left, .float-bottom-right, .float-badge {
+        animation: none;
       }
     }
-    .portal-card {
-      position: relative; z-index: 1; width: min(100%, 460px); padding: 40px 34px 30px;
-      border-radius: 28px; border: 1px solid var(--line-strong); background: var(--panel);
-      box-shadow: var(--shadow); text-align: center;
+
+    /* ================= INQUIRE SECTION ================= */
+    .inquire-section {
+      padding: 120px 0;
+      text-align: center;
     }
-    .portal-logo { display: inline-block; margin-bottom: 26px; }
-    .portal-logo img { width: min(172px, 52vw); height: auto; display: block; }
-    .portal-eyebrow { margin: 0 0 8px; font-size: .66rem; font-weight: 650; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); }
-    h1 { margin: 0 0 10px; font-size: clamp(1.42rem,3.8vw,1.72rem); font-weight: 600; line-height: 1.2; letter-spacing: -.028em; color: var(--ink); }
-    .portal-desc { margin: 0 auto 26px; max-width: 34ch; font-size: .86rem; font-weight: 450; line-height: 1.58; color: var(--muted); }
-    .portal-form { display: flex; gap: 8px; width: 100%; }
-    .portal-input {
-      flex: 1 1 auto; min-width: 0; height: 42px; padding: 0 14px;
-      border: 1px solid color-mix(in srgb,var(--line) 90%,transparent); border-radius: 10px;
-      background: var(--field); color: var(--ink); font: 500 .86rem/1 var(--font);
-      letter-spacing: .01em; outline: none; transition: border-color 140ms ease,box-shadow 140ms ease;
+
+    .inquire-wrap {
+      max-width: 600px;
+      margin: 0 auto;
     }
-    .portal-input::placeholder { color: color-mix(in srgb,var(--muted) 72%,transparent); }
-    .portal-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent); }
-    .portal-btn {
-      flex: 0 0 auto; height: 42px; padding: 0 18px; border: 1px solid var(--ink);
-      border-radius: 10px; background: var(--ink); color: var(--panel);
-      font: 600 .82rem/1 var(--font); letter-spacing: -.01em; cursor: pointer;
-      transition: opacity 140ms ease,background 140ms ease;
+
+    .inquire-title {
+      font-size: clamp(2rem, 4vw, 3rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      margin-bottom: 14px;
     }
-    .portal-btn:hover { opacity: .88; }
-    @media (prefers-color-scheme: dark) {
-      .portal-btn { background: #2c3038; border-color: rgba(255,255,255,.12); color: #f4f6fa; box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
-      .portal-btn:hover { opacity: 1; background: #353a44; }
+
+    .inquire-sub {
+      font-size: 1rem;
+      color: var(--ink-2);
+      margin-bottom: 32px;
     }
-    .portal-error { margin: 10px 0 0; min-height: 18px; font-size: .76rem; font-weight: 500; color: var(--danger); text-align: left; }
-    .portal-recent {
-      margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb,var(--line) 70%,transparent);
-      text-align: left;
+
+    .occasion-picker {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: var(--btn-radius);
+      background: var(--surface);
+      gap: 2px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-bottom: 28px;
     }
-    .portal-recent[hidden] { display: none; }
-    .portal-recent-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+
+    .occ-btn {
+      height: 36px;
+      padding: 0 15px;
+      border-radius: 7px;
+      font-size: 0.84rem;
+      font-weight: 500;
+      color: var(--ink-2);
+      transition: all 0.2s ease;
     }
-    .portal-recent-title {
-      margin: 0; font-size: .64rem; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
+
+    .occ-btn.is-active {
+      background: #FFFFFF;
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
     }
-    .portal-recent-clear {
-      appearance: none; border: 0; padding: 2px 4px; background: transparent; color: var(--muted);
-      font: 500 .7rem/1 var(--font); cursor: pointer; transition: color 140ms ease;
+
+    /* ================= FOOTER ================= */
+    .footer {
+      padding: 28px 0 36px;
+      font-size: 0.8rem;
+      color: var(--ink-3);
     }
-    .portal-recent-clear:hover { color: var(--ink); }
-    .portal-recent-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-    .portal-recent-item {
-      display: flex; align-items: center; gap: 6px; border-radius: 10px;
-      border: 1px solid color-mix(in srgb,var(--line) 78%,transparent);
-      background: var(--field); transition: border-color 140ms ease,background 140ms ease;
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
     }
-    .portal-recent-item:hover { border-color: var(--line-strong); }
-    .portal-recent-link {
-      flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 9px 6px 9px 12px; color: var(--ink); text-decoration: none;
+
+    .footer-links {
+      display: flex;
+      gap: 24px;
+      align-items: center;
     }
-    .portal-recent-label {
-      min-width: 0; font-size: .8rem; font-weight: 550; letter-spacing: -.01em;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+
+    .footer-links a, .footer-links button {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--ink-2);
+      transition: color 0.2s ease;
     }
-    .portal-recent-code {
-      flex: 0 0 auto; font-size: .68rem; font-weight: 500; color: var(--muted);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    .footer-links a:hover, .footer-links button:hover {
+      color: var(--ink);
     }
-    .portal-recent-remove {
-      flex: 0 0 auto; appearance: none; width: 28px; height: 28px; margin-right: 4px;
-      border: 0; border-radius: 7px; background: transparent; color: var(--muted);
-      font: 500 1rem/1 var(--font); cursor: pointer; display: inline-grid; place-items: center;
-      transition: color 140ms ease,background 140ms ease;
+
+    /* ================= MODALS ================= */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      overflow-y: auto;
     }
-    .portal-recent-remove:hover { color: var(--ink); background: color-mix(in srgb,var(--line) 65%,transparent); }
-    .portal-footer {
-      margin-top: 22px; padding-top: 18px; border-top: 1px solid color-mix(in srgb,var(--line) 75%,transparent);
-      display: flex; align-items: center; justify-content: center; gap: 12px; font-size: .78rem; color: var(--muted);
+
+    .backdrop.is-open {
+      display: flex;
     }
-    .portal-ig { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; text-decoration: none; transition: opacity 140ms ease; }
-    .portal-ig:hover { opacity: .72; }
-    .portal-ig svg { width: 16px; height: 16px; flex-shrink: 0; }
-    @media (max-width: 480px) {
-      .portal-card { padding: 32px 22px 24px; border-radius: 24px; }
-      .portal-form { flex-direction: column; }
-      .portal-btn { width: 100%; }
+
+    .modal-sheet {
+      width: 100%;
+      max-width: 440px;
+      background: #FFFFFF;
+      border-radius: 20px;
+      padding: 32px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.14);
+    }
+
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .sheet-eyebrow {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .close-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.15rem;
+      color: var(--ink-2);
+    }
+
+    .close-circle:hover {
+      background: var(--surface-hover);
+      color: var(--ink);
+    }
+
+    .sheet-title {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      margin-bottom: 6px;
+    }
+
+    .sheet-sub {
+      font-size: 0.875rem;
+      color: var(--ink-2);
+      margin-bottom: 20px;
+    }
+
+    .portal-input-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-2);
+      margin-bottom: 6px;
+    }
+
+    .field-input, .field-select, .field-textarea {
+      width: 100%;
+      height: 44px;
+      padding: 0 14px;
+      border-radius: var(--btn-radius);
+      border: none;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.9rem;
+    }
+
+    .field-textarea {
+      height: auto;
+      min-height: 78px;
+      padding: 11px 14px;
+      resize: vertical;
+    }
+
+    .field-input:focus, .field-select:focus, .field-textarea:focus {
+      outline: 2px solid var(--ink);
+      outline-offset: -2px;
+    }
+
+    .channel-toggle {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 4px;
+      border-radius: var(--btn-radius);
+      background: var(--surface);
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+
+    .channel-btn {
+      height: 34px;
+      border-radius: 7px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-2);
+      transition: all 0.18s ease;
+    }
+
+    .channel-btn.is-active {
+      background: #FFFFFF;
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+
+    .portal-go {
+      height: 44px;
+      padding: 0 18px;
+      border-radius: var(--btn-radius);
+      background: var(--ink);
+      color: #FFFFFF;
+      font-size: 0.875rem;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .form-err {
+      font-size: 0.78rem;
+      color: #C83A37;
+      margin-top: 8px;
+      min-height: 18px;
+    }
+
+    .hp-field {
+      position: absolute;
+      left: -9999px;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .recent-section {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .recent-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--ink-3);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .recent-items {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .recent-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--surface);
+      font-size: 0.84rem;
+      font-weight: 500;
+      color: var(--ink);
+      transition: background-color 0.15s ease;
+    }
+
+    .recent-row:hover {
+      background: var(--surface-hover);
+    }
+
+    /* Lightbox */
+    .lightbox-wrap {
+      width: 100%;
+      max-width: 980px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .lightbox-media {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      max-height: 76vh;
+    }
+
+    .lightbox-media img {
+      max-height: 76vh;
+      width: auto;
+      border-radius: 16px;
+      box-shadow: var(--shadow-float);
+      object-fit: contain;
+    }
+
+    .lightbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 6px;
+      gap: 16px;
+    }
+
+    .lb-btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      background: var(--surface);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .lb-btn:hover {
+      background: var(--surface-hover);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 160;
+      padding: 13px 18px;
+      border-radius: 10px;
+      background: var(--ink);
+      color: #FFFFFF;
+      font-size: 0.85rem;
+      font-weight: 500;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.18);
+      opacity: 0;
+      transform: translateY(14px);
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      max-width: 360px;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 960px) {
+      .story-card.span-7,
+      .story-card.span-5,
+      .story-card.span-6 {
+        grid-column: span 6;
+      }
+      .story-card.span-7 .story-media,
+      .story-card.span-5 .story-media {
+        aspect-ratio: 4 / 3;
+      }
+      .vault-grid {
+        grid-template-columns: 1fr;
+        gap: 48px;
+      }
+      .float-cluster {
+        height: 340px;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .nav { display: none; }
+      .menu-btn { display: inline-flex; }
+      .container { padding: 0 20px; }
+      .container-wide { padding: 0 14px; }
+      .hero { padding: 40px 0 24px; }
+      .hero-heading-wrap { margin-bottom: 32px; }
+      .hero-stage { aspect-ratio: 4 / 3; border-radius: 14px; }
+      .work-section { padding: 72px 0; }
+      .fluid-gallery { gap: 32px 16px; }
+      .story-card.span-7,
+      .story-card.span-5,
+      .story-card.span-6 {
+        grid-column: span 12;
+      }
+      .vault-band { padding: 72px 0; }
+      .float-cluster { height: 280px; }
+      .inquire-section { padding: 80px 0; }
     }
   </style>
 </head>
 <body>
-  <div class="ss-bg" aria-hidden="true"></div>
-  <main class="portal-card">
-    <a class="portal-logo" href="/" aria-label="StarShots">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="/logo-hero-white.png">
-        <img src="/logo-hero.png" alt="StarShots">
-      </picture>
-    </a>
-    <p class="portal-eyebrow">Client Portal</p>
-    <h1>Your Delivery Space</h1>
-    <p class="portal-desc">Enter your gallery code to view your photos and invoice.</p>
-    <form class="portal-form" id="portal-form" novalidate>
-      <input id="portal-code" class="portal-input" type="text" inputmode="text" autocomplete="off"
-        autocapitalize="none" spellcheck="false" placeholder="Enter gallery code" aria-label="Gallery code">
-      <button class="portal-btn" type="submit">Open</button>
-    </form>
-    <p class="portal-error" id="portal-error" role="alert" aria-live="polite"></p>
-    <section class="portal-recent" id="portal-recent" hidden aria-label="Recently opened galleries"></section>
-    <footer class="portal-footer">
-      <a class="portal-ig" href="https://instagram.com/starshots.id" target="_blank" rel="noopener noreferrer">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="5"></rect><circle cx="12" cy="12" r="4"></circle>
-          <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"></circle>
-        </svg><span>@starshots.id</span>
+  <header class="header" id="siteHeader">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="StarShots Home">
+        <img src="/logo-hero.png" alt="StarShots" />
       </a>
-    </footer>
+
+      <nav class="nav" aria-label="Primary Navigation">
+        <a href="#work">Selected Work</a>
+        <a href="#vault">Private Vault</a>
+        <a href="#inquire">Booking</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn-nav-portal" id="btnOpenPortal">Client Portal</button>
+        <button type="button" class="menu-btn" id="btnMenuToggle" aria-label="Menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="#work">Selected Work</a>
+      <a href="#vault">Private Vault</a>
+      <a href="#inquire">Booking</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-heading-wrap">
+        <h1 class="hero-title">Photography shaped by light, delivered beautifully.</h1>
+        <p class="hero-sub">
+          Family milestones, intimate weddings, and evening celebrations in Medan — hand-graded with calm natural color and hosted privately at starshots.id.
+        </p>
+        <div class="hero-actions">
+          <button type="button" class="btn-primary" id="btnOpenInquiryHero">Check Availability &rarr;</button>
+          <button type="button" class="btn-soft" id="btnOpenPortalHero">Open Client Portal</button>
+        </div>
+      </div>
+
+      <div class="container-wide">
+        <div class="hero-stage" id="heroStage">
+          <div class="hero-slide is-active" data-caption="Family &amp; Birthday — Sunlit Conservatory">
+            <img src="/portfolio/family-birthday.jpg" alt="Sunlit conservatory family birthday celebration" />
+          </div>
+          <div class="hero-slide" data-caption="Intimate Wedding — Pavilion Vows">
+            <img src="/portfolio/wedding.jpg" alt="Sunlit editorial wedding couple portrait" loading="lazy" />
+          </div>
+          <div class="hero-slide" data-caption="Evening Celebration — Candlelight Gala">
+            <img src="/portfolio/evening.jpg" alt="Evening gala reception toast" loading="lazy" />
+          </div>
+        </div>
+        <div class="hero-meta-row">
+          <span class="hero-caption" id="heroCaption">Family &amp; Birthday — Sunlit Conservatory</span>
+          <div class="hero-dots" role="tablist" aria-label="Hero showcase">
+            <button type="button" class="hero-dot is-active" data-slide="0" aria-label="Slide 1"></button>
+            <button type="button" class="hero-dot" data-slide="1" aria-label="Slide 2"></button>
+            <button type="button" class="hero-dot" data-slide="2" aria-label="Slide 3"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="work-section" id="work">
+      <div class="container">
+        <div class="section-top">
+          <h2 class="section-title">Selected Work</h2>
+          <div class="seg-filter" id="segFilter" role="tablist" aria-label="Filter stories">
+            <button type="button" class="seg-btn is-active" data-filter="all">All</button>
+            <button type="button" class="seg-btn" data-filter="family">Family &amp; Weddings</button>
+            <button type="button" class="seg-btn" data-filter="events">Events &amp; Portraits</button>
+          </div>
+        </div>
+
+        <div class="fluid-gallery" id="fluidGallery"></div>
+      </div>
+    </section>
+
+    <section class="vault-band" id="vault">
+      <div class="container">
+        <div class="vault-grid">
+          <div>
+            <div class="vault-eyebrow">starshots.id Experience</div>
+            <h2 class="vault-title">Every celebration, neatly in one private vault.</h2>
+            <p class="vault-desc">
+              Beyond shoot day, returning families and couples receive a calm, private archive built to feel effortless on phone, tablet, and desktop.
+            </p>
+            <div class="vault-highlights">
+              <div class="vault-point"><span class="vault-dot"></span>Direct 7- or 12-character private gallery access</div>
+              <div class="vault-point"><span class="vault-dot"></span>Favorites proofing &amp; full-resolution downloads</div>
+              <div class="vault-point"><span class="vault-dot"></span>Multi-event timeline saved inside your Personal Vault</div>
+            </div>
+            <button type="button" class="btn-primary" id="btnOpenPortalVault">Open Client Portal &rarr;</button>
+          </div>
+
+          <div class="float-cluster" aria-label="Floating preview of StarShots private gallery archive">
+            <div class="float-card float-top-left">
+              <img src="/portfolio/wedding.jpg" alt="Wedding gallery preview" loading="lazy" />
+            </div>
+            <div class="float-card float-center">
+              <img src="/portfolio/family-birthday.jpg" alt="Family birthday gallery preview" loading="lazy" />
+            </div>
+            <div class="float-card float-bottom-right">
+              <img src="/portfolio/evening.jpg" alt="Evening reception gallery preview" loading="lazy" />
+            </div>
+            <div class="float-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Private Client Vault
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="inquire-section" id="inquire">
+      <div class="container inquire-wrap">
+        <h2 class="inquire-title">Save your date.</h2>
+        <p class="inquire-sub">
+          Select an occasion below to check availability — leave your WhatsApp or Instagram and our studio will reply directly.
+        </p>
+
+        <div class="occasion-picker" id="occasionPicker" role="tablist" aria-label="Select session type">
+          <button type="button" class="occ-btn is-active" data-occasion="Birthday & Family">Birthday &amp; Family</button>
+          <button type="button" class="occ-btn" data-occasion="Wedding / Sangjit">Wedding / Sangjit</button>
+          <button type="button" class="occ-btn" data-occasion="Event / Portrait">Event / Portrait</button>
+        </div>
+
+        <div class="hero-actions">
+          <button type="button" class="btn-primary" id="btnOpenInquiryCta">Check Availability &rarr;</button>
+          <a href="https://instagram.com/starshots.id" target="_blank" rel="noopener noreferrer" class="btn-soft">@starshots.id</a>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>&copy; 2026 StarShots &middot; Medan, Indonesia</span>
+      <div class="footer-links">
+        <a href="#work">Work</a>
+        <a href="#vault">Private Vault</a>
+        <button type="button" id="btnOpenPortalFooter">Client Portal</button>
+        <a href="https://instagram.com/starshots.id" target="_blank" rel="noopener noreferrer">Instagram</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Client Portal Modal -->
+  <div class="backdrop" id="portalBackdrop" role="dialog" aria-modal="true" aria-labelledby="portalTitle">
+    <div class="modal-sheet">
+      <div class="sheet-head">
+        <span class="sheet-eyebrow">Private Client Portal</span>
+        <button type="button" class="close-circle" id="btnClosePortal" aria-label="Close">&times;</button>
+      </div>
+      <h3 class="sheet-title" id="portalTitle">Open your gallery</h3>
+      <p class="sheet-sub">
+        Enter the 7- or 12-character code from your StarShots delivery link, or paste the full URL.
+      </p>
+
+      <form id="portalForm" novalidate>
+        <div class="portal-input-row">
+          <input type="text" class="field-input" id="portalInput" placeholder="e.g. abc1234 or starshots.id/..." autocomplete="off" spellcheck="false" />
+          <button type="submit" class="portal-go">Open</button>
+        </div>
+        <div class="form-err" id="portalErr" role="alert"></div>
+      </form>
+
+      <div class="recent-section" id="portal-recent" hidden>
+        <div class="recent-head">
+          <span>Recently Opened</span>
+          <button type="button" id="btnClearRecent" style="text-decoration:underline; font-size:0.72rem; color:var(--ink-3);">Clear</button>
+        </div>
+        <div class="recent-items" id="recentItems"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Check Availability / Booking Inquiry Modal -->
+  <div class="backdrop" id="inquiryBackdrop" role="dialog" aria-modal="true" aria-labelledby="inquiryTitle">
+    <div class="modal-sheet">
+      <div class="sheet-head">
+        <span class="sheet-eyebrow">Booking Inquiry</span>
+        <button type="button" class="close-circle" id="btnCloseInquiry" aria-label="Close">&times;</button>
+      </div>
+      <h3 class="sheet-title" id="inquiryTitle">Check availability</h3>
+      <p class="sheet-sub">
+        Share a few details and we will reach out via your preferred channel.
+      </p>
+
+      <form id="inquiryForm" novalidate>
+        <div class="field-group">
+          <input type="text" name="website" id="inqWebsite" class="hp-field" tabindex="-1" autocomplete="off" aria-hidden="true" />
+
+          <div>
+            <label class="field-label" for="inqName">Your Name</label>
+            <input type="text" class="field-input" id="inqName" placeholder="e.g. Clara &amp; Daniel" maxlength="100" required />
+          </div>
+
+          <div>
+            <label class="field-label" for="inqOccasion">Occasion</label>
+            <select class="field-select" id="inqOccasion">
+              <option value="Birthday & Family">Birthday &amp; Family</option>
+              <option value="Wedding / Sangjit">Wedding / Sangjit</option>
+              <option value="Event / Portrait">Event / Portrait</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="field-label" for="inqDate">Preferred Date &amp; Venue (optional)</label>
+            <input type="text" class="field-input" id="inqDate" placeholder="e.g. Oct 18, 2026 — Medan" maxlength="80" />
+          </div>
+
+          <div>
+            <label class="field-label" id="inqContactLabel" for="inqContact">WhatsApp Number</label>
+            <div class="channel-toggle" id="channelToggle" role="tablist" aria-label="Preferred contact channel">
+              <button type="button" class="channel-btn is-active" data-channel="whatsapp">WhatsApp</button>
+              <button type="button" class="channel-btn" data-channel="instagram">Instagram</button>
+            </div>
+            <input type="text" class="field-input" id="inqContact" placeholder="e.g. 0812 3456 7890" maxlength="80" required />
+          </div>
+
+          <div>
+            <label class="field-label" for="inqNotes">Notes (optional)</label>
+            <textarea class="field-textarea" id="inqNotes" placeholder="Tell us about your event or coverage needs..." maxlength="800"></textarea>
+          </div>
+        </div>
+
+        <div class="form-err" id="inqErr" role="alert"></div>
+
+        <button type="submit" class="btn-primary" id="inqSubmitBtn" style="width:100%; margin-top:6px;">Send Inquiry</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Lightbox -->
+  <div class="backdrop" id="lightboxBackdrop" role="dialog" aria-modal="true" aria-label="Photo Preview">
+    <div class="lightbox-wrap">
+      <div class="lightbox-media">
+        <img id="lbImg" src="" alt="" />
+      </div>
+      <div class="lightbox-bar">
+        <div>
+          <div id="lbTitle" style="font-size:1.05rem; font-weight:600;"></div>
+          <div id="lbTag" style="font-size:0.8rem; color:var(--ink-3);"></div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="lb-btn" id="btnLbPrev">&larr;</button>
+          <button type="button" class="lb-btn" id="btnLbNext">&rarr;</button>
+          <button type="button" class="lb-btn" id="btnLbClose">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
   <script>
     (function () {
-      var RECENT_KEY = 'ss_recent_galleries_v1';
-      var MAX_RECENT = 5;
-      var form = document.getElementById('portal-form');
-      var input = document.getElementById('portal-code');
-      var error = document.getElementById('portal-error');
-      var recentSection = document.getElementById('portal-recent');
-      if (!form || !input) return;
-      function extractCode(raw) {
-        var val = String(raw || '').trim();
-        if (!val) return '';
-        var match = val.match(/(?:^|\/)([a-z0-9]{12}|[a-z0-9]{7})(?:[/?#]|$)/i);
-        if (match) return match[1].toLowerCase();
-        var clean = val.toLowerCase().replace(/[^a-z0-9]/g, '');
-        return (clean.length === 7 || clean.length === 12) ? clean : '';
+      const STORAGE_RECENT = 'ss_recent_galleries_v1';
+
+      const STORIES = [
+        {
+          id: 's1',
+          title: 'The Conservatory First Birthday',
+          tag: 'Family & Birthday',
+          group: 'family',
+          span: 'span-7',
+          img: '/portfolio/family-birthday.jpg',
+          pos: 'center 42%'
+        },
+        {
+          id: 's2',
+          title: 'Atelier Window Portrait',
+          tag: 'Editorial Portrait',
+          group: 'events',
+          span: 'span-5',
+          img: '/portfolio/portrait.jpg',
+          pos: 'center 20%'
+        },
+        {
+          id: 's3',
+          title: 'Pavilion Garden Vows',
+          tag: 'Wedding',
+          group: 'family',
+          span: 'span-5',
+          img: '/portfolio/wedding.jpg',
+          pos: 'center 25%'
+        },
+        {
+          id: 's4',
+          title: 'Candlelight Ballroom Reception',
+          tag: 'Evening Event',
+          group: 'events',
+          span: 'span-7',
+          img: '/portfolio/evening.jpg',
+          pos: 'center 45%'
+        }
+      ];
+
+      let activeFilter = 'all';
+      let visibleStories = STORIES.slice();
+      let lbIdx = 0;
+      let currentSlide = 0;
+      let slideTimer = null;
+      let selectedOccasion = 'Birthday & Family';
+      let contactChannel = 'whatsapp';
+      let inquiryOpenedAt = 0;
+      let toastTimer = null;
+
+      const toastEl = document.getElementById('toast');
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('is-visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 4000);
       }
-      function readRecent() {
-        try {
-          var raw = window.localStorage.getItem(RECENT_KEY);
-          if (!raw) return [];
-          var parsed = JSON.parse(raw);
-          if (!Array.isArray(parsed)) return [];
-          var seen = {};
-          var out = [];
-          for (var i = 0; i < parsed.length; i += 1) {
-            var entry = parsed[i];
-            if (!entry || typeof entry !== 'object') continue;
-            var code = String(entry.code || '').trim().toLowerCase();
-            if (!(/^[a-z0-9]{12}$/.test(code) || /^[a-z0-9]{7}$/.test(code))) continue;
-            if (seen[code]) continue;
-            seen[code] = true;
-            var label = String(entry.label || '').replace(/\s+/g, ' ').trim().slice(0, 90) || code;
-            var openedAt = Number(entry.openedAt) || 0;
-            out.push({ code: code, label: label, openedAt: openedAt });
+
+      /* Header scroll shadow */
+      const siteHeader = document.getElementById('siteHeader');
+      function handleScroll() {
+        siteHeader.classList.toggle('is-scrolled', window.scrollY > 10);
+      }
+      window.addEventListener('scroll', handleScroll, { passive: true });
+      handleScroll();
+
+      /* Mobile nav */
+      const mobileMenu = document.getElementById('mobileMenu');
+      document.getElementById('btnMenuToggle').addEventListener('click', () => {
+        mobileMenu.classList.toggle('is-open');
+      });
+      mobileMenu.querySelectorAll('a').forEach((a) => {
+        a.addEventListener('click', () => mobileMenu.classList.remove('is-open'));
+      });
+
+      /* Hero crossfade */
+      const slides = Array.from(document.querySelectorAll('.hero-slide'));
+      const dots = Array.from(document.querySelectorAll('.hero-dot'));
+      const heroCaption = document.getElementById('heroCaption');
+
+      function setSlide(idx) {
+        currentSlide = (idx + slides.length) % slides.length;
+        slides.forEach((el, i) => el.classList.toggle('is-active', i === currentSlide));
+        dots.forEach((el, i) => el.classList.toggle('is-active', i === currentSlide));
+        heroCaption.textContent = slides[currentSlide].getAttribute('data-caption') || '';
+      }
+
+      function resetSlideTimer() {
+        clearInterval(slideTimer);
+        slideTimer = setInterval(() => setSlide(currentSlide + 1), 5400);
+      }
+
+      dots.forEach((dot) => {
+        dot.addEventListener('click', () => {
+          setSlide(Number(dot.getAttribute('data-slide')));
+          resetSlideTimer();
+        });
+      });
+      resetSlideTimer();
+
+      /* Fluid gallery */
+      const fluidGallery = document.getElementById('fluidGallery');
+      const segFilter = document.getElementById('segFilter');
+
+      function renderGallery() {
+        visibleStories = activeFilter === 'all'
+          ? STORIES
+          : STORIES.filter((item) => item.group === activeFilter);
+
+        const frag = document.createDocumentFragment();
+        visibleStories.forEach((item, idx) => {
+          const spanClass = activeFilter === 'all' ? item.span : 'span-6';
+          const article = document.createElement('article');
+          article.className = `story-card ${spanClass}`;
+          article.setAttribute('data-idx', String(idx));
+          article.tabIndex = 0;
+          article.setAttribute('role', 'button');
+          article.setAttribute('aria-label', `View ${item.title}`);
+
+          const media = document.createElement('div');
+          media.className = 'story-media';
+          const img = document.createElement('img');
+          img.src = item.img;
+          img.alt = item.title;
+          img.style.objectPosition = item.pos;
+          img.loading = 'lazy';
+          media.appendChild(img);
+
+          const labelRow = document.createElement('div');
+          labelRow.className = 'story-label-row';
+          const h3 = document.createElement('h3');
+          h3.className = 'story-title';
+          h3.textContent = item.title;
+          const tag = document.createElement('span');
+          tag.className = 'story-tag';
+          tag.textContent = item.tag;
+          labelRow.append(h3, tag);
+
+          article.append(media, labelRow);
+          frag.appendChild(article);
+        });
+        fluidGallery.replaceChildren(frag);
+      }
+
+      segFilter.addEventListener('click', (e) => {
+        const btn = e.target.closest('.seg-btn');
+        if (!btn) return;
+        activeFilter = btn.getAttribute('data-filter');
+        segFilter.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderGallery();
+      });
+      renderGallery();
+
+      /* Lightbox */
+      const lightboxBackdrop = document.getElementById('lightboxBackdrop');
+      const lbImg = document.getElementById('lbImg');
+      const lbTitle = document.getElementById('lbTitle');
+      const lbTag = document.getElementById('lbTag');
+
+      function openLightbox(idx) {
+        if (!visibleStories.length) return;
+        lbIdx = (idx + visibleStories.length) % visibleStories.length;
+        const item = visibleStories[lbIdx];
+        lbImg.src = item.img;
+        lbImg.alt = item.title;
+        lbTitle.textContent = item.title;
+        lbTag.textContent = item.tag;
+        lightboxBackdrop.classList.add('is-open');
+      }
+
+      function closeLightbox() {
+        lightboxBackdrop.classList.remove('is-open');
+      }
+
+      fluidGallery.addEventListener('click', (e) => {
+        const card = e.target.closest('.story-card');
+        if (card) openLightbox(Number(card.getAttribute('data-idx')));
+      });
+
+      fluidGallery.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          const card = e.target.closest('.story-card');
+          if (card) {
+            e.preventDefault();
+            openLightbox(Number(card.getAttribute('data-idx')));
           }
-          out.sort(function (a, b) { return b.openedAt - a.openedAt; });
-          return out.slice(0, MAX_RECENT);
-        } catch (e) {
+        }
+      });
+
+      document.getElementById('btnLbPrev').addEventListener('click', () => openLightbox(lbIdx - 1));
+      document.getElementById('btnLbNext').addEventListener('click', () => openLightbox(lbIdx + 1));
+      document.getElementById('btnLbClose').addEventListener('click', closeLightbox);
+      lightboxBackdrop.addEventListener('click', (e) => {
+        if (e.target === lightboxBackdrop) closeLightbox();
+      });
+
+      /* Occasion selector + Inquiry Modal */
+      const occasionPicker = document.getElementById('occasionPicker');
+      const inquiryBackdrop = document.getElementById('inquiryBackdrop');
+      const inqOccasion = document.getElementById('inqOccasion');
+      const inqName = document.getElementById('inqName');
+      const inqDate = document.getElementById('inqDate');
+      const inqContact = document.getElementById('inqContact');
+      const inqContactLabel = document.getElementById('inqContactLabel');
+      const inqNotes = document.getElementById('inqNotes');
+      const inqWebsite = document.getElementById('inqWebsite');
+      const inqErr = document.getElementById('inqErr');
+      const inqSubmitBtn = document.getElementById('inqSubmitBtn');
+
+      occasionPicker.addEventListener('click', (e) => {
+        const btn = e.target.closest('.occ-btn');
+        if (!btn) return;
+        selectedOccasion = btn.getAttribute('data-occasion');
+        occasionPicker.querySelectorAll('.occ-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+
+      function setChannel(next) {
+        contactChannel = next === 'instagram' ? 'instagram' : 'whatsapp';
+        document.querySelectorAll('#channelToggle .channel-btn').forEach((b) => {
+          b.classList.toggle('is-active', b.getAttribute('data-channel') === contactChannel);
+        });
+        if (contactChannel === 'instagram') {
+          inqContactLabel.textContent = 'Instagram Username';
+          inqContact.placeholder = 'e.g. @yourhandle';
+        } else {
+          inqContactLabel.textContent = 'WhatsApp Number';
+          inqContact.placeholder = 'e.g. 0812 3456 7890';
+        }
+        inqErr.textContent = '';
+      }
+
+      document.getElementById('channelToggle').addEventListener('click', (e) => {
+        const btn = e.target.closest('.channel-btn');
+        if (btn) setChannel(btn.getAttribute('data-channel'));
+      });
+
+      function openInquiry() {
+        inqOccasion.value = selectedOccasion;
+        inqErr.textContent = '';
+        inquiryOpenedAt = Date.now();
+        inquiryBackdrop.classList.add('is-open');
+        setTimeout(() => inqName.focus(), 50);
+      }
+
+      function closeInquiry() {
+        inquiryBackdrop.classList.remove('is-open');
+      }
+
+      document.getElementById('btnOpenInquiryHero').addEventListener('click', openInquiry);
+      document.getElementById('btnOpenInquiryCta').addEventListener('click', openInquiry);
+      document.getElementById('btnCloseInquiry').addEventListener('click', closeInquiry);
+      inquiryBackdrop.addEventListener('click', (e) => {
+        if (e.target === inquiryBackdrop) closeInquiry();
+      });
+
+      document.getElementById('inquiryForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        inqErr.textContent = '';
+
+        const name = inqName.value.trim();
+        const contactValue = inqContact.value.trim();
+        if (name.length < 2) {
+          inqErr.textContent = 'Please enter your name.';
+          inqName.focus();
+          return;
+        }
+        if (!contactValue) {
+          inqErr.textContent = contactChannel === 'instagram'
+            ? 'Please enter your Instagram username.'
+            : 'Please enter your WhatsApp number.';
+          inqContact.focus();
+          return;
+        }
+
+        inqSubmitBtn.disabled = true;
+        inqSubmitBtn.textContent = 'Sending...';
+        try {
+          const resp = await fetch('/api/public-inquiry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name,
+              occasion: inqOccasion.value,
+              eventDate: inqDate.value.trim(),
+              contactChannel,
+              contactValue,
+              notes: inqNotes.value.trim(),
+              website: inqWebsite.value,
+              startedAt: inquiryOpenedAt
+            })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.ok) {
+            inqErr.textContent = data.error || 'Could not send inquiry. Please try again.';
+            return;
+          }
+          e.target.reset();
+          setChannel('whatsapp');
+          closeInquiry();
+          showToast('Inquiry received! Our team will reach out shortly.');
+        } catch (_) {
+          inqErr.textContent = 'Connection error. Please try again or DM @starshots.id.';
+        } finally {
+          inqSubmitBtn.disabled = false;
+          inqSubmitBtn.textContent = 'Send Inquiry';
+        }
+      });
+
+      /* Client Portal Modal (Preserves real starshots.id gallery routing & localStorage) */
+      const portalBackdrop = document.getElementById('portalBackdrop');
+      const portalInput = document.getElementById('portalInput');
+      const portalErr = document.getElementById('portalErr');
+      const recentSection = document.getElementById('portal-recent');
+      const recentItems = document.getElementById('recentItems');
+
+      function loadRecent() {
+        try {
+          const raw = localStorage.getItem(STORAGE_RECENT);
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
           return [];
         }
       }
-      function writeRecent(items) {
-        try {
-          if (!items.length) {
-            window.localStorage.removeItem(RECENT_KEY);
-          } else {
-            window.localStorage.setItem(RECENT_KEY, JSON.stringify(items));
-          }
-        } catch (e) { /* ignore storage errors */ }
+
+      function saveRecent(code) {
+        const list = loadRecent().filter((item) => item && item.code !== code);
+        list.unshift({ code, label: `Gallery /${code}`, openedAt: new Date().toISOString() });
+        try { localStorage.setItem(STORAGE_RECENT, JSON.stringify(list.slice(0, 5))); } catch (_) {}
       }
+
       function renderRecent() {
-        if (!recentSection) return;
-        var items = readRecent();
-        while (recentSection.firstChild) recentSection.removeChild(recentSection.firstChild);
+        const items = loadRecent();
         if (!items.length) {
           recentSection.hidden = true;
+          recentItems.replaceChildren();
           return;
         }
-        var head = document.createElement('div');
-        head.className = 'portal-recent-head';
-        var title = document.createElement('p');
-        title.className = 'portal-recent-title';
-        title.textContent = 'Recently Opened';
-        head.appendChild(title);
-        if (items.length > 1) {
-          var clearBtn = document.createElement('button');
-          clearBtn.type = 'button';
-          clearBtn.className = 'portal-recent-clear';
-          clearBtn.textContent = 'Clear';
-          clearBtn.addEventListener('click', function () {
-            writeRecent([]);
-            renderRecent();
-          });
-          head.appendChild(clearBtn);
-        }
-        recentSection.appendChild(head);
-
-        var list = document.createElement('ul');
-        list.className = 'portal-recent-list';
-        for (var i = 0; i < items.length; i += 1) {
-          (function (item) {
-            var li = document.createElement('li');
-            li.className = 'portal-recent-item';
-
-            var link = document.createElement('a');
-            link.className = 'portal-recent-link';
-            link.href = '/' + encodeURIComponent(item.code);
-
-            var labelSpan = document.createElement('span');
-            labelSpan.className = 'portal-recent-label';
-            labelSpan.textContent = item.label;
-            link.appendChild(labelSpan);
-
-            var codeSpan = document.createElement('span');
-            codeSpan.className = 'portal-recent-code';
-            codeSpan.textContent = item.code;
-            link.appendChild(codeSpan);
-
-            var removeBtn = document.createElement('button');
-            removeBtn.type = 'button';
-            removeBtn.className = 'portal-recent-remove';
-            removeBtn.setAttribute('aria-label', 'Remove ' + item.label);
-            removeBtn.textContent = '\u00d7';
-            removeBtn.addEventListener('click', function () {
-              var next = readRecent().filter(function (entry) { return entry.code !== item.code; });
-              writeRecent(next);
-              renderRecent();
-            });
-
-            li.appendChild(link);
-            li.appendChild(removeBtn);
-            list.appendChild(li);
-          })(items[i]);
-        }
-        recentSection.appendChild(list);
         recentSection.hidden = false;
+        const frag = document.createDocumentFragment();
+        items.forEach((item) => {
+          const safeCode = String(item.code || '').replace(/[^a-z0-9]/gi, '');
+          if (!safeCode) return;
+          const safeLabel = String(item.label || `Gallery /${safeCode}`);
+          const link = document.createElement('a');
+          link.href = `/${safeCode}`;
+          link.className = 'recent-row';
+
+          const left = document.createElement('span');
+          const strong = document.createElement('strong');
+          strong.textContent = `/${safeCode}`;
+          left.append(strong, document.createTextNode(` · ${safeLabel}`));
+
+          const arrow = document.createElement('span');
+          arrow.textContent = '→';
+
+          link.append(left, arrow);
+          frag.appendChild(link);
+        });
+        recentItems.replaceChildren(frag);
       }
-      renderRecent();
-      input.addEventListener('input', function () { if (error && error.textContent) error.textContent = ''; });
-      form.addEventListener('submit', function (event) {
-        event.preventDefault();
-        var code = extractCode(input.value);
+
+      function parseCode(raw) {
+        const m = (raw || '').trim().toLowerCase().match(/(?:^|\/)([a-z0-9]{12}|[a-z0-9]{7})(?:[/?#]|$)/);
+        return m ? m[1] : null;
+      }
+
+      function openPortal() {
+        portalErr.textContent = '';
+        renderRecent();
+        portalBackdrop.classList.add('is-open');
+        setTimeout(() => portalInput.focus(), 50);
+      }
+
+      function closePortal() {
+        portalBackdrop.classList.remove('is-open');
+      }
+
+      ['btnOpenPortal', 'btnOpenPortalHero', 'btnOpenPortalVault', 'btnOpenPortalFooter'].forEach((id) => {
+        document.getElementById(id).addEventListener('click', openPortal);
+      });
+      document.getElementById('btnClosePortal').addEventListener('click', closePortal);
+      portalBackdrop.addEventListener('click', (e) => {
+        if (e.target === portalBackdrop) closePortal();
+      });
+
+      document.getElementById('portalForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = parseCode(portalInput.value);
         if (!code) {
-          if (error) error.textContent = 'Please enter a valid 7- or 12-character gallery code.';
-          input.focus(); return;
+          portalErr.textContent = 'Enter a valid 7- or 12-character gallery code.';
+          return;
         }
-        window.location.assign('/' + encodeURIComponent(code));
+        portalErr.textContent = '';
+        saveRecent(code);
+        window.location.href = `/${code}`;
+      });
+
+      document.getElementById('btnClearRecent').addEventListener('click', () => {
+        try { localStorage.removeItem(STORAGE_RECENT); } catch (_) {}
+        recentSection.hidden = true;
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closePortal();
+          closeInquiry();
+          closeLightbox();
+          mobileMenu.classList.remove('is-open');
+        } else if (lightboxBackdrop.classList.contains('is-open')) {
+          if (e.key === 'ArrowLeft') openLightbox(lbIdx - 1);
+          if (e.key === 'ArrowRight') openLightbox(lbIdx + 1);
+        }
       });
     })();
   </script>
+  <script src="/pwa-register.js" defer></script>
 </body>
 </html>

@@ -10007,11 +10007,172 @@ function withFreshHtmlHeaders(response, options = {}) {
   });
 }
 
+function normalizeInquiryContact(channel, rawValue = '') {
+  const mode = String(channel || '').trim().toLowerCase();
+  const raw = String(rawValue || '').trim();
+  if (!raw) {
+    return {
+      ok: false,
+      error: mode === 'instagram' ? 'Please enter your Instagram username.' : 'Please enter your WhatsApp number.',
+    };
+  }
+
+  if (mode === 'instagram') {
+    let handle = raw
+      .replace(/^https?:\/\/(?:www\.)?instagram\.com\//i, '')
+      .replace(/[/?#].*$/, '')
+      .replace(/^@+/, '')
+      .trim()
+      .toLowerCase();
+    if (!/^[a-z0-9._]{1,30}$/.test(handle) || handle.startsWith('.') || handle.endsWith('.') || handle.includes('..')) {
+      return { ok: false, error: 'Please enter a valid Instagram username (letters, numbers, dots, or underscores).' };
+    }
+    return {
+      ok: true,
+      channel: 'instagram',
+      value: handle,
+      display: `@${handle}`,
+      url: `https://instagram.com/${handle}`,
+    };
+  }
+
+  if (mode === 'whatsapp') {
+    let digits = raw.replace(/[^\d]/g, '');
+    if (digits.startsWith('0')) {
+      digits = `62${digits.slice(1)}`;
+    }
+    if (digits.length < 8 || digits.length > 15) {
+      return { ok: false, error: 'Please enter a valid WhatsApp number (8–15 digits).' };
+    }
+    return {
+      ok: true,
+      channel: 'whatsapp',
+      value: digits,
+      display: `+${digits}`,
+      url: `https://wa.me/${digits}`,
+    };
+  }
+
+  return { ok: false, error: 'Please choose WhatsApp or Instagram as your contact method.' };
+}
+
+function formatBookingInquiryTelegramMessage({
+  name = '',
+  occasion = '',
+  eventDate = '',
+  contactChannel = 'whatsapp',
+  contactDisplay = '',
+  contactUrl = '',
+  notes = '',
+  origin = '',
+} = {}) {
+  const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+  const channelLabel = contactChannel === 'instagram' ? 'Instagram' : 'WhatsApp';
+  const lines = [
+    '📩 <b>NEW BOOKING INQUIRY</b>',
+    `<b>Name:</b> ${escapeTelegramHtml(name || 'Guest')}`,
+    `<b>Occasion:</b> ${escapeTelegramHtml(occasion || 'Session')}`,
+  ];
+  if (eventDate) lines.push(`<b>Date / Venue:</b> ${escapeTelegramHtml(eventDate)}`);
+  if (contactUrl && contactDisplay) {
+    lines.push(`<b>${channelLabel}:</b> <a href="${escapeTelegramHtml(contactUrl)}">${escapeTelegramHtml(contactDisplay)}</a>`);
+  } else if (contactDisplay) {
+    lines.push(`<b>${channelLabel}:</b> ${escapeTelegramHtml(contactDisplay)}`);
+  }
+  if (notes) lines.push(`<b>Notes:</b> ${escapeTelegramHtml(notes)}`);
+  if (cleanOrigin) lines.push(`<b>Admin:</b> ${escapeTelegramHtml(`${cleanOrigin}/db`)}`);
+  return lines.join('\n');
+}
+
+async function handlePublicInquiryPost(request, env, ctx) {
+  const limited = enforceRateLimit(request, 'public-inquiry', {
+    limit: 3,
+    windowMs: 60 * 60 * 1000,
+    blockMs: 60 * 60 * 1000,
+  });
+  if (limited) return limited;
+
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Invalid request payload.' }, 400);
+  }
+
+  // Silent bot traps: honeypot field or impossibly fast submission (<1.2s)
+  const honeypot = String(body?.website || '').trim();
+  const startedAt = Number(body?.startedAt || 0);
+  if (honeypot || (Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt < 1200)) {
+    return json({ ok: true });
+  }
+
+  const name = String(body?.name || '').trim().slice(0, 100);
+  const occasion = String(body?.occasion || '').trim().slice(0, 80) || 'Birthday & Family';
+  const eventDate = String(body?.eventDate || '').trim().slice(0, 80);
+  const notes = String(body?.notes || '').trim().slice(0, 800);
+
+  if (name.length < 2) {
+    return json({ ok: false, error: 'Please enter your name.' }, 400);
+  }
+
+  const contact = normalizeInquiryContact(body?.contactChannel, body?.contactValue);
+  if (!contact.ok) {
+    return json({ ok: false, error: contact.error }, 400);
+  }
+
+  const clientIp = String(request.headers.get('cf-connecting-ip') || '').trim().slice(0, 64);
+  const userAgent = String(request.headers.get('user-agent') || '').trim().slice(0, 240);
+
+  let insertedId = null;
+  try {
+    const inserted = await supabaseFetch(env, '/rest/v1/booking_inquiries', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        name,
+        occasion,
+        event_date: eventDate,
+        contact_channel: contact.channel,
+        contact_value: contact.value,
+        notes,
+        status: 'new',
+        client_ip: clientIp,
+        user_agent: userAgent,
+      }),
+    });
+    insertedId = Array.isArray(inserted) ? inserted[0]?.id || null : inserted?.id || null;
+  } catch (error) {
+    if (isSchemaError(error)) {
+      console.warn('[public-inquiry] booking_inquiries table missing; falling back to Telegram only.');
+    } else {
+      console.error('[public-inquiry] failed to save inquiry:', error?.message || error);
+      return json({ ok: false, error: 'Could not save your inquiry right now. Please try again.' }, 500);
+    }
+  }
+
+  const origin = new URL(request.url).origin;
+  const message = formatBookingInquiryTelegramMessage({
+    name,
+    occasion,
+    eventDate,
+    contactChannel: contact.channel,
+    contactDisplay: contact.display,
+    contactUrl: contact.url,
+    notes,
+    origin,
+  });
+  scheduleBackgroundTask(ctx, sendTelegramNotification(env, message));
+
+  return json({ ok: true, id: insertedId });
+}
+
 export {
   escapeTelegramHtml,
   formatPrintSubmitTelegramMessage,
   formatPaymentProofTelegramMessage,
   formatExtraPhotosRequestTelegramMessage,
+  normalizeInquiryContact,
+  formatBookingInquiryTelegramMessage,
   sendTelegramNotification,
   runCullR2Cleanup,
   isAuthorizedCullCleanupRequest,
@@ -10126,6 +10287,7 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/admin-check') return await handleAdminCheck(request, env);
       if (request.method === 'POST' && url.pathname === '/api/invoices-save') return await handleInvoiceSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/invoices-get') return await handleInvoiceGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-inquiry') return await handlePublicInquiryPost(request, env, ctx);
       if (request.method === 'GET' && url.pathname === '/api/public-invoice') return await handlePublicInvoiceGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/print-photos') return await handleAdminPrintPhotosGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/print-photo-upload') return await handleAdminPrintPhotoUpload(request, env);
