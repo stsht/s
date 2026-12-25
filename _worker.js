@@ -10166,6 +10166,83 @@ async function handlePublicInquiryPost(request, env, ctx) {
   return json({ ok: true, id: insertedId });
 }
 
+const BOOKING_INQUIRY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BOOKING_INQUIRY_STATUSES = new Set(['new', 'replied', 'converted', 'spam']);
+
+async function handleAdminBookingInquiriesGet(request, env) {
+  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const rows = await supabaseFetch(
+      env,
+      '/rest/v1/booking_inquiries?select=id,created_at,updated_at,name,occasion,event_date,contact_channel,contact_value,notes,status&order=created_at.desc&limit=200'
+    );
+    return json({ ok: true, inquiries: Array.isArray(rows) ? rows : [] });
+  } catch (error) {
+    if (isSchemaError(error)) {
+      return json({ ok: true, inquiries: [], fallback: true });
+    }
+    return json({ error: publicServerError('booking-inquiries-get', error, 'Could not load inquiries.') }, 500);
+  }
+}
+
+async function handleAdminBookingInquiryStatusUpdate(request, env) {
+  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Invalid request payload.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const status = String(body?.status || '').trim().toLowerCase();
+  if (!BOOKING_INQUIRY_UUID_RE.test(id)) {
+    return json({ error: 'Invalid inquiry id.' }, 400);
+  }
+  if (!BOOKING_INQUIRY_STATUSES.has(status)) {
+    return json({ error: 'Invalid inquiry status.' }, 400);
+  }
+  try {
+    const updated = await supabaseFetch(
+      env,
+      `/rest/v1/booking_inquiries?id=eq.${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ status, updated_at: new Date().toISOString() }),
+      }
+    );
+    const row = Array.isArray(updated) ? updated[0] || null : updated || null;
+    if (!row) return json({ error: 'Inquiry not found.' }, 404);
+    return json({ ok: true, inquiry: row });
+  } catch (error) {
+    return json({ error: publicServerError('booking-inquiries-status', error, 'Could not update inquiry.') }, 500);
+  }
+}
+
+async function handleAdminBookingInquiryDelete(request, env) {
+  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Invalid request payload.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!BOOKING_INQUIRY_UUID_RE.test(id)) {
+    return json({ error: 'Invalid inquiry id.' }, 400);
+  }
+  try {
+    await supabaseFetch(
+      env,
+      `/rest/v1/booking_inquiries?id=eq.${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    return json({ ok: true, deletedId: id });
+  } catch (error) {
+    return json({ error: publicServerError('booking-inquiries-delete', error, 'Could not delete inquiry.') }, 500);
+  }
+}
+
 export {
   escapeTelegramHtml,
   formatPrintSubmitTelegramMessage,
@@ -10288,6 +10365,9 @@ export default {
       if (request.method === 'POST' && url.pathname === '/api/invoices-save') return await handleInvoiceSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/invoices-get') return await handleInvoiceGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/public-inquiry') return await handlePublicInquiryPost(request, env, ctx);
+      if (request.method === 'GET' && url.pathname === '/api/booking-inquiries') return await handleAdminBookingInquiriesGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/booking-inquiries-status') return await handleAdminBookingInquiryStatusUpdate(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/booking-inquiries-delete') return await handleAdminBookingInquiryDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-invoice') return await handlePublicInvoiceGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/print-photos') return await handleAdminPrintPhotosGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/print-photo-upload') return await handleAdminPrintPhotoUpload(request, env);

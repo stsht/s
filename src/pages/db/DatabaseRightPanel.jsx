@@ -4,6 +4,7 @@ import { formatClientContact } from './clients/clientContact.js';
 import { ClientDetail } from './clients/ClientDetail.jsx';
 import { DeliveryDetail } from './delivery/DeliveryDetail.jsx';
 import { ActivityDetail } from './activity/ActivityDetail.jsx';
+import { InquiryDetail } from './inquiries/InquiryDetail.jsx';
 
 const TITLE_OPTIONS = ['Mr.', 'Ms.', 'Mrs.', 'Family'];
 
@@ -67,12 +68,26 @@ export function DatabaseRightPanel({
   setSelected,
   data,
   invoices,
+  inquiryBusy,
+  onSetInquiryStatus,
+  onConvertInquiry,
+  onDeleteInquiry,
 }) {
   return (
     <>
       {status ? <EmptyState>{status}</EmptyState> : null}
       {!selected && !status ? <h2>{tabHeading}</h2> : null}
-      {selected?.type === 'activity' ? (() => {
+      {selected?.type === 'inquiry' ? (
+        <InquiryDetail
+          inquiry={selected.data}
+          busy={inquiryBusy}
+          onClose={back}
+          onSetStatus={onSetInquiryStatus}
+          onConvertToClient={onConvertInquiry}
+          onDelete={onDeleteInquiry}
+        />
+      ) : null}
+            {selected?.type === 'activity' ? (() => {
         const act = selected.data || {};
         const actDeliveryId = act.deliveryId || act.delivery?.id || '';
         const liveDelivery = (data?.items || []).find((item) => item.id === actDeliveryId) || act.delivery || null;
@@ -209,7 +224,7 @@ export function DatabaseRightPanel({
           onClose={back}
         />
       ) : null}
-      {selected && !selectedClient && selected.type !== 'new' && selected.type !== 'client-edit' && selected.type !== 'delivery' && selected.type !== 'activity' ? (
+      {selected && !selectedClient && selected.type !== 'new' && selected.type !== 'client-edit' && selected.type !== 'delivery' && selected.type !== 'activity' && selected.type !== 'inquiry' ? (
         <>
           <div className="list-stack">
             <ListRow

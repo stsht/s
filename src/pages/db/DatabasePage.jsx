@@ -8,6 +8,15 @@ export function DatabasePage() {
   const {
     tab,
     setTab,
+    inquiryFilter,
+    setInquiryFilter,
+    inquiryBusy,
+    inquiriesStatus,
+    newInquiryCount,
+    refetchInquiries,
+    updateInquiryStatus,
+    deleteInquiry,
+    convertInquiryToClient,
     quickFilter,
     setQuickFilter,
     quickFilterCounts,
@@ -42,9 +51,14 @@ export function DatabasePage() {
   const tabs = [
     { value: 'clients', label: 'Clients' },
     { value: 'activity', label: 'Activity' },
+    { value: 'inquiries', label: newInquiryCount > 0 ? `Inquiries (${newInquiryCount})` : 'Inquiries' },
   ];
 
-  const tabHeading = tab === 'activity' ? 'Recent Activity' : 'Choose A Client';
+  const tabHeading = tab === 'inquiries'
+    ? 'Booking Inquiries'
+    : tab === 'activity'
+      ? 'Recent Activity'
+      : 'Choose A Client';
 
   const left = (
     <DatabaseList
@@ -54,11 +68,20 @@ export function DatabasePage() {
       quickFilterCounts={quickFilterCounts}
       query={query}
       onQueryChange={setQuery}
-      status={status}
+      inquiryFilter={inquiryFilter}
+      onInquiryFilterChange={setInquiryFilter}
+      status={tab === 'inquiries' ? inquiriesStatus : status}
       activeRows={activeRows}
       selected={selected}
       clientToneByRowId={clientToneByRowId}
-      onSelectRow={handleSelectRow}
+      onSelectRow={(row) => {
+        if (tab === 'inquiries') {
+          setSelected({ type: 'inquiry', id: row.id, data: row });
+          setMobileView('right');
+          return;
+        }
+        handleSelectRow(row);
+      }}
       onDeleteRow={handleDeleteRow}
       onCreateClient={openNewClient}
     />
@@ -66,8 +89,12 @@ export function DatabasePage() {
 
   const right = (
     <DatabaseRightPanel
-      status={status}
+      status={tab === 'inquiries' ? inquiriesStatus : status}
       tabHeading={tabHeading}
+      inquiryBusy={inquiryBusy}
+      onSetInquiryStatus={updateInquiryStatus}
+      onConvertInquiry={convertInquiryToClient}
+      onDeleteInquiry={deleteInquiry}
       selected={selected}
       selectedClient={selectedClient}
       selectedDelivery={selectedDelivery}
@@ -97,6 +124,7 @@ export function DatabasePage() {
             value={tab}
             onChange={(next) => {
               refetch();
+              refetchInquiries();
               if (next !== tab) {
                 setTab(next);
                 setSelected(null);
