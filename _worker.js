@@ -10243,6 +10243,122 @@ async function handleAdminBookingInquiryDelete(request, env) {
   }
 }
 
+const LEGACY_PAGES_HOST = 'sshots.pages.dev';
+const CANONICAL_PRIMARY_ORIGIN = 'https://starshots.id';
+
+function legacyNotFoundResponse() {
+  return new Response('Not Found', {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
+}
+
+function legacyRedirectResponse(targetUrl) {
+  return new Response(null, {
+    status: 301,
+    headers: {
+      Location: targetUrl,
+      'Cache-Control': 'public, max-age=3600',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
+}
+
+function isLegacyPassthroughPath(pathname = '') {
+  if (pathname === '/t' || pathname.startsWith('/t/')) return true;
+  if (pathname === '/mlbb' || pathname.startsWith('/mlbb/')) return true;
+  if (pathname.startsWith('/assets/')) return true;
+  if (pathname.startsWith('/api/mlbb-accounts')) return true;
+  return [
+    '/manifest.webmanifest',
+    '/sw.js',
+    '/pwa-register.js',
+    '/favicon.png',
+    '/favicon-32.png',
+    '/apple-touch-icon.png',
+    '/icon-512.png',
+    '/icon-maskable-512.png',
+  ].includes(pathname);
+}
+
+async function handleLegacyPagesDevRequest(request, env, url) {
+  if (String(url?.hostname || '').toLowerCase() !== LEGACY_PAGES_HOST) return null;
+  const pathname = url.pathname || '/';
+
+  if (isLegacyPassthroughPath(pathname)) return null;
+
+  if (request.method === 'GET' && pathname === '/robots.txt') {
+    return new Response('User-agent: *\nDisallow: /\n', {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+      },
+    });
+  }
+
+  if (request.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+    return legacyRedirectResponse(`${CANONICAL_PRIMARY_ORIGIN}/`);
+  }
+
+  if (request.method === 'GET') {
+    const vaultMatch = pathname.match(/^\/v\/([a-z0-9]{8,24})\/?$/i);
+    if (vaultMatch) {
+      const limited = enforceRateLimit(request, 'legacy-vault-alias', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+      if (limited) return limited;
+      const vaultCode = cleanVaultCode(vaultMatch[1]);
+      const client = vaultCode ? await getClientByVaultCode(env, vaultCode) : null;
+      if (client) return legacyRedirectResponse(`${CANONICAL_PRIMARY_ORIGIN}/v/${vaultCode}${url.search}`);
+      return legacyNotFoundResponse();
+    }
+
+    const guestMatch = pathname.match(/^\/s\/([a-z0-9]{8,24})\/?$/i);
+    if (guestMatch) {
+      const limited = enforceRateLimit(request, 'legacy-guest-alias', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+      if (limited) return limited;
+      const guestCode = cleanGuestCode(guestMatch[1]);
+      const delivery = guestCode ? await getDeliveryByGuestCode(env, guestCode) : null;
+      if (delivery) return legacyRedirectResponse(`${CANONICAL_PRIMARY_ORIGIN}/s/${guestCode}${url.search}`);
+      return legacyNotFoundResponse();
+    }
+
+    const shortMatch = pathname.match(/^\/([a-z0-9]{7}|[a-z0-9]{12})\/?$/i);
+    if (shortMatch) {
+      const limited = enforceRateLimit(request, 'legacy-short-alias', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+      if (limited) return limited;
+      const shortCode = cleanShortCode(shortMatch[1]);
+      const delivery = shortCode ? await getDeliveryByShortCode(env, shortCode) : null;
+      if (delivery) return legacyRedirectResponse(`${CANONICAL_PRIMARY_ORIGIN}/${shortCode}${url.search}`);
+      return legacyNotFoundResponse();
+    }
+
+    const galleryMatch = pathname.match(/^\/g\/([^/]+)\/?$/i);
+    if (galleryMatch) {
+      const limited = enforceRateLimit(request, 'legacy-gallery-slug', { limit: 40, windowMs: 60 * 1000, blockMs: 10 * 60 * 1000 }, false);
+      if (limited) return limited;
+      const raw = safeDecodePathParam(galleryMatch[1]);
+      const shortCode = cleanShortCode(raw);
+      const delivery = raw
+        ? (shortCode
+          ? await getDeliveryByShortCode(env, shortCode)
+          : await getLatestDeliveryBySlug(env, normalizeGalleryCode(raw) || cleanSlug(raw)))
+        : null;
+      if (!shortCode && shouldBlockFolderSlug(delivery)) {
+        return legacyNotFoundResponse();
+      }
+      const canonicalCode = delivery ? explicitShortCode(delivery) : '';
+      if (canonicalCode) return legacyRedirectResponse(`${CANONICAL_PRIMARY_ORIGIN}/${canonicalCode}${url.search}`);
+      return legacyNotFoundResponse();
+    }
+  }
+
+  return legacyNotFoundResponse();
+}
+
 export {
   escapeTelegramHtml,
   formatPrintSubmitTelegramMessage,
@@ -10295,6 +10411,9 @@ export default {
     try {
       if (request.method === 'OPTIONS') return new Response(null, { headers: responseCorsHeaders(request) });
       url = new URL(request.url);
+
+      const legacyResponse = await handleLegacyPagesDevRequest(request, env, url);
+      if (legacyResponse) return legacyResponse;
 
       if (url.pathname.startsWith('/api/')) {
         const originCheck = validateMutationOrigin(request);
