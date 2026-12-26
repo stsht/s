@@ -6855,95 +6855,6 @@ function addIsoDays(isoDate, days) {
   return dt.toISOString().slice(0, 10);
 }
 
-function normalizeMlbbAccountPayload(raw = {}) {
-  const rawStatus = String(raw.status || 'ACTIVE').trim().toUpperCase();
-  const status = (rawStatus === 'BANNED' || rawStatus === 'BAN' || rawStatus === 'DELETED') ? 'BANNED' : 'ACTIVE';
-  let banStartedAt = null;
-  let banDays = null;
-  let banUntil = null;
-  if (status === 'BANNED') {
-    banStartedAt = cleanIsoDate(raw.ban_started_at) || new Date().toISOString().slice(0, 10);
-    const parsedDays = raw.ban_days === null || raw.ban_days === '' || raw.ban_days === undefined
-      ? null
-      : Math.round(Number(raw.ban_days));
-    banDays = Number.isFinite(parsedDays) && parsedDays > 0 && parsedDays <= 36500 ? parsedDays : null;
-    banUntil = cleanIsoDate(raw.ban_until) || (banDays ? addIsoDays(banStartedAt, banDays) : null);
-  }
-  return {
-    email: String(raw.email || '').trim().slice(0, 180),
-    ign: String(raw.ign || '').trim().slice(0, 120),
-    current_rank: String(raw.current_rank || '').trim().slice(0, 80) || 'Grandmaster',
-    highest_rank: String(raw.highest_rank || '').trim().slice(0, 80),
-    season: String(raw.season || '').trim().slice(0, 40),
-    status,
-    ban_started_at: banStartedAt,
-    ban_days: banDays,
-    ban_until: banUntil,
-    note: String(raw.note || '').trim().slice(0, 500),
-    updated_at: new Date().toISOString()
-  };
-}
-
-async function handleMlbbAccountsGet(request, env) {
-  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
-  try {
-    const rows = await supabaseFetch(env, '/rest/v1/mlbb_accounts?select=*&order=status.asc,updated_at.desc');
-    return json({ ok: true, accounts: Array.isArray(rows) ? rows : [] });
-  } catch (error) {
-    if (isSchemaError(error)) return json({ ok: true, accounts: [], needsMigration: true });
-    throw error;
-  }
-}
-
-async function handleMlbbAccountSave(request, env) {
-  const body = await request.json().catch(() => ({}));
-  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
-  const incoming = body.account || body;
-  const payload = normalizeMlbbAccountPayload(incoming);
-  if (!payload.email) return json({ error: 'Email is required.' }, 400);
-
-  const id = String(incoming.id || '').trim();
-  let existing = null;
-  if (id) {
-    existing = await supabaseFetch(
-      env,
-      `/rest/v1/mlbb_accounts?select=id&id=eq.${encodeURIComponent(id)}&limit=1`
-    ).then((rows) => Array.isArray(rows) ? rows[0] : rows).catch(() => null);
-  }
-  if (id && existing) {
-    const rows = await supabaseFetch(env, `/rest/v1/mlbb_accounts?id=eq.${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify(payload)
-    });
-    return json({ ok: true, account: Array.isArray(rows) ? rows[0] : rows });
-  }
-  const rows = await supabaseFetch(env, '/rest/v1/mlbb_accounts', {
-    method: 'POST',
-    headers: { Prefer: 'return=representation' },
-    body: JSON.stringify(payload)
-  });
-  return json({ ok: true, account: Array.isArray(rows) ? rows[0] : rows });
-}
-
-async function handleMlbbAccountDelete(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const id = String(body.id || '').trim();
-  if (!(await verifyAdminRequest(request, env))) return json({ error: 'Unauthorized.' }, 401);
-  if (!id) return json({ error: 'Missing account id.' }, 400);
-  const existing = await supabaseFetch(
-    env,
-    `/rest/v1/mlbb_accounts?select=id&id=eq.${encodeURIComponent(id)}&limit=1`
-  ).then((rows) => Array.isArray(rows) ? rows[0] : rows);
-  if (!existing) return json({ error: 'Account not found.' }, 404);
-  await supabaseFetch(env, `/rest/v1/mlbb_accounts?id=eq.${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: { Prefer: 'return=minimal' }
-  });
-  return json({ ok: true });
-}
-
-
 const CULL_PREVIEW_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CULL_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 const CULL_VALID_COLORS = new Set(['red', 'yellow', 'green', 'blue', 'purple']);
@@ -10270,9 +10181,7 @@ function legacyRedirectResponse(targetUrl) {
 
 function isLegacyPassthroughPath(pathname = '') {
   if (pathname === '/t' || pathname.startsWith('/t/')) return true;
-  if (pathname === '/mlbb' || pathname.startsWith('/mlbb/')) return true;
   if (pathname.startsWith('/assets/')) return true;
-  if (pathname.startsWith('/api/mlbb-accounts')) return true;
   return [
     '/manifest.webmanifest',
     '/sw.js',
@@ -10453,11 +10362,6 @@ export default {
           { securityHeaders: false, varyCookie: false }
         );
       }
-      if (request.method === 'GET' && ['/mlbb', '/mlbb/', '/mlbb/index.html'].includes(url.pathname)) {
-        const assetUrl = new URL(request.url);
-        assetUrl.pathname = '/mlbb/';
-        return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
-      }
       if (request.method === 'GET' && ['/cull', '/cull/', '/cull/index.html'].includes(url.pathname)) {
         const redirectUrl = new URL(`/edit/${url.search}`, url.origin);
         return Response.redirect(redirectUrl.toString(), 302);
@@ -10517,9 +10421,6 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/packages') return await handlePackagesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-save') return await handlePackageSave(request, env);
       if (request.method === 'POST' && url.pathname === '/api/packages-delete') return await handlePackageDelete(request, env);
-      if (request.method === 'GET' && url.pathname === '/api/mlbb-accounts') return await handleMlbbAccountsGet(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/mlbb-accounts-save') return await handleMlbbAccountSave(request, env);
-      if (request.method === 'POST' && url.pathname === '/api/mlbb-accounts-delete') return await handleMlbbAccountDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/cull-sessions') return await handleCullSessionsGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/cull-sessions-create') return await handleCullSessionCreate(request, env);
       if (request.method === 'POST' && url.pathname === '/api/cull-sessions-delete') return await handleCullSessionDelete(request, env);

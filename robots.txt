@@ -11,7 +11,6 @@ Disallow: /s/
 Disallow: /inv
 Disallow: /l
 Disallow: /t
-Disallow: /mlbb
 Disallow: /api/
 
 Sitemap: https://starshots.id/sitemap.xml
