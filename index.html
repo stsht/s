@@ -614,38 +614,28 @@
       opacity: 0.92;
     }
 
-    .float-center {
-      width: 62%;
-      aspect-ratio: 4 / 3;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      z-index: 3;
-      animation: floatMain 6.5s ease-in-out infinite;
-    }
-
-    .float-top-left {
-      width: 34%;
-      aspect-ratio: 4 / 3;
-      top: 6%;
+    .float-primary {
+      width: 72%;
+      aspect-ratio: 3 / 2;
+      top: 10%;
       left: 0%;
       z-index: 2;
-      animation: floatAltA 7.2s ease-in-out infinite;
+      animation: floatAltA 6.8s ease-in-out infinite;
     }
 
-    .float-bottom-right {
-      width: 36%;
-      aspect-ratio: 4 / 3;
-      bottom: 4%;
-      right: 0%;
+    .float-secondary {
+      width: 42%;
+      aspect-ratio: 4 / 5;
+      bottom: 2%;
+      right: 2%;
       z-index: 4;
-      animation: floatAltB 6.8s ease-in-out infinite;
+      animation: floatAltB 6.2s ease-in-out infinite;
     }
 
     .float-badge {
       position: absolute;
-      top: 10%;
-      right: 8%;
+      top: 4%;
+      right: 4%;
       z-index: 5;
       background: rgba(255, 255, 255, 0.92);
       backdrop-filter: blur(12px);
@@ -683,7 +673,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .float-center, .float-top-left, .float-bottom-right, .float-badge {
+      .float-primary, .float-secondary, .float-badge {
         animation: none;
       }
     }
@@ -1173,22 +1163,18 @@
           </div>
 
           <div class="float-cluster" id="vaultCluster" role="button" tabindex="0" aria-label="Shuffle private gallery preview">
-            <div class="float-card float-top-left" data-vault-slot="0">
-              <div class="float-card-inner">
-                <img class="is-shown" src="/portfolio/ADN-108.jpg" alt="Studio milestone preview" style="object-position:center 60%;" loading="lazy" />
-                <img src="/portfolio/GEN-036.jpg" alt="Studio portrait preview" style="object-position:center 38%;" loading="lazy" />
-              </div>
-            </div>
-            <div class="float-card float-center" data-vault-slot="1">
+            <div class="float-card float-primary" data-vault-slot="0">
               <div class="float-card-inner">
                 <img class="is-shown" src="/portfolio/RCHL-69.jpg" alt="Family celebration candid preview" style="object-position:center 32%;" loading="lazy" />
                 <img src="/portfolio/CLE-239.jpg" alt="Birthday celebration preview" style="object-position:center 35%;" loading="lazy" />
+                <img src="/portfolio/AML-116.jpg" alt="School birthday candid preview" style="object-position:center 30%;" loading="lazy" />
               </div>
             </div>
-            <div class="float-card float-bottom-right" data-vault-slot="2">
+            <div class="float-card float-secondary" data-vault-slot="1">
               <div class="float-card-inner">
-                <img class="is-shown" src="/portfolio/DSCF5482.jpg" alt="Family studio portrait preview" style="object-position:center 28%;" loading="lazy" />
-                <img src="/portfolio/AML-116.jpg" alt="School birthday candid preview" style="object-position:center 30%;" loading="lazy" />
+                <img class="is-shown" src="/portfolio/ADN-108.jpg" alt="Studio milestone preview" style="object-position:center 62%;" loading="lazy" />
+                <img src="/portfolio/GEN-036.jpg" alt="Studio portrait preview" style="object-position:center 38%;" loading="lazy" />
+                <img src="/portfolio/DSCF5482.jpg" alt="Family studio portrait preview" style="object-position:center 28%;" loading="lazy" />
               </div>
             </div>
             <div class="float-badge">
@@ -1405,21 +1391,27 @@
       const vaultSlots = Array.from(document.querySelectorAll('[data-vault-slot]'));
 
       function shuffleVaultSet() {
-        const nextSet = vaultSet === 0 ? 1 : 0;
+        const prevSet = vaultSet;
+        const nextSet = (prevSet + 1) % 3;
+        vaultSet = nextSet;
         vaultSlots.forEach((slotEl, idx) => {
           const imgs = Array.from(slotEl.querySelectorAll('img'));
-          if (imgs.length < 2) return;
+          if (imgs.length < 3) return;
           setTimeout(() => {
-            const outgoing = imgs[vaultSet];
+            const outgoing = imgs[prevSet];
             const incoming = imgs[nextSet];
+            imgs.forEach((im) => {
+              if (im !== outgoing && im !== incoming) {
+                im.classList.remove('is-shown', 'is-leaving');
+              }
+            });
             outgoing.classList.remove('is-shown');
             outgoing.classList.add('is-leaving');
             incoming.classList.remove('is-leaving');
             incoming.classList.add('is-shown');
             setTimeout(() => outgoing.classList.remove('is-leaving'), 650);
-          }, idx * 95);
+          }, idx * 120);
         });
-        vaultSet = nextSet;
       }
 
       function resetVaultTimer() {
