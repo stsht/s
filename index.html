@@ -335,38 +335,47 @@
       position: absolute;
       inset: 0;
       opacity: 0;
-      transition: opacity 1.1s ease;
+      transition: opacity 0.85s ease-in-out;
+      will-change: opacity;
     }
 
     .hero-slide.is-active {
       opacity: 1;
+      z-index: 1;
     }
 
     .hero-slide img {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      object-position: center 40%;
-      transform: scale(1.025);
-      transition: transform 6.5s ease-out;
+      object-position: center 36%;
+      transform: scale(1) translate3d(0, 0, 0);
+      will-change: transform;
     }
 
     .hero-slide.is-active img {
-      transform: scale(1);
+      animation: heroKenBurns 4.4s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+    }
+
+    .hero-slide:nth-child(2).is-active img {
+      animation-name: heroKenBurnsAlt;
+    }
+
+    @keyframes heroKenBurns {
+      0% { transform: scale(1.0) translate3d(0, 0, 0); }
+      100% { transform: scale(1.10) translate3d(-1.4%, -1.0%, 0); }
+    }
+
+    @keyframes heroKenBurnsAlt {
+      0% { transform: scale(1.10) translate3d(1.2%, -0.8%, 0); }
+      100% { transform: scale(1.0) translate3d(-0.6%, 0.4%, 0); }
     }
 
     .hero-meta-row {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      padding: 14px 6px 0;
-      gap: 16px;
-    }
-
-    .hero-caption {
-      font-size: 0.8125rem;
-      font-weight: 500;
-      color: var(--ink-3);
+      justify-content: center;
+      padding: 16px 6px 24px;
     }
 
     .hero-dots {
@@ -554,6 +563,7 @@
       position: relative;
       height: 410px;
       width: 100%;
+      cursor: pointer;
     }
 
     .float-card {
@@ -563,14 +573,45 @@
       background: #FFFFFF;
       padding: 6px;
       box-shadow: var(--shadow-float);
-      will-change: transform;
+      will-change: transform, opacity;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
     }
 
-    .float-card img {
+    .float-card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 11px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .float-card-inner img {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
-      border-radius: 11px;
+      opacity: 0;
+      transform: scale(0.88) translateY(12px);
+      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity, transform;
+    }
+
+    .float-card-inner img.is-shown {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+      z-index: 2;
+    }
+
+    .float-card-inner img.is-leaving {
+      opacity: 0;
+      transform: scale(0.84) translateY(-10px);
+      z-index: 1;
+    }
+
+    .float-card.is-swapping {
+      opacity: 0.92;
     }
 
     .float-center {
@@ -1061,7 +1102,6 @@
       </a>
 
       <nav class="nav" aria-label="Primary Navigation">
-        <a href="#work">Selected Work</a>
         <a href="#vault">Private Vault</a>
         <a href="#inquire">Booking</a>
       </nav>
@@ -1075,7 +1115,6 @@
     </div>
 
     <div class="mobile-menu" id="mobileMenu">
-      <a href="#work">Selected Work</a>
       <a href="#vault">Private Vault</a>
       <a href="#inquire">Booking</a>
     </div>
@@ -1096,34 +1135,23 @@
 
       <div class="container-wide">
         <div class="hero-stage" id="heroStage">
-          <div class="hero-slide is-active" data-caption="1st Birthday Celebration">
-            <img src="/portfolio/RCHL-69.jpg" alt="Candid family high-five moment at a 1st birthday celebration" />
+          <div class="hero-slide is-active">
+            <img src="/portfolio/RCHL-69.jpg" alt="Candid family celebration moment" />
           </div>
-          <div class="hero-slide" data-caption="4th Birthday Magic Show">
-            <img src="/portfolio/CLE-239.jpg" alt="Candid magic show interaction at a 4th birthday party" loading="lazy" />
+          <div class="hero-slide">
+            <img src="/portfolio/CLE-239.jpg" alt="Candid birthday magic show moment" loading="lazy" />
           </div>
-          <div class="hero-slide" data-caption="6th Birthday at School">
-            <img src="/portfolio/AML-116.jpg" alt="Joyful candid moment at a school birthday celebration" loading="lazy" />
+          <div class="hero-slide">
+            <img src="/portfolio/AML-116.jpg" alt="Joyful school birthday celebration" loading="lazy" />
           </div>
         </div>
         <div class="hero-meta-row">
-          <span class="hero-caption" id="heroCaption">1st Birthday Celebration</span>
           <div class="hero-dots" role="tablist" aria-label="Hero showcase">
             <button type="button" class="hero-dot is-active" data-slide="0" aria-label="Slide 1"></button>
             <button type="button" class="hero-dot" data-slide="1" aria-label="Slide 2"></button>
             <button type="button" class="hero-dot" data-slide="2" aria-label="Slide 3"></button>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section class="work-section" id="work">
-      <div class="container">
-        <div class="section-top">
-          <h2 class="section-title">Selected Work</h2>
-        </div>
-
-        <div class="fluid-gallery" id="fluidGallery"></div>
       </div>
     </section>
 
@@ -1144,15 +1172,24 @@
             <button type="button" class="btn-primary" id="btnOpenPortalVault">Open Client Portal &rarr;</button>
           </div>
 
-          <div class="float-cluster" aria-label="Floating preview of StarShots private gallery archive">
-            <div class="float-card float-top-left">
-              <img src="/portfolio/ADN-108.jpg" alt="Studio milestone preview" style="object-position:center 60%;" loading="lazy" />
+          <div class="float-cluster" id="vaultCluster" role="button" tabindex="0" aria-label="Shuffle private gallery preview">
+            <div class="float-card float-top-left" data-vault-slot="0">
+              <div class="float-card-inner">
+                <img class="is-shown" src="/portfolio/ADN-108.jpg" alt="Studio milestone preview" style="object-position:center 60%;" loading="lazy" />
+                <img src="/portfolio/GEN-036.jpg" alt="Studio portrait preview" style="object-position:center 38%;" loading="lazy" />
+              </div>
             </div>
-            <div class="float-card float-center">
-              <img src="/portfolio/RCHL-69.jpg" alt="1st birthday candid preview" loading="lazy" />
+            <div class="float-card float-center" data-vault-slot="1">
+              <div class="float-card-inner">
+                <img class="is-shown" src="/portfolio/RCHL-69.jpg" alt="Family celebration candid preview" style="object-position:center 32%;" loading="lazy" />
+                <img src="/portfolio/CLE-239.jpg" alt="Birthday celebration preview" style="object-position:center 35%;" loading="lazy" />
+              </div>
             </div>
-            <div class="float-card float-bottom-right">
-              <img src="/portfolio/DSCF5482.jpg" alt="Family studio portrait preview" style="object-position:center 28%;" loading="lazy" />
+            <div class="float-card float-bottom-right" data-vault-slot="2">
+              <div class="float-card-inner">
+                <img class="is-shown" src="/portfolio/DSCF5482.jpg" alt="Family studio portrait preview" style="object-position:center 28%;" loading="lazy" />
+                <img src="/portfolio/AML-116.jpg" alt="School birthday candid preview" style="object-position:center 30%;" loading="lazy" />
+              </div>
             </div>
             <div class="float-badge">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -1188,7 +1225,6 @@
     <div class="container footer-inner">
       <span>&copy; 2026 StarShots &middot; Medan, Indonesia</span>
       <div class="footer-links">
-        <a href="#work">Work</a>
         <a href="#vault">Private Vault</a>
         <button type="button" id="btnOpenPortalFooter">Client Portal</button>
         <a href="https://instagram.com/starshots.id" target="_blank" rel="noopener noreferrer">Instagram</a>
@@ -1283,86 +1319,16 @@
     </div>
   </div>
 
-  <!-- Lightbox -->
-  <div class="backdrop" id="lightboxBackdrop" role="dialog" aria-modal="true" aria-label="Photo Preview">
-    <div class="lightbox-wrap">
-      <div class="lightbox-media">
-        <img id="lbImg" src="" alt="" />
-      </div>
-      <div class="lightbox-bar">
-        <div>
-          <div id="lbTitle" style="font-size:1.05rem; font-weight:600;"></div>
-          <div id="lbTag" style="font-size:0.8rem; color:var(--ink-3);"></div>
-        </div>
-        <div style="display:flex; gap:8px;">
-          <button type="button" class="lb-btn" id="btnLbPrev">&larr;</button>
-          <button type="button" class="lb-btn" id="btnLbNext">&rarr;</button>
-          <button type="button" class="lb-btn" id="btnLbClose">Close</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
     (function () {
       const STORAGE_RECENT = 'ss_recent_galleries_v1';
 
-      const STORIES = [
-        {
-          id: 's1',
-          title: 'Studio Milestone',
-          tag: 'Studio',
-          orient: 'is-portrait',
-          img: '/portfolio/ADN-108.jpg',
-          pos: 'center 58%'
-        },
-        {
-          id: 's2',
-          title: 'Family Portrait',
-          tag: 'Family Studio',
-          orient: 'is-portrait',
-          img: '/portfolio/DSCF5482.jpg',
-          pos: 'center 28%'
-        },
-        {
-          id: 's3',
-          title: 'Turning Three',
-          tag: 'Studio',
-          orient: 'is-portrait',
-          img: '/portfolio/GEN-036.jpg',
-          pos: 'center 40%'
-        },
-        {
-          id: 's4',
-          title: '1st Birthday',
-          tag: 'Celebration',
-          orient: 'is-landscape',
-          img: '/portfolio/RCHL-69.jpg',
-          pos: 'center 32%'
-        },
-        {
-          id: 's5',
-          title: '4th Birthday',
-          tag: 'Celebration',
-          orient: 'is-landscape',
-          img: '/portfolio/CLE-239.jpg',
-          pos: 'center 35%'
-        },
-        {
-          id: 's6',
-          title: '6th Birthday',
-          tag: 'School Party',
-          orient: 'is-landscape',
-          img: '/portfolio/AML-116.jpg',
-          pos: 'center 30%'
-        }
-      ];
-      let visibleStories = STORIES.slice();
-      let lbIdx = 0;
       let currentSlide = 0;
       let slideTimer = null;
+      let vaultSet = 0;
+      let vaultTimer = null;
       let selectedOccasion = 'Birthday & Family';
       let contactChannel = 'whatsapp';
       let inquiryOpenedAt = 0;
@@ -1400,21 +1366,30 @@
         a.addEventListener('click', () => mobileMenu.classList.remove('is-open'));
       });
 
-      /* Hero crossfade */
+      /* Hero snappier crossfade + noticeable Ken Burns */
       const slides = Array.from(document.querySelectorAll('.hero-slide'));
       const dots = Array.from(document.querySelectorAll('.hero-dot'));
-      const heroCaption = document.getElementById('heroCaption');
 
       function setSlide(idx) {
         currentSlide = (idx + slides.length) % slides.length;
-        slides.forEach((el, i) => el.classList.toggle('is-active', i === currentSlide));
+        slides.forEach((el, i) => {
+          const active = i === currentSlide;
+          el.classList.toggle('is-active', active);
+          if (active) {
+            const img = el.querySelector('img');
+            if (img) {
+              img.style.animation = 'none';
+              void img.offsetWidth;
+              img.style.animation = '';
+            }
+          }
+        });
         dots.forEach((el, i) => el.classList.toggle('is-active', i === currentSlide));
-        heroCaption.textContent = slides[currentSlide].getAttribute('data-caption') || '';
       }
 
       function resetSlideTimer() {
         clearInterval(slideTimer);
-        slideTimer = setInterval(() => setSlide(currentSlide + 1), 5400);
+        slideTimer = setInterval(() => setSlide(currentSlide + 1), 3500);
       }
 
       dots.forEach((dot) => {
@@ -1425,93 +1400,47 @@
       });
       resetSlideTimer();
 
-      /* Fluid gallery */
-      const fluidGallery = document.getElementById('fluidGallery');
+      /* Private Vault Apple/iCloud-style staggered depth-swap shuffle */
+      const vaultCluster = document.getElementById('vaultCluster');
+      const vaultSlots = Array.from(document.querySelectorAll('[data-vault-slot]'));
 
-      function renderGallery() {
-        visibleStories = STORIES.slice();
-
-        const frag = document.createDocumentFragment();
-        visibleStories.forEach((item, idx) => {
-          const article = document.createElement('article');
-          article.className = `story-card ${item.orient}`;
-          article.setAttribute('data-idx', String(idx));
-          article.tabIndex = 0;
-          article.setAttribute('role', 'button');
-          article.setAttribute('aria-label', `View ${item.title}`);
-
-          const media = document.createElement('div');
-          media.className = 'story-media';
-          const img = document.createElement('img');
-          img.src = item.img;
-          img.alt = item.title;
-          img.style.objectPosition = item.pos;
-          img.loading = 'lazy';
-          media.appendChild(img);
-
-          const labelRow = document.createElement('div');
-          labelRow.className = 'story-label-row';
-          const h3 = document.createElement('h3');
-          h3.className = 'story-title';
-          h3.textContent = item.title;
-          const tag = document.createElement('span');
-          tag.className = 'story-tag';
-          tag.textContent = item.tag;
-          labelRow.append(h3, tag);
-
-          article.append(media, labelRow);
-          frag.appendChild(article);
+      function shuffleVaultSet() {
+        const nextSet = vaultSet === 0 ? 1 : 0;
+        vaultSlots.forEach((slotEl, idx) => {
+          const imgs = Array.from(slotEl.querySelectorAll('img'));
+          if (imgs.length < 2) return;
+          setTimeout(() => {
+            const outgoing = imgs[vaultSet];
+            const incoming = imgs[nextSet];
+            outgoing.classList.remove('is-shown');
+            outgoing.classList.add('is-leaving');
+            incoming.classList.remove('is-leaving');
+            incoming.classList.add('is-shown');
+            setTimeout(() => outgoing.classList.remove('is-leaving'), 650);
+          }, idx * 95);
         });
-        fluidGallery.replaceChildren(frag);
+        vaultSet = nextSet;
       }
 
-
-      renderGallery();
-
-      /* Lightbox */
-      const lightboxBackdrop = document.getElementById('lightboxBackdrop');
-      const lbImg = document.getElementById('lbImg');
-      const lbTitle = document.getElementById('lbTitle');
-      const lbTag = document.getElementById('lbTag');
-
-      function openLightbox(idx) {
-        if (!visibleStories.length) return;
-        lbIdx = (idx + visibleStories.length) % visibleStories.length;
-        const item = visibleStories[lbIdx];
-        lbImg.src = item.img;
-        lbImg.alt = item.title;
-        lbTitle.textContent = item.title;
-        lbTag.textContent = item.tag;
-        lightboxBackdrop.classList.add('is-open');
-        syncScrollLock();
+      function resetVaultTimer() {
+        clearInterval(vaultTimer);
+        vaultTimer = setInterval(shuffleVaultSet, 3200);
       }
 
-      function closeLightbox() {
-        lightboxBackdrop.classList.remove('is-open');
-        syncScrollLock();
-      }
-
-      fluidGallery.addEventListener('click', (e) => {
-        const card = e.target.closest('.story-card');
-        if (card) openLightbox(Number(card.getAttribute('data-idx')));
-      });
-
-      fluidGallery.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          const card = e.target.closest('.story-card');
-          if (card) {
+      if (vaultCluster && vaultSlots.length) {
+        vaultCluster.addEventListener('click', () => {
+          shuffleVaultSet();
+          resetVaultTimer();
+        });
+        vaultCluster.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            openLightbox(Number(card.getAttribute('data-idx')));
+            shuffleVaultSet();
+            resetVaultTimer();
           }
-        }
-      });
-
-      document.getElementById('btnLbPrev').addEventListener('click', () => openLightbox(lbIdx - 1));
-      document.getElementById('btnLbNext').addEventListener('click', () => openLightbox(lbIdx + 1));
-      document.getElementById('btnLbClose').addEventListener('click', closeLightbox);
-      lightboxBackdrop.addEventListener('click', (e) => {
-        if (e.target === lightboxBackdrop) closeLightbox();
-      });
+        });
+        resetVaultTimer();
+      }
 
       /* Occasion selector + Inquiry Modal */
       const occasionPicker = document.getElementById('occasionPicker');
@@ -1628,7 +1557,7 @@
         }
       });
 
-      /* Client Portal Modal (Preserves real starshots.id gallery routing & localStorage) */
+      /* Client Portal Modal */
       const portalBackdrop = document.getElementById('portalBackdrop');
       const portalInput = document.getElementById('portalInput');
       const portalErr = document.getElementById('portalErr');
@@ -1730,11 +1659,7 @@
         if (e.key === 'Escape') {
           closePortal();
           closeInquiry();
-          closeLightbox();
           mobileMenu.classList.remove('is-open');
-        } else if (lightboxBackdrop.classList.contains('is-open')) {
-          if (e.key === 'ArrowLeft') openLightbox(lbIdx - 1);
-          if (e.key === 'ArrowRight') openLightbox(lbIdx + 1);
         }
       });
     })();
