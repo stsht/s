@@ -27,7 +27,7 @@ function makeReq(path, { method = 'GET', ip, headers = {}, body } = {}) {
   if (body !== undefined && !h.has('content-type')) {
     h.set('content-type', 'application/json');
   }
-  return new Request(`https://sshots.pages.dev${path}`, {
+  return new Request(`https://starshots.id${path}`, {
     method,
     headers: h,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -1519,7 +1519,7 @@ test('POST /api/* enforces CSRF origin, fetch-site, and referer validation for J
     makeReq('/api/admin-check', {
       method: 'POST',
       ip,
-      headers: { origin: 'https://sshots.pages.dev' },
+      headers: { origin: 'https://starshots.id' },
       body: { password: BASE_ENV.ADMIN_PASSWORD },
     }),
     BASE_ENV,
@@ -1545,7 +1545,7 @@ test('POST /api/* enforces CSRF origin, fetch-site, and referer validation for J
   const form = new FormData();
   form.set('deliveryId', 'del-1');
   const evilMultipart = await worker.fetch(
-    new Request('https://sshots.pages.dev/api/delivery-highlight-upload', {
+    new Request('https://starshots.id/api/delivery-highlight-upload', {
       method: 'POST',
       headers: {
         'cf-connecting-ip': ip,
@@ -1841,7 +1841,7 @@ test('Personal Vault excludes vendor deliveries and GET /g/<shortCode> redirects
       {},
     );
     assert.equal(shortRedirect.status, 301);
-    assert.equal(shortRedirect.headers.get('location'), `https://sshots.pages.dev/${PASSWORDED_DELIVERY.short_code}`);
+    assert.equal(shortRedirect.headers.get('location'), `https://starshots.id/${PASSWORDED_DELIVERY.short_code}`);
 
     // /g/<folder-slug> on passworded delivery remains blocked with 404
     const folderBlocked = await worker.fetch(
@@ -1856,11 +1856,11 @@ test('Personal Vault excludes vendor deliveries and GET /g/<shortCode> redirects
   const msg = buildVaultMessage({
     title: 'Ms.',
     clientName: '蔡慧思',
-    link: 'https://sshots.pages.dev/v/rikavault123',
+    link: 'https://starshots.id/v/rikavault123',
     passcode: 'abc789',
   });
   assert.match(msg, /蔡慧思/);
-  assert.match(msg, /https:\/\/sshots\.pages\.dev\/v\/rikavault123/);
+  assert.match(msg, /https:\/\/starshots\.id\/v\/rikavault123/);
   assert.match(msg, /abc789/);
 });
 
