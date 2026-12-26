@@ -1155,9 +1155,9 @@
               View, favorite, and download full-resolution photos from any device
             </p>
             <div class="vault-highlights">
-              <div class="vault-point"><span class="vault-dot"></span>Direct 7- or 12-character private gallery access</div>
-              <div class="vault-point"><span class="vault-dot"></span>Favorites proofing &amp; full-resolution downloads</div>
-              <div class="vault-point"><span class="vault-dot"></span>Multi-event timeline saved inside your Personal Vault</div>
+              <div class="vault-point"><span class="vault-dot"></span>Instant access via your private link or code</div>
+              <div class="vault-point"><span class="vault-dot"></span>Select favorites &amp; download full-resolution originals</div>
+              <div class="vault-point"><span class="vault-dot"></span>Every past celebration saved in one Personal Vault</div>
             </div>
             <button type="button" class="btn-primary" id="btnOpenPortalVault">Open Client Portal &rarr;</button>
           </div>
@@ -1232,7 +1232,7 @@
 
       <form id="portalForm" novalidate>
         <div class="portal-input-row">
-          <input type="text" class="field-input" id="portalInput" placeholder="e.g. abc1234 or starshots.id/..." autocomplete="off" spellcheck="false" />
+          <input type="text" class="field-input" id="portalInput" placeholder="Paste your gallery link or code" autocomplete="off" spellcheck="false" />
           <button type="submit" class="portal-go">Open</button>
         </div>
         <div class="form-err" id="portalErr" role="alert"></div>
@@ -1634,7 +1634,7 @@
         e.preventDefault();
         const code = parseCode(portalInput.value);
         if (!code) {
-          portalErr.textContent = 'Enter a valid 7- or 12-character gallery code.';
+          portalErr.textContent = 'Please enter a valid gallery code or link.';
           return;
         }
         portalErr.textContent = '';
