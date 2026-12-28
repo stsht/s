@@ -23,15 +23,15 @@ test('formatPrintSubmitTelegramMessage includes emoji header, escaped client, fo
     },
     selectedCount: 18,
     totalCount: 60,
-    origin: 'https://sshots.pages.dev/',
+    origin: 'https://starshots.id/',
   });
 
   assert.match(msg, /🖼 <b>PRINT SELECTION SUBMITTED<\/b>/);
   assert.match(msg, /<b>Client:<\/b> Mr\. &amp; Mrs\. Andy &amp; Bella/);
   assert.match(msg, /<b>Folder:<\/b> 2026\.12\.05 - Wedding &lt;Main&gt;/);
   assert.match(msg, /<b>Selected:<\/b> 18 \/ 20 \(of 60 total\)/);
-  assert.match(msg, /<b>Gallery:<\/b> https:\/\/sshots\.pages\.dev\/abc1234/);
-  assert.match(msg, /<b>Admin:<\/b> https:\/\/sshots\.pages\.dev\/db/);
+  assert.match(msg, /<b>Gallery:<\/b> https:\/\/starshots\.id\/abc1234/);
+  assert.match(msg, /<b>Admin:<\/b> https:\/\/starshots\.id\/db/);
 });
 
 test('formatPaymentProofTelegramMessage includes emoji header, client, folder, file count, transfer time, and admin link', () => {
@@ -41,7 +41,7 @@ test('formatPaymentProofTelegramMessage includes emoji header, client, folder, f
     fileCount: 2,
     paymentDate: '2026-12-05',
     paymentTime: '14:30',
-    origin: 'https://sshots.pages.dev',
+    origin: 'https://starshots.id',
   });
 
   assert.match(msg, /💳 <b>PAYMENT PROOF UPLOADED<\/b>/);
@@ -50,7 +50,7 @@ test('formatPaymentProofTelegramMessage includes emoji header, client, folder, f
   assert.match(msg, /<b>Files:<\/b> 2 images/);
   assert.match(msg, /<b>Transfer Time:<\/b> 2026-12-05 14:30/);
   assert.match(msg, /<b>Status:<\/b> Pending Review/);
-  assert.match(msg, /<b>Admin:<\/b> https:\/\/sshots\.pages\.dev\/db/);
+  assert.match(msg, /<b>Admin:<\/b> https:\/\/starshots\.id\/db/);
 });
 
 test('formatExtraPhotosRequestTelegramMessage includes emoji header, client, folder, quota, and links', () => {
@@ -63,15 +63,15 @@ test('formatExtraPhotosRequestTelegramMessage includes emoji header, client, fol
       short_code: 'abc1234',
     },
     selectedCount: 20,
-    origin: 'https://sshots.pages.dev',
+    origin: 'https://starshots.id',
   });
 
   assert.match(msg, /📸 <b>EXTRA PHOTOS REQUESTED<\/b>/);
   assert.match(msg, /<b>Client:<\/b> Ms\. Jane Doe/);
   assert.match(msg, /<b>Folder:<\/b> 2026\.12\.05 - Jane Wedding/);
   assert.match(msg, /<b>Current Quota:<\/b> 20 photos \(20 currently picked\)/);
-  assert.match(msg, /<b>Gallery:<\/b> https:\/\/sshots\.pages\.dev\/abc1234/);
-  assert.match(msg, /<b>Admin:<\/b> https:\/\/sshots\.pages\.dev\/db/);
+  assert.match(msg, /<b>Gallery:<\/b> https:\/\/starshots\.id\/abc1234/);
+  assert.match(msg, /<b>Admin:<\/b> https:\/\/starshots\.id\/db/);
 });
 
 test('sendTelegramNotification skips cleanly when secrets are missing', async () => {

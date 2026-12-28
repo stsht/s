@@ -13,10 +13,6 @@ import {
 const ALLOWED_ORIGINS = new Set([
   'https://starshots.id',
   'https://www.starshots.id',
-  'https://sshots.pages.dev',
-  'https://www.sshots.pages.dev',
-  'https://starshots.pages.dev',
-  'https://www.starshots.pages.dev',
 ]);
 
 function isTrustedOriginValue(originValue, request) {
@@ -31,11 +27,11 @@ function isTrustedOriginValue(originValue, request) {
 }
 
 function resolveAllowedOrigin(request) {
-  if (!request) return 'https://sshots.pages.dev';
+  if (!request) return 'https://starshots.id';
   const origin = String(request.headers?.get?.('origin') || '').trim();
-  if (!origin) return 'https://sshots.pages.dev';
+  if (!origin) return 'https://starshots.id';
   if (isTrustedOriginValue(origin, request)) return origin;
-  return 'https://sshots.pages.dev';
+  return 'https://starshots.id';
 }
 
 function validateMutationOrigin(request) {
@@ -69,7 +65,7 @@ function validateMutationOrigin(request) {
 }
 
 const corsHeaders = {
-  'Access-Control-Allow-Origin': 'https://sshots.pages.dev',
+  'Access-Control-Allow-Origin': 'https://starshots.id',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
   'Vary': 'Origin'

@@ -150,14 +150,14 @@ test('buildEventCalendarIcs creates RFC 5545 all-day event with rollover and esc
   const ics = buildEventCalendarIcs({
     eventDate: '2026-12-31',
     title: 'Jane, & John; Wedding',
-    galleryUrl: 'https://sshots.pages.dev/abc123def678',
+    galleryUrl: 'https://starshots.id/abc123def678',
     now: new Date('2026-12-08T10:00:00Z'),
   });
   assert.ok(ics.includes('BEGIN:VCALENDAR\r\n'));
   assert.ok(ics.includes('DTSTART;VALUE=DATE:20261231\r\n'));
   assert.ok(ics.includes('DTEND;VALUE=DATE:20270101\r\n'));
   assert.ok(ics.includes('SUMMARY:StarShots — Jane\\, & John\\; Wedding\r\n'));
-  assert.ok(ics.includes('URL:https://sshots.pages.dev/abc123def678\r\n'));
+  assert.ok(ics.includes('URL:https://starshots.id/abc123def678\r\n'));
   assert.ok(ics.includes('END:VCALENDAR\r\n'));
   assert.equal(buildEventCalendarIcs({ eventDate: 'invalid' }), '');
 });
