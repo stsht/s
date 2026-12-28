@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { buildZipArchive } from '../../utils/cullMedia.js';
-import { chunkGalleryDownloadParts } from '../../utils/googleDrive.js';
+import {
+  chunkGalleryDownloadParts,
+  formatVideoDuration,
+  formatVideoResolution,
+} from '../../utils/googleDrive.js';
 import { shareOrDownloadStoryPolaroid } from '../../utils/storyPolaroid.js';
 
 function formatMb(bytes) {
@@ -9,6 +13,16 @@ function formatMb(bytes) {
   if (!n) return '';
   if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
   return `${Math.max(1, Math.round(n / (1024 * 1024)))} MB`;
+}
+
+function formatVideoExt(name, mimeType) {
+  const m = String(name || '').match(/\.([A-Za-z0-9]{2,5})$/);
+  if (m?.[1]) return m[1].toUpperCase();
+  const mime = String(mimeType || '').toLowerCase();
+  if (mime.includes('quicktime')) return 'MOV';
+  if (mime.includes('webm')) return 'WEBM';
+  if (mime.includes('matroska')) return 'MKV';
+  return 'MP4';
 }
 
 function sanitizeZipFilename(raw) {
@@ -50,8 +64,16 @@ export function DriveGalleryModal({
   open,
   onClose,
   photos = [],
+  videos = [],
+  initialTab = 'photos',
   folderLabel = 'StarShots Gallery',
 }) {
+  const [activeTab, setActiveTab] = useState(() => (
+    initialTab === 'videos' || (photos.length === 0 && videos.length > 0) ? 'videos' : 'photos'
+  ));
+  const [activeVideo, setActiveVideo] = useState(null);
+  const [videoPlaybackError, setVideoPlaybackError] = useState(false);
+  const [failedVideoThumbs, setFailedVideoThumbs] = useState(() => new Set());
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [viewMode, setViewMode] = useState('square'); // 'square' | 'natural'
   const [gridDensity, setGridDensity] = useState('m'); // 's' | 'm' | 'l'
@@ -92,6 +114,12 @@ export function DriveGalleryModal({
   );
   const activeLightboxPhoto = lightboxIdx >= 0 && lightboxIdx < photos.length ? photos[lightboxIdx] : null;
   const colCount = useMemo(() => getColumnCount(viewportWidth, gridDensity), [viewportWidth, gridDensity]);
+  const fullVideos = useMemo(() => videos.filter((v) => v.category !== 'clip'), [videos]);
+  const clipVideos = useMemo(() => videos.filter((v) => v.category === 'clip'), [videos]);
+  const hasBothMedia = photos.length > 0 && videos.length > 0;
+  const effectiveTab = activeTab === 'videos' && videos.length > 0
+    ? 'videos'
+    : (photos.length > 0 ? 'photos' : (videos.length > 0 ? 'videos' : 'photos'));
 
   const naturalColumns = useMemo(() => {
     if (viewMode !== 'natural') return [];
@@ -154,20 +182,26 @@ export function DriveGalleryModal({
       setDragOffsetX(0);
       setPartsOpen(false);
       setZipError('');
+      setActiveVideo(null);
+      setVideoPlaybackError(false);
       return undefined;
     }
+    setActiveTab(initialTab === 'videos' || (photos.length === 0 && videos.length > 0) ? 'videos' : 'photos');
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [open]);
+  }, [open, initialTab, photos.length, videos.length]);
 
   useEffect(() => {
     if (!open) return undefined;
     function onKeyDown(e) {
       if (e.key === 'Escape') {
-        if (lightboxIdx >= 0) {
+        if (activeVideo) {
+          setActiveVideo(null);
+          setVideoPlaybackError(false);
+        } else if (lightboxIdx >= 0) {
           setLightboxIdx(-1);
           setSlideDir('none');
         } else if (!zipState) {
@@ -181,7 +215,7 @@ export function DriveGalleryModal({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, lightboxIdx, photos.length, zipState, onClose, navigateLightbox]);
+  }, [open, activeVideo, lightboxIdx, photos.length, zipState, onClose, navigateLightbox]);
 
   function toggleSelect(id) {
     setSelectedIds((prev) => {
@@ -457,6 +491,90 @@ export function DriveGalleryModal({
     );
   }
 
+  function renderVideoCard(video) {
+    const duration = formatVideoDuration(video.durationMs);
+    const resolution = formatVideoResolution(video.width, video.height);
+    const sizeText = formatMb(video.size);
+    const extLabel = formatVideoExt(video.name, video.mimeType);
+    const metaParts = [sizeText, extLabel, resolution].filter(Boolean);
+    const thumbFailed = failedVideoThumbs.has(video.id);
+
+    return (
+      <article key={video.id} className="pg-video-card">
+        <button
+          type="button"
+          className="pg-video-poster"
+          onClick={() => {
+            setVideoPlaybackError(false);
+            setActiveVideo(video);
+          }}
+          aria-label={`Watch ${video.displayName || video.name}`}
+        >
+          {video.thumbUrl && !thumbFailed ? (
+            <img
+              src={video.thumbUrl}
+              alt={video.displayName || video.name}
+              loading="lazy"
+              decoding="async"
+              onError={() => {
+                setFailedVideoThumbs((prev) => {
+                  const next = new Set(prev);
+                  next.add(video.id);
+                  return next;
+                });
+              }}
+            />
+          ) : (
+            <div className="pg-video-poster-fallback" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M10 9.2l5 2.8-5 2.8V9.2z" fill="currentColor" />
+              </svg>
+            </div>
+          )}
+          <span className="pg-video-play-badge" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none">
+              <path d="M7.2 5.4l8 4.6-8 4.6V5.4z" fill="currentColor" />
+            </svg>
+          </span>
+          {duration ? <span className="pg-video-duration">{duration}</span> : null}
+        </button>
+
+        <div className="pg-video-body">
+          <strong className="pg-video-title">{video.displayName || video.name}</strong>
+          {metaParts.length > 0 ? (
+            <span className="pg-video-meta">{metaParts.join(' · ')}</span>
+          ) : null}
+          <div className="pg-video-actions">
+            <button
+              type="button"
+              className="pg-drive-btn pg-drive-btn--primary"
+              onClick={() => {
+                setVideoPlaybackError(false);
+                setActiveVideo(video);
+              }}
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M5.4 3.6l7.2 4.4-7.2 4.4V3.6z" fill="currentColor" />
+              </svg>
+              <span>Watch</span>
+            </button>
+            <a
+              className="pg-drive-btn pg-drive-btn--ghost"
+              href={video.downloadUrl}
+              download={video.name}
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 2.5v7.5M5 7.2L8 10.2l3-3M3 12.8h10" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>Download</span>
+            </a>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
   const safeBase = sanitizeZipFilename(folderLabel);
 
   return createPortal(
@@ -472,13 +590,15 @@ export function DriveGalleryModal({
             <div className="pg-drive-title-wrap">
               <strong>{folderLabel || 'Photo Gallery'}</strong>
               <span>
-                {selectionMode ? (
+                {effectiveTab === 'photos' && selectionMode ? (
                   <>
                     <b className="pg-drive-sel-count">{selectedIds.size} selected</b>
                     {' · Tap photos or hold & drag'}
                   </>
+                ) : effectiveTab === 'videos' ? (
+                  `${videos.length} ${videos.length === 1 ? 'video' : 'videos'}`
                 ) : (
-                  `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`
+                  `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}${videos.length > 0 ? ` · ${videos.length} ${videos.length === 1 ? 'video' : 'videos'}` : ''}`
                 )}
               </span>
             </div>
@@ -495,7 +615,30 @@ export function DriveGalleryModal({
             </button>
           </div>
 
-          {photos.length > 0 && (
+          {hasBothMedia && (
+            <div className="pg-drive-tabs" role="tablist" aria-label="Gallery media type">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === 'photos'}
+                className={effectiveTab === 'photos' ? 'is-active' : ''}
+                onClick={() => setActiveTab('photos')}
+              >
+                Photos ({photos.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveTab === 'videos'}
+                className={effectiveTab === 'videos' ? 'is-active' : ''}
+                onClick={() => setActiveTab('videos')}
+              >
+                Videos ({videos.length})
+              </button>
+            </div>
+          )}
+
+          {effectiveTab === 'photos' && photos.length > 0 && (
             <div className="pg-drive-toolbar">
               <div className="pg-drive-toolbar-group">
                 <div className="pg-drive-seg" role="group" aria-label="Thumbnail crop style">
@@ -662,7 +805,30 @@ export function DriveGalleryModal({
         {zipError && <div className="pg-drive-error">{zipError}</div>}
 
         <div ref={gridScrollRef} className={`pg-drive-grid-scroll${isDragSelecting ? ' is-drag-selecting' : ''}`}>
-          {viewMode === 'square' ? (
+          {effectiveTab === 'videos' ? (
+            <div className="pg-video-wrap">
+              {fullVideos.length > 0 && clipVideos.length > 0 ? (
+                <>
+                  <section className="pg-video-section">
+                    <h3 className="pg-video-eyebrow">Full Films</h3>
+                    <div className="pg-video-grid">
+                      {fullVideos.map((video) => renderVideoCard(video))}
+                    </div>
+                  </section>
+                  <section className="pg-video-section">
+                    <h3 className="pg-video-eyebrow">Clips &amp; Highlights</h3>
+                    <div className="pg-video-grid">
+                      {clipVideos.map((video) => renderVideoCard(video))}
+                    </div>
+                  </section>
+                </>
+              ) : (
+                <div className="pg-video-grid">
+                  {videos.map((video) => renderVideoCard(video))}
+                </div>
+              )}
+            </div>
+          ) : viewMode === 'square' ? (
             <div
               className="pg-drive-grid pg-drive-grid--square"
               style={{ '--pg-cols': colCount }}
@@ -827,6 +993,93 @@ export function DriveGalleryModal({
                 ›
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {activeVideo && (
+        <div
+          className="pg-video-player-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={activeVideo.displayName || activeVideo.name}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setActiveVideo(null);
+              setVideoPlaybackError(false);
+            }
+          }}
+        >
+          <div className="pg-video-player-shell">
+            <div className="pg-video-player-top">
+              <div className="pg-video-player-title-wrap">
+                <strong>{activeVideo.displayName || activeVideo.name}</strong>
+                <span>
+                  {[
+                    formatVideoDuration(activeVideo.durationMs),
+                    formatMb(activeVideo.size),
+                    formatVideoResolution(activeVideo.width, activeVideo.height),
+                  ].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+              <div className="pg-video-player-actions">
+                <a
+                  className="pg-drive-btn pg-drive-btn--ghost pg-video-player-dl"
+                  href={activeVideo.downloadUrl}
+                  download={activeVideo.name}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 2.5v7.5M5 7.2L8 10.2l3-3M3 12.8h10" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>Download</span>
+                </a>
+                <button
+                  type="button"
+                  className="pg-video-player-close"
+                  onClick={() => {
+                    setActiveVideo(null);
+                    setVideoPlaybackError(false);
+                  }}
+                  aria-label="Close video player"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div className="pg-video-player-stage">
+              {videoPlaybackError ? (
+                <div className="pg-video-fallback">
+                  <strong>Direct playback isn&apos;t supported on this browser</strong>
+                  <p>
+                    This file format ({formatVideoExt(activeVideo.name, activeVideo.mimeType)}) can&apos;t be streamed directly here. Download the original file to watch in full quality.
+                  </p>
+                  <a
+                    className="pg-drive-btn pg-drive-btn--primary"
+                    href={activeVideo.downloadUrl}
+                    download={activeVideo.name}
+                  >
+                    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M8 2.5v7.5M5 7.2L8 10.2l3-3M3 12.8h10" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>Download Original Video</span>
+                  </a>
+                </div>
+              ) : (
+                <video
+                  key={activeVideo.id}
+                  className="pg-video-el"
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  poster={failedVideoThumbs.has(activeVideo.id) ? undefined : activeVideo.thumbUrl}
+                  src={activeVideo.streamUrl}
+                  onError={() => setVideoPlaybackError(true)}
+                />
+              )}
+            </div>
           </div>
         </div>
       )}
