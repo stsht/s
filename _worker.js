@@ -2571,6 +2571,20 @@ async function handleSave(request, env) {
     }
   }
 
+  // Best-effort auto-enable Personal Vault once a client reaches 2+
+  // client deliveries (only if the client has never had a vault yet,
+  // so manually disabled vaults stay disabled).
+  let autoEnabledVault = null;
+  if (isClientDelivery && clientId) {
+    try {
+      autoEnabledVault = await maybeAutoEnableClientVault(env, clientId);
+    } catch (vaultErr) {
+      if (!isSchemaError(vaultErr)) {
+        console.warn('[deliveries-save] auto Personal Vault enable skipped:', vaultErr?.message || vaultErr);
+      }
+    }
+  }
+
   if (eventColumnsMissing) {
     console.warn('[deliveries-save] event_date/event_key columns missing — apply db-migration-part-6.sql');
   }
@@ -2589,6 +2603,7 @@ async function handleSave(request, env) {
     generatedText,
     savedLinks: rows.length,
     ...(driveFolders ? { driveFolders } : {}),
+    ...(autoEnabledVault ? { personalVault: autoEnabledVault } : {}),
     ...(eventColumnsMissing ? { migrationMissing: 'deliveries.event_key' } : {}),
     ...(sessionColumnMissing ? { sessionMigrationMissing: 'deliveries.session_id' } : {})
   });
@@ -4990,6 +5005,54 @@ async function handlePublicGuestShareUpdate(request, env) {
   } catch (error) {
     return json({ error: publicServerError('public-guest-share', error, 'Could not update family share link.') }, 500);
   }
+}
+
+async function maybeAutoEnableClientVault(env, clientId) {
+  const cleanId = String(clientId || '').trim();
+  if (!cleanId) return null;
+
+  const client = await getClientById(env, cleanId);
+  if (!client?.id) return null;
+
+  // Never override an already-provisioned vault (whether active or
+  // intentionally disabled by the studio).
+  if (Boolean(client.vault_enabled) || cleanVaultCode(client.vault_code)) {
+    return null;
+  }
+
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/deliveries?select=id,client_id,title&client_id=eq.${encodeURIComponent(client.id)}&limit=10`
+  ).catch(() => []);
+  const deliveries = Array.isArray(rows) ? rows : [];
+  const clientDeliveryCount = deliveries.filter((row) => !isVendorScopedDelivery(row, client)).length;
+  if (clientDeliveryCount < 2) return null;
+
+  const nextCode = generateVaultCode();
+  const nextPasscode = generateVaultPasscode(6);
+  const nextPassHash = await encodeVaultPasscodeForStorage(env, nextPasscode);
+  const nextVersion = clientVaultVersion(client);
+  const nowIso = new Date().toISOString();
+
+  await supabaseFetch(env, `/rest/v1/clients?id=eq.${encodeURIComponent(client.id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({
+      vault_code: nextCode,
+      vault_enabled: true,
+      vault_passcode_hash: nextPassHash,
+      vault_version: nextVersion,
+      vault_updated_at: nowIso
+    })
+  });
+
+  return {
+    client_id: String(client.id),
+    vault_enabled: true,
+    vault_code: nextCode,
+    vault_path: `/v/${nextCode}`,
+    auto_enabled: true
+  };
 }
 
 async function handleAdminClientVaultUpdate(request, env) {
