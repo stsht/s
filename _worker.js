@@ -4,7 +4,10 @@ import {
   buildDriveBatchRenamePlan,
   buildDriveExactFolderQuery,
   buildDriveFolderSearchQuery,
+  classifyDriveVideo,
   escapeDriveQueryLiteral,
+  formatVideoDisplayTitle,
+  isVideoSubfolderName,
   normalizeDriveReturnTo,
   parseExifDateTimeOriginal,
   parseGoogleDriveFolderId,
@@ -7595,6 +7598,26 @@ function isSafeProxyImageMime(raw) {
   return Boolean(mime && SAFE_PROXY_IMAGE_MIMES.has(mime));
 }
 
+const SAFE_PROXY_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v',
+  'video/mp2t',
+  'video/x-matroska',
+]);
+
+function isSafeProxyVideoMime(raw) {
+  const mime = normalizeProxyMime(raw);
+  return Boolean(mime && SAFE_PROXY_VIDEO_MIMES.has(mime));
+}
+
+function sanitizeHttpRangeHeader(raw) {
+  const val = String(raw || '').trim();
+  if (!val || val.length > 120) return '';
+  return /^bytes=\d*-\d*(,\s*\d*-\d*)*$/i.test(val) ? val : '';
+}
+
 function isSafeDriveThumbUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || ''));
@@ -8376,6 +8399,72 @@ async function resolveDeliveryDriveFolderId(env, accessToken, delivery) {
   return '';
 }
 
+async function listDirectDriveSubfolders(accessToken, parentFolderId) {
+  const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  listUrl.searchParams.set(
+    'q',
+    `'${parentFolderId}' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'`,
+  );
+  listUrl.searchParams.set('fields', 'files(id,name)');
+  listUrl.searchParams.set('orderBy', 'name');
+  listUrl.searchParams.set('pageSize', '50');
+  listUrl.searchParams.set('supportsAllDrives', 'true');
+  listUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+  const res = await fetch(listUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return (Array.isArray(data.files) ? data.files : [])
+    .filter((f) => f?.id && isVideoSubfolderName(f.name))
+    .map((f) => ({ id: String(f.id), name: String(f.name || '').trim() }));
+}
+
+async function listAllowedDriveVideoFolders(accessToken, rootFolderId) {
+  const level1 = await listDirectDriveSubfolders(accessToken, rootFolderId).catch(() => []);
+  const folders = [...level1];
+  const seen = new Set(level1.map((f) => f.id));
+  const videoContainers = level1.filter((f) => /^@?videos?$/i.test(f.name));
+  if (videoContainers.length > 0) {
+    const nestedLists = await Promise.all(
+      videoContainers.map((container) => listDirectDriveSubfolders(accessToken, container.id).catch(() => [])),
+    );
+    for (const nested of nestedLists) {
+      for (const sub of nested) {
+        if (!seen.has(sub.id)) {
+          seen.add(sub.id);
+          folders.push(sub);
+        }
+      }
+    }
+  }
+  return folders;
+}
+
+async function listDriveVideosInFolder(accessToken, targetFolderId, folderName = '') {
+  const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  listUrl.searchParams.set(
+    'q',
+    `'${targetFolderId}' in parents and trashed = false and (mimeType contains 'video/')`,
+  );
+  listUrl.searchParams.set(
+    'fields',
+    'files(id,name,mimeType,size,videoMediaMetadata(width,height,durationMillis))',
+  );
+  listUrl.searchParams.set('orderBy', 'name');
+  listUrl.searchParams.set('pageSize', '50');
+  listUrl.searchParams.set('supportsAllDrives', 'true');
+  listUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+  const res = await fetch(listUrl.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return (Array.isArray(data.files) ? data.files : [])
+    .filter((f) => f?.id && isSafeProxyVideoMime(f.mimeType))
+    .map((f) => ({ file: f, folderName }));
+}
+
 async function handlePublicDriveGalleryGet(request, env) {
   const limited = enforceRateLimit(request, 'public-drive-gallery', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
   if (limited) return limited;
@@ -8388,13 +8477,16 @@ async function handlePublicDriveGalleryGet(request, env) {
 
     const session = await getValidGoogleDriveSession(env, request.url);
     if (!session.connected || !session.accessToken) {
-      return json({ ok: true, connected: false, hasGallery: false, totalCount: 0, photos: [] });
+      return json({ ok: true, connected: false, hasGallery: false, totalCount: 0, videoCount: 0, photos: [], videos: [] });
     }
 
     const folderId = await resolveDeliveryDriveFolderId(env, session.accessToken, delivery);
     if (!folderId) {
-      return json({ ok: true, connected: true, hasGallery: false, totalCount: 0, photos: [] });
+      return json({ ok: true, connected: true, hasGallery: false, totalCount: 0, videoCount: 0, photos: [], videos: [] });
     }
+
+    const videoFoldersPromise = listAllowedDriveVideoFolders(session.accessToken, folderId).catch(() => []);
+    const rootVideosPromise = listDriveVideosInFolder(session.accessToken, folderId, '').catch(() => []);
 
     const allFiles = [];
     let pageToken = '';
@@ -8419,13 +8511,20 @@ async function handlePublicDriveGalleryGet(request, env) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        return json({ ok: true, connected: true, hasGallery: false, totalCount: 0, photos: [] });
+        return json({ ok: true, connected: true, hasGallery: false, totalCount: 0, videoCount: 0, photos: [], videos: [] });
       }
       const batch = Array.isArray(data.files) ? data.files : [];
       allFiles.push(...batch);
       pageToken = String(data.nextPageToken || '').trim();
       if (!pageToken || allFiles.length >= 2000) break;
     }
+
+    const [videoFolders, rootVideos] = await Promise.all([videoFoldersPromise, rootVideosPromise]);
+    const subVideoBatches = videoFolders.length > 0
+      ? await Promise.all(
+          videoFolders.map((vf) => listDriveVideosInFolder(session.accessToken, vf.id, vf.name).catch(() => [])),
+        )
+      : [];
 
     const guestSuffix = guestCode ? `&guestCode=${encodeURIComponent(guestCode)}` : '';
     const photos = allFiles
@@ -8455,12 +8554,47 @@ async function handlePublicDriveGalleryGet(request, env) {
       return a.name.localeCompare(b.name, undefined, { numeric: true });
     });
 
+    const seenVideoIds = new Set();
+    const videos = [];
+    for (const entry of [...rootVideos, ...subVideoBatches.flat()]) {
+      const f = entry?.file;
+      if (!f?.id) continue;
+      const fid = String(f.id);
+      if (seenVideoIds.has(fid)) continue;
+      seenVideoIds.add(fid);
+      const name = String(f.name || 'video.mp4');
+      const durationMs = Number(f.videoMediaMetadata?.durationMillis || 0);
+      const base = `/api/public-drive-file?deliveryId=${encodeURIComponent(delivery.id)}&fileId=${encodeURIComponent(fid)}${guestSuffix}`;
+      videos.push({
+        id: fid,
+        name,
+        displayName: formatVideoDisplayTitle(name),
+        mimeType: normalizeProxyMime(f.mimeType || 'video/mp4'),
+        size: Number(f.size || 0),
+        width: Number(f.videoMediaMetadata?.width || 0),
+        height: Number(f.videoMediaMetadata?.height || 0),
+        durationMs: Number.isFinite(durationMs) ? durationMs : 0,
+        category: classifyDriveVideo({ name, folderName: entry.folderName, durationMs }),
+        folderTag: entry.folderName || '',
+        thumbUrl: `${base}&variant=thumb&v=2`,
+        streamUrl: `${base}&variant=video`,
+        downloadUrl: `${base}&variant=video&download=1`,
+      });
+    }
+
+    videos.sort((a, b) => {
+      if (a.category !== b.category) return a.category === 'full' ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { numeric: true });
+    });
+
     return json({
       ok: true,
       connected: true,
-      hasGallery: photos.length > 0,
+      hasGallery: photos.length > 0 || videos.length > 0,
       totalCount: photos.length,
+      videoCount: videos.length,
       photos,
+      videos,
     });
   } catch (error) {
     return json({ error: publicServerError('public-drive-gallery', error, 'Could not load photo gallery.') }, 500);
@@ -8477,10 +8611,14 @@ async function handlePublicDriveFileGet(request, env) {
     const forceDownload = url.searchParams.get('download') === '1';
     if (!deliveryId || !fileId) return new Response('Invalid request.', { status: 400 });
 
+    const rateBucket = variant === 'video'
+      ? 'public-drive-video'
+      : (variant === 'full' ? 'public-drive-full' : 'public-drive-file');
+    const rateLimitMax = variant === 'video' ? 180 : (variant === 'full' ? 30 : 120);
     const limited = enforceRateLimit(
       request,
-      variant === 'full' ? 'public-drive-full' : 'public-drive-file',
-      { limit: variant === 'full' ? 30 : 120, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 },
+      rateBucket,
+      { limit: rateLimitMax, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 },
       false,
     );
     if (limited) return limited;
@@ -8496,18 +8634,32 @@ async function handlePublicDriveFileGet(request, env) {
     const folderId = await resolveDeliveryDriveFolderId(env, session.accessToken, delivery);
     if (!folderId) return new Response('Gallery folder not found.', { status: 404 });
 
-    // Strict IDOR protection: verify requested fileId is a direct child of this delivery's Drive folder
+    // Strict IDOR protection: verify requested fileId belongs to this delivery's Drive folder
+    // (or a verified video subfolder such as @videos, @videos/full, @videos/clips, @full, @clip).
     const metaRes = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,parents,trashed,thumbnailLink,mimeType&supportsAllDrives=true`,
       { headers: { Authorization: `Bearer ${session.accessToken}` } },
     );
-    if (!metaRes.ok) return new Response('Photo not found.', { status: 404 });
+    if (!metaRes.ok) return new Response('Media not found.', { status: 404 });
     const meta = await metaRes.json().catch(() => null);
-    if (!meta?.id || meta.trashed || !Array.isArray(meta.parents) || !meta.parents.includes(folderId)) {
+    if (!meta?.id || meta.trashed || !Array.isArray(meta.parents)) {
       return new Response('Forbidden.', { status: 403 });
     }
-    if (!isSafeProxyImageMime(meta.mimeType)) {
+
+    const isImage = isSafeProxyImageMime(meta.mimeType);
+    const isVideo = isSafeProxyVideoMime(meta.mimeType);
+    if (!isImage && !isVideo) {
       return new Response('Unsupported media type.', { status: 415 });
+    }
+
+    let isAuthorizedParent = meta.parents.includes(folderId);
+    if (!isAuthorizedParent && isVideo) {
+      const allowedVideoFolders = await listAllowedDriveVideoFolders(session.accessToken, folderId).catch(() => []);
+      const allowedSet = new Set(allowedVideoFolders.map((f) => f.id));
+      isAuthorizedParent = meta.parents.some((pid) => allowedSet.has(pid));
+    }
+    if (!isAuthorizedParent) {
+      return new Response('Forbidden.', { status: 403 });
     }
 
     if ((variant === 'thumb' || variant === 'preview') && meta.thumbnailLink) {
@@ -8531,6 +8683,43 @@ async function handlePublicDriveFileGet(request, env) {
           });
         }
       }
+    }
+
+    if (isVideo) {
+      if (variant === 'thumb') {
+        return new Response('Thumbnail not ready.', { status: 404 });
+      }
+      const upstreamHeaders = { Authorization: `Bearer ${session.accessToken}` };
+      const rangeHeader = sanitizeHttpRangeHeader(request.headers.get('Range'));
+      if (rangeHeader && !forceDownload) {
+        upstreamHeaders.Range = rangeHeader;
+      }
+      const mediaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+        { headers: upstreamHeaders },
+      );
+      if (!mediaRes.ok && mediaRes.status !== 206) {
+        return new Response('Could not stream video.', { status: mediaRes.status });
+      }
+      const mediaMime = normalizeProxyMime(mediaRes.headers.get('Content-Type') || meta.mimeType || '');
+      if (!isSafeProxyVideoMime(mediaMime)) {
+        return new Response('Unsupported media type.', { status: 415 });
+      }
+      const headers = {
+        'Content-Type': mediaMime,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+      };
+      const contentLength = mediaRes.headers.get('Content-Length');
+      const contentRange = mediaRes.headers.get('Content-Range');
+      if (contentLength) headers['Content-Length'] = contentLength;
+      if (contentRange) headers['Content-Range'] = contentRange;
+      if (forceDownload) {
+        headers['Content-Disposition'] = `attachment; filename="${sanitizeDownloadFilename(meta.name, 'video.mp4')}"`;
+      }
+      return new Response(mediaRes.body, { status: mediaRes.status, headers });
     }
 
     const mediaRes = await fetch(

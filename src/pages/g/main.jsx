@@ -643,12 +643,15 @@ function GalleryLinks({ payload }) {
   const [printSubmittedAt, setPrintSubmittedAt] = useState(null);
   const [highlightLightboxIndex, setHighlightLightboxIndex] = useState(-1);
   const [driveGalleryPhotos, setDriveGalleryPhotos] = useState([]);
+  const [driveGalleryVideos, setDriveGalleryVideos] = useState([]);
   const [driveGalleryLoading, setDriveGalleryLoading] = useState(Boolean(delivery?.id));
   const [driveGalleryOpen, setDriveGalleryOpen] = useState(false);
+  const [driveGalleryInitialTab, setDriveGalleryInitialTab] = useState('photos');
 
   useEffect(() => {
     if (!delivery?.id) {
       setDriveGalleryPhotos([]);
+      setDriveGalleryVideos([]);
       setDriveGalleryLoading(false);
       return undefined;
     }
@@ -661,6 +664,7 @@ function GalleryLinks({ payload }) {
       .then((data) => {
         if (!active || !data?.ok) return;
         setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
+        setDriveGalleryVideos(Array.isArray(data.videos) ? data.videos : []);
       })
       .catch(() => {})
       .finally(() => {
@@ -1637,7 +1641,9 @@ function GalleryLinks({ payload }) {
             </div>
           ) : null;
 
-          const hasBuiltInDriveGallery = driveGalleryPhotos.length > 0;
+          const hasBuiltInDrivePhotos = driveGalleryPhotos.length > 0;
+          const hasBuiltInDriveVideos = driveGalleryVideos.length > 0;
+          const hasBuiltInDriveGallery = hasBuiltInDrivePhotos || hasBuiltInDriveVideos;
           const hideExternalGd = hasBuiltInDriveGallery || driveGalleryLoading;
           const visibleServices = hideExternalGd
             ? activeServices.filter((item) => item.key !== 'gd')
@@ -1649,22 +1655,41 @@ function GalleryLinks({ payload }) {
                 <p className="public-delivery-subcopy">{deliverySectionCopy}</p>
               ) : null}
               <div className="public-delivery-list">
-                {hasBuiltInDriveGallery ? (
+                {hasBuiltInDrivePhotos ? (
                   <button
                     type="button"
                     className={`public-delivery-row is-active${isDeliveryDone ? '' : ' is-preview'}`}
                     onClick={() => {
                       track('gd', 'button_click');
+                      setDriveGalleryInitialTab('photos');
                       setDriveGalleryOpen(true);
                     }}
                   >
                     <span className="public-delivery-icon" aria-hidden="true">✦</span>
                     <span className="public-delivery-name">
-                      Full Photo Gallery · {driveGalleryPhotos.length} Photos
+                      Full Photo Gallery · {driveGalleryPhotos.length} {driveGalleryPhotos.length === 1 ? 'Photo' : 'Photos'}
                     </span>
                     <span className="public-delivery-state">{isDeliveryDone ? 'View' : 'PREVIEW'}</span>
                   </button>
-                ) : driveGalleryLoading ? (
+                ) : null}
+                {hasBuiltInDriveVideos ? (
+                  <button
+                    type="button"
+                    className={`public-delivery-row is-active${isDeliveryDone ? '' : ' is-preview'}`}
+                    onClick={() => {
+                      track('gd', 'button_click');
+                      setDriveGalleryInitialTab('videos');
+                      setDriveGalleryOpen(true);
+                    }}
+                  >
+                    <span className="public-delivery-icon" aria-hidden="true">▶</span>
+                    <span className="public-delivery-name">
+                      Event Videos · {driveGalleryVideos.length} {driveGalleryVideos.length === 1 ? 'Video' : 'Videos'}
+                    </span>
+                    <span className="public-delivery-state">{isDeliveryDone ? 'Watch' : 'PREVIEW'}</span>
+                  </button>
+                ) : null}
+                {!hasBuiltInDriveGallery && driveGalleryLoading ? (
                   <div
                     className="public-delivery-row is-loading"
                     aria-busy="true"
@@ -2347,6 +2372,8 @@ function GalleryLinks({ payload }) {
         open={driveGalleryOpen}
         onClose={() => setDriveGalleryOpen(false)}
         photos={driveGalleryPhotos}
+        videos={driveGalleryVideos}
+        initialTab={driveGalleryInitialTab}
         folderLabel={folderLabel || displayClientName}
       />
 
@@ -2859,8 +2886,10 @@ function GuestGalleryView({ guestCode }) {
   const [payload, setPayload] = useState(null);
   const [lightboxIndex, setLightboxIndex] = useState(-1);
   const [driveGalleryPhotos, setDriveGalleryPhotos] = useState([]);
+  const [driveGalleryVideos, setDriveGalleryVideos] = useState([]);
   const [driveGalleryLoading, setDriveGalleryLoading] = useState(true);
   const [driveGalleryOpen, setDriveGalleryOpen] = useState(false);
+  const [driveGalleryInitialTab, setDriveGalleryInitialTab] = useState('photos');
 
   useEffect(() => {
     let active = true;
@@ -2896,6 +2925,7 @@ function GuestGalleryView({ guestCode }) {
   useEffect(() => {
     if (!delivery?.id || !guestCode) {
       setDriveGalleryPhotos([]);
+      setDriveGalleryVideos([]);
       setDriveGalleryLoading(false);
       return undefined;
     }
@@ -2909,6 +2939,7 @@ function GuestGalleryView({ guestCode }) {
       .then((data) => {
         if (!active || !data?.ok) return;
         setDriveGalleryPhotos(Array.isArray(data.photos) ? data.photos : []);
+        setDriveGalleryVideos(Array.isArray(data.videos) ? data.videos : []);
       })
       .catch(() => {})
       .finally(() => {
@@ -3013,7 +3044,7 @@ function GuestGalleryView({ guestCode }) {
           ) : null}
         </div>
 
-        {(driveGalleryPhotos.length > 0 || driveGalleryLoading || availableLinks.length > 0) ? (
+        {(driveGalleryPhotos.length > 0 || driveGalleryVideos.length > 0 || driveGalleryLoading || availableLinks.length > 0) ? (
           <>
             <p className="public-delivery-subcopy">View &amp; download the full gallery</p>
             <div className="public-delivery-list">
@@ -3021,22 +3052,42 @@ function GuestGalleryView({ guestCode }) {
                 <button
                   type="button"
                   className={`public-delivery-row is-active${isDone ? '' : ' is-preview'}`}
-                  onClick={() => setDriveGalleryOpen(true)}
+                  onClick={() => {
+                    setDriveGalleryInitialTab('photos');
+                    setDriveGalleryOpen(true);
+                  }}
                 >
                   <span className="public-delivery-icon" aria-hidden="true">✦</span>
                   <span className="public-delivery-name">
-                    Full Photo Gallery · {driveGalleryPhotos.length} Photos
+                    Full Photo Gallery · {driveGalleryPhotos.length} {driveGalleryPhotos.length === 1 ? 'Photo' : 'Photos'}
                   </span>
                   <span className="public-delivery-state">{isDone ? 'View' : 'PREVIEW'}</span>
                 </button>
-              ) : driveGalleryLoading ? (
+              ) : null}
+              {driveGalleryVideos.length > 0 ? (
+                <button
+                  type="button"
+                  className={`public-delivery-row is-active${isDone ? '' : ' is-preview'}`}
+                  onClick={() => {
+                    setDriveGalleryInitialTab('videos');
+                    setDriveGalleryOpen(true);
+                  }}
+                >
+                  <span className="public-delivery-icon" aria-hidden="true">▶</span>
+                  <span className="public-delivery-name">
+                    Event Videos · {driveGalleryVideos.length} {driveGalleryVideos.length === 1 ? 'Video' : 'Videos'}
+                  </span>
+                  <span className="public-delivery-state">{isDone ? 'Watch' : 'PREVIEW'}</span>
+                </button>
+              ) : null}
+              {(driveGalleryPhotos.length === 0 && driveGalleryVideos.length === 0 && driveGalleryLoading) ? (
                 <div className="public-delivery-row is-loading" aria-busy="true">
                   <span className="public-delivery-icon" aria-hidden="true">✦</span>
                   <span className="public-delivery-name">Full Photo Gallery</span>
                   <span className="public-delivery-state">Loading…</span>
                 </div>
               ) : null}
-              {((driveGalleryPhotos.length > 0 || driveGalleryLoading)
+              {((driveGalleryPhotos.length > 0 || driveGalleryVideos.length > 0 || driveGalleryLoading)
                 ? availableLinks.filter((item) => item.key !== 'gd')
                 : availableLinks
               ).map((item) => (
@@ -3079,6 +3130,8 @@ function GuestGalleryView({ guestCode }) {
         open={driveGalleryOpen}
         onClose={() => setDriveGalleryOpen(false)}
         photos={driveGalleryPhotos}
+        videos={driveGalleryVideos}
+        initialTab={driveGalleryInitialTab}
         folderLabel={titleText}
       />
     </main>

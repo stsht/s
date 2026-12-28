@@ -215,3 +215,65 @@ export function chunkGalleryDownloadParts(
     ...part,
   }));
 }
+
+const VIDEO_SUBFOLDER_PATTERN = /^@?(videos?|full|clips?|highlights?|reels?|shorts?|films?)$/i;
+const VIDEO_CLIP_HINT_PATTERN = /(^|[\s._@/-])(clips?|reels?|shorts?|teasers?|highlights?|story|stories|ig)([\s._/-]|$)/i;
+const VIDEO_FULL_HINT_PATTERN = /(^|[\s._@/-])(full|films?|movies?|complete|long|ceremony)([\s._/-]|$)/i;
+
+export function isVideoSubfolderName(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  return VIDEO_SUBFOLDER_PATTERN.test(clean);
+}
+
+export function classifyDriveVideo({ name = '', folderName = '', durationMs = 0 } = {}) {
+  const folder = String(folderName || '').trim();
+  if (folder) {
+    if (VIDEO_CLIP_HINT_PATTERN.test(folder)) return 'clip';
+    if (VIDEO_FULL_HINT_PATTERN.test(folder)) return 'full';
+  }
+  const cleanName = String(name || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').trim();
+  if (cleanName) {
+    if (VIDEO_CLIP_HINT_PATTERN.test(cleanName)) return 'clip';
+    if (VIDEO_FULL_HINT_PATTERN.test(cleanName)) return 'full';
+  }
+  const ms = Number(durationMs || 0);
+  if (Number.isFinite(ms) && ms > 0 && ms < 180000) return 'clip';
+  return 'full';
+}
+
+export function formatVideoDisplayTitle(filename) {
+  const raw = String(filename || '').trim();
+  if (!raw) return 'Event Video';
+  const withoutExt = raw.replace(/\.(mp4|mov|m4v|webm|mkv|mts|m2ts|avi)$/i, '').trim();
+  const cleaned = withoutExt
+    .replace(/[_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || raw;
+}
+
+export function formatVideoDuration(durationMs) {
+  const ms = Number(durationMs || 0);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatVideoResolution(width, height) {
+  const w = Number(width || 0);
+  const h = Number(height || 0);
+  const maxDim = Math.max(w, h);
+  const minDim = Math.min(w, h);
+  if (!maxDim) return '';
+  if (maxDim >= 3840 || minDim >= 2160) return '4K';
+  if (maxDim >= 1920 || minDim >= 1080) return '1080p';
+  if (maxDim >= 1280 || minDim >= 720) return '720p';
+  return '';
+}
