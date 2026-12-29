@@ -302,3 +302,79 @@ export async function extractXmpFilesFromZip(arrayBuffer) {
   }
   return results;
 }
+
+function stripXmpExtension(filename = '') {
+  return String(filename || '').replace(/\.[^.]+$/, '').trim().toLowerCase();
+}
+
+function extractXmpTrailingNum(base = '') {
+  const m = String(base || '').match(/(\d+)$/);
+  return m ? String(Number(m[1])) : '';
+}
+
+/**
+ * Matches parsed XMP entries to session photos in two passes:
+ * 1. Exact case-insensitive basename match (consumes both the photo and the XMP entry).
+ * 2. Trailing-number fallback ONLY among remaining unmatched photos and unused XMP entries
+ *    (so e.g. @starshots.id-2.xmp never bleeds onto TMT-2.jpg after matching @starshots.id-2.jpg).
+ */
+export function matchXmpEntriesToPhotos(photos = [], xmpEntries = []) {
+  const entryList = Array.isArray(xmpEntries) ? xmpEntries : [];
+  const photoList = Array.isArray(photos) ? photos : [];
+
+  const parsedEntries = entryList.map((entry, index) => {
+    const base = stripXmpExtension(entry?.name);
+    const parsed = entry?.parsed || parseXmpToEditSettings(entry?.text || '');
+    return {
+      index,
+      name: String(entry?.name || ''),
+      base,
+      num: extractXmpTrailingNum(base),
+      parsed,
+    };
+  });
+
+  const entryByBase = new Map();
+  for (const item of parsedEntries) {
+    if (item.base && !entryByBase.has(item.base)) {
+      entryByBase.set(item.base, item);
+    }
+  }
+
+  const matchedPhotoIds = new Set();
+  const usedEntryIndices = new Set();
+  const matches = [];
+
+  // Pass 1: exact basename matches consume both photo and XMP entry
+  for (const photo of photoList) {
+    if (!photo?.id) continue;
+    const key = stripXmpExtension(photo.name);
+    const hit = entryByBase.get(key);
+    if (!hit) continue;
+    matchedPhotoIds.add(photo.id);
+    usedEntryIndices.add(hit.index);
+    matches.push({ photo, entry: hit, matchType: 'exact' });
+  }
+
+  // Pass 2: trailing-number fallback only across unused entries & unmatched photos
+  const unusedByNum = new Map();
+  for (const item of parsedEntries) {
+    if (usedEntryIndices.has(item.index) || !item.num) continue;
+    if (!unusedByNum.has(item.num)) unusedByNum.set(item.num, item);
+    else unusedByNum.set(item.num, null); // ambiguous duplicate number among unused entries
+  }
+
+  for (const photo of photoList) {
+    if (!photo?.id || matchedPhotoIds.has(photo.id)) continue;
+    const key = stripXmpExtension(photo.name);
+    const num = extractXmpTrailingNum(key);
+    if (!num) continue;
+    const hit = unusedByNum.get(num);
+    if (!hit || usedEntryIndices.has(hit.index)) continue;
+    matchedPhotoIds.add(photo.id);
+    usedEntryIndices.add(hit.index);
+    matches.push({ photo, entry: hit, matchType: 'number' });
+  }
+
+  return matches;
+}
