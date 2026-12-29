@@ -5,6 +5,7 @@ import {
   parseXmpToEditSettings,
   formatSequentialExportName,
   extractXmpFilesFromZip,
+  matchXmpEntriesToPhotos,
 } from './xmpPreset.js';
 import { buildZipArchive } from './cullMedia.js';
 import { createDefaultEditSettings } from './webglPhotoEngine.js';
@@ -148,4 +149,45 @@ test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip crs:Straigh
   assert.match(xml, /crs:StraightenAngle="-2\.4"/);
   const parsed = parseXmpToEditSettings(xml);
   assert.equal(parsed.settings.straighten, -2.4);
+});
+
+test('matchXmpEntriesToPhotos consumes exact matches so @starshots.id-2.xmp never bleeds onto TMT-2.jpg', () => {
+  const sBrand = createDefaultEditSettings();
+  sBrand.exposure = 0.25;
+  const sTmt = createDefaultEditSettings();
+  sTmt.exposure = 0.4;
+
+  const photos = [
+    { id: 'p-brand-2', name: '@starshots.id-2.jpg' },
+    { id: 'p-brand-7', name: '@starshots.id-7.jpg' },
+    { id: 'p-tmt-2', name: 'TMT-2.jpg' },
+    { id: 'p-tmt-7', name: 'TMT-7.jpg' },
+    { id: 'p-tmt-15', name: 'TMT-15.jpg' },
+    { id: 'p-renamed-42', name: 'Renamed-42.jpg' },
+  ];
+
+  const entries = [
+    { name: '@starshots.id-2.xmp', text: buildXmpFromEditSettings(sBrand, { rating: 5 }) },
+    { name: '@starshots.id-7.xmp', text: buildXmpFromEditSettings(sBrand, { rating: 4 }) },
+    { name: 'TMT-15.xmp', text: buildXmpFromEditSettings(sTmt, { rating: 3 }) },
+    { name: 'DSCF0042.xmp', text: buildXmpFromEditSettings(sTmt, { rating: 2 }) },
+  ];
+
+  const matches = matchXmpEntriesToPhotos(photos, entries);
+  const byPhotoId = new Map(matches.map((m) => [m.photo.id, m]));
+
+  // Exact matches stay exact
+  assert.equal(byPhotoId.get('p-brand-2')?.entry.name, '@starshots.id-2.xmp');
+  assert.equal(byPhotoId.get('p-brand-2')?.matchType, 'exact');
+  assert.equal(byPhotoId.get('p-brand-7')?.entry.name, '@starshots.id-7.xmp');
+  assert.equal(byPhotoId.get('p-tmt-15')?.entry.name, 'TMT-15.xmp');
+
+  // TMT-2 and TMT-7 must NOT inherit @starshots.id-2.xmp / @starshots.id-7.xmp
+  assert.equal(byPhotoId.has('p-tmt-2'), false);
+  assert.equal(byPhotoId.has('p-tmt-7'), false);
+
+  // Unused DSCF0042.xmp still falls back cleanly to Renamed-42.jpg
+  assert.equal(byPhotoId.get('p-renamed-42')?.entry.name, 'DSCF0042.xmp');
+  assert.equal(byPhotoId.get('p-renamed-42')?.matchType, 'number');
+  assert.equal(matches.length, 4);
 });

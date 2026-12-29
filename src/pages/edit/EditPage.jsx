@@ -22,6 +22,7 @@ import {
   buildXmpFromEditSettings,
   extractXmpFilesFromZip,
   formatSequentialExportName,
+  matchXmpEntriesToPhotos,
   parseXmpToEditSettings,
 } from '../../utils/xmpPreset.js';
 import {
@@ -2511,35 +2512,13 @@ export function EditPage() {
         return;
       }
 
-      const extractTrailingNum = (base = '') => {
-        const m = String(base).match(/(\d+)$/);
-        return m ? String(Number(m[1])) : '';
-      };
-
-      const parsedByBase = new Map();
-      const parsedByNum = new Map();
-      for (const entry of xmpEntries) {
-        const base = stripFileExtension(entry.name).toLowerCase();
-        const parsed = parseXmpToEditSettings(entry.text);
-        parsedByBase.set(base, parsed);
-        const num = extractTrailingNum(base);
-        if (num) {
-          if (!parsedByNum.has(num)) parsedByNum.set(num, parsed);
-          else parsedByNum.set(num, null); // ambiguous duplicate number inside ZIP
-        }
-      }
-
-      // Compute matches synchronously from current photosRef so React 18 batching never leaves updatesToSync empty
+      // Compute matches synchronously from current photosRef so React 18 batching never leaves updatesToSync empty.
+      // Pass 1 consumes exact basename matches first so trailing-number fallback never leaks e.g. @starshots.id-2.xmp onto TMT-2.jpg.
       const currentPhotos = photosRef.current || photos;
+      const matchedEntries = matchXmpEntriesToPhotos(currentPhotos, xmpEntries);
       const updatesById = new Map();
-      for (const p of currentPhotos) {
-        const key = stripFileExtension(p.name).toLowerCase();
-        let hit = parsedByBase.get(key) || null;
-        if (!hit) {
-          const num = extractTrailingNum(key);
-          if (num && parsedByNum.get(num)) hit = parsedByNum.get(num);
-        }
-        if (!hit) continue;
+      for (const { photo: p, entry } of matchedEntries) {
+        const hit = entry.parsed;
         updatesById.set(p.id, {
           id: p.id,
           editSettings: cloneEditSettings(hit.settings),
