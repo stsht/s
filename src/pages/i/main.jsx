@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { InvitationCanvas } from '../../components/invitations/InvitationCanvas.jsx';
+import { HostInvitationPortal } from './HostInvitationPortal.jsx';
 
 function parseInvitationRoute() {
   const path = window.location.pathname || '';
-  const m = path.match(/^\/i\/([^/]+)\/?$/i);
+  const hostMatch = path.match(/^\/i\/([^/]+)\/host\/?$/i);
+  const m = hostMatch || path.match(/^\/i\/([^/]+)\/?$/i);
   const slug = m ? decodeURIComponent(m[1]).trim() : '';
   const params = new URLSearchParams(window.location.search || '');
   return {
+    isHostPortal: Boolean(hostMatch),
+    hostKey: String(params.get('k') || '').trim(),
     slug,
     guestTo: String(params.get('to') || '').trim(),
     guestGroup: String(params.get('grp') || '').trim(),
@@ -18,6 +22,9 @@ function parseInvitationRoute() {
 
 function GuestInvitationApp() {
   const route = parseInvitationRoute();
+  if (route.isHostPortal) {
+    return <HostInvitationPortal slug={route.slug} hostKey={route.hostKey} />;
+  }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [invitation, setInvitation] = useState(null);
