@@ -117,17 +117,17 @@ export function parseXmpToEditSettings(xmlText = '') {
     if (l !== null) settings.hsl[ch.key].l = clampSliderValue(l, -100, 100, 1);
   }
 
-  const cgShadowHue = readXmpNumber(xml, 'crs:SplitToningShadowHue');
-  const cgShadowSat = readXmpNumber(xml, 'crs:SplitToningShadowSaturation');
+  const cgShadowHue = readXmpNumber(xml, 'crs:ColorGradeShadowHue') ?? readXmpNumber(xml, 'crs:SplitToningShadowHue');
+  const cgShadowSat = readXmpNumber(xml, 'crs:ColorGradeShadowSat') ?? readXmpNumber(xml, 'crs:SplitToningShadowSaturation');
   const cgShadowLum = readXmpNumber(xml, 'crs:ColorGradeShadowLum');
   const cgMidHue = readXmpNumber(xml, 'crs:ColorGradeMidtoneHue');
   const cgMidSat = readXmpNumber(xml, 'crs:ColorGradeMidtoneSat');
   const cgMidLum = readXmpNumber(xml, 'crs:ColorGradeMidtoneLum');
-  const cgHighHue = readXmpNumber(xml, 'crs:SplitToningHighlightHue');
-  const cgHighSat = readXmpNumber(xml, 'crs:SplitToningHighlightSaturation');
+  const cgHighHue = readXmpNumber(xml, 'crs:ColorGradeHighlightHue') ?? readXmpNumber(xml, 'crs:SplitToningHighlightHue');
+  const cgHighSat = readXmpNumber(xml, 'crs:ColorGradeHighlightSat') ?? readXmpNumber(xml, 'crs:SplitToningHighlightSaturation');
   const cgHighLum = readXmpNumber(xml, 'crs:ColorGradeHighlightLum');
   const cgBlending = readXmpNumber(xml, 'crs:ColorGradeBlending');
-  const cgBalance = readXmpNumber(xml, 'crs:SplitToningBalance');
+  const cgBalance = readXmpNumber(xml, 'crs:ColorGradeBalance') ?? readXmpNumber(xml, 'crs:SplitToningBalance');
 
   if (cgShadowHue !== null) settings.colorGrading.shadows.h = clampSliderValue(Math.round(((cgShadowHue % 360) + 360) % 360), 0, 360, 1);
   if (cgShadowSat !== null) settings.colorGrading.shadows.s = clampSliderValue(cgShadowSat, 0, 100, 1);
