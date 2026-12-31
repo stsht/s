@@ -1,7 +1,9 @@
 User-agent: *
 Allow: /$
+Allow: /invitations
 Allow: /portfolio/
 Allow: /og-cover.jpg
+Disallow: /i/
 Disallow: /db
 Disallow: /edit
 Disallow: /cull

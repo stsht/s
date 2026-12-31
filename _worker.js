@@ -1,4 +1,18 @@
 import { buildDeliveryMessage, extractDeliveryPassword } from './src/features/deliveries/deliveryMessages.js';
+import {
+  INVITATION_EVENT_TYPES,
+  INVITATION_THEMES,
+  aggregateInvitationRsvps,
+  formatGuestBaseName,
+  formatInvitationDisplayName,
+  formatInvitationSubmissionTelegramMessage,
+  isValidInvitationSlug,
+  normalizeHonorific,
+  normalizeInvitationContent,
+  normalizeInvitationSlug,
+  sanitizeGuestGroup,
+  sanitizeInvitationMapsUrl,
+} from './src/utils/invitationHelpers.js';
 import { buildDbSearchHaystack, matchesDbSearch } from './src/utils/dbSearch.js';
 import {
   buildDriveBatchRenamePlan,
@@ -10432,6 +10446,675 @@ async function handleAdminBookingInquiryDelete(request, env) {
   }
 }
 
+// ── StarShots Invitations Engine (PR #1 Foundation) ──────────────────────────
+
+function bytesToHexString(bytes) {
+  return Array.from(bytes || [], (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashInvitationHostKey(rawKey = '') {
+  const clean = String(rawKey || '').trim();
+  if (!clean) return '';
+  const digest = await sha256Bytes(`ss-inv-host|${clean}`);
+  return bytesToHexString(digest);
+}
+
+function generateInvitationHostKey() {
+  const buf = new Uint8Array(24);
+  crypto.getRandomValues(buf);
+  return bytesToHexString(buf).slice(0, 32);
+}
+
+async function deleteInvitationR2Prefix(env, invitationId) {
+  const bucket = env?.PROOFING_BUCKET;
+  const cleanId = String(invitationId || '').trim();
+  if (!bucket || !cleanId) return;
+  const prefix = `invitations/${cleanId}/`;
+  let cursor;
+  for (let page = 0; page < 10; page += 1) {
+    const listed = await bucket.list({ prefix, cursor, limit: 100 });
+    const keys = (listed?.objects || []).map((o) => o.key).filter(Boolean);
+    if (keys.length) await bucket.delete(keys);
+    if (!listed?.truncated || !listed?.cursor) break;
+    cursor = listed.cursor;
+  }
+}
+
+function serializePublicInvitation(row) {
+  const mediaList = Array.isArray(row?.media_json) ? row.media_json : [];
+  const media = mediaList
+    .filter((m) => m && typeof m === 'object' && typeof m.key === 'string' && m.key.startsWith(`invitations/${row.id}/`))
+    .map((m) => ({
+      kind: String(m.kind || 'hero'),
+      width: Number(m.width || 0),
+      height: Number(m.height || 0),
+      url: `/api/public-invitation-media?id=${encodeURIComponent(row.id)}&key=${encodeURIComponent(m.key)}`,
+    }));
+  const coverUrl = row.cover_r2_key && String(row.cover_r2_key).startsWith(`invitations/${row.id}/`)
+    ? `/api/public-invitation-media?id=${encodeURIComponent(row.id)}&key=${encodeURIComponent(row.cover_r2_key)}`
+    : (media[0]?.url || '');
+
+  return {
+    id: String(row.id),
+    slug: String(row.slug || ''),
+    status: String(row.status || 'pending'),
+    tier: String(row.tier || 'launch_free'),
+    mode: String(row.mode || 'editorial'),
+    eventType: String(row.event_type || 'birthday'),
+    themeId: String(row.theme_id || 'korean-pastel'),
+    hostName: String(row.host_name || ''),
+    title: String(row.title || ''),
+    subtitle: String(row.subtitle || ''),
+    eventDate: row.event_date || '',
+    eventTime: String(row.event_time || ''),
+    venueName: String(row.venue_name || ''),
+    venueAddress: String(row.venue_address || ''),
+    mapsUrl: String(row.maps_url || ''),
+    content: normalizeInvitationContent(row.content_json),
+    coverUrl,
+    media,
+    deliveryId: row.delivery_id || null,
+    publishedAt: row.published_at || null,
+    expiresAt: row.expires_at || null,
+  };
+}
+
+async function handlePublicInvitationSubmit(request, env, ctx) {
+  const limited = enforceRateLimit(request, 'public-invitation-submit', {
+    limit: 3,
+    windowMs: 60 * 60 * 1000,
+    blockMs: 60 * 60 * 1000,
+  });
+  if (limited) return limited;
+
+  let body = null;
+  let uploadedFiles = [];
+  const ct = String(request.headers.get('content-type') || '').toLowerCase();
+  try {
+    if (ct.includes('multipart/form-data')) {
+      const form = await request.formData();
+      const rawPayload = form.get('payload');
+      body = rawPayload ? JSON.parse(String(rawPayload)) : {};
+      for (const [fieldName, value] of form.entries()) {
+        if (fieldName.startsWith('file') && value && typeof value === 'object' && typeof value.arrayBuffer === 'function') {
+          uploadedFiles.push({ fieldName, file: value });
+        }
+      }
+      if (uploadedFiles.length > 4) {
+        return json({ ok: false, error: 'Maximum 4 images allowed per invitation.' }, 400);
+      }
+    } else {
+      body = await request.json();
+    }
+  } catch {
+    return json({ ok: false, error: 'Invalid invitation payload.' }, 400);
+  }
+
+  // Silent bot traps: honeypot or impossibly fast submission (< 3.5s)
+  const honeypot = String(body?.website || '').trim();
+  const startedAt = Number(body?.startedAt || 0);
+  if (honeypot || (Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt < 3500)) {
+    return json({ ok: true, status: 'pending' });
+  }
+
+  const hostName = String(body?.hostName || '').trim().slice(0, 100);
+  const title = String(body?.title || '').trim().slice(0, 120);
+  const subtitle = String(body?.subtitle || '').trim().slice(0, 160);
+  const mode = body?.mode === 'poster' ? 'poster' : 'editorial';
+  const eventType = INVITATION_EVENT_TYPES.includes(String(body?.eventType || ''))
+    ? String(body.eventType)
+    : 'birthday';
+  const themeId = INVITATION_THEMES.includes(String(body?.themeId || ''))
+    ? String(body.themeId)
+    : 'korean-pastel';
+  const rawDate = String(body?.eventDate || '').trim();
+  const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+  const eventTime = String(body?.eventTime || '').trim().slice(0, 60);
+  const venueName = String(body?.venueName || '').trim().slice(0, 140);
+  const venueAddress = String(body?.venueAddress || '').trim().slice(0, 260);
+  const mapsUrl = sanitizeInvitationMapsUrl(body?.mapsUrl || '');
+  const content = normalizeInvitationContent(body?.content);
+  const isBookedClient = Boolean(body?.isStarShotsClient);
+
+  if (hostName.length < 2) return json({ ok: false, error: 'Please enter your name.' }, 400);
+  if (title.length < 2) return json({ ok: false, error: 'Please enter an event title.' }, 400);
+
+  const contact = normalizeInquiryContact(body?.contactChannel || 'whatsapp', body?.contactValue || '');
+  if (!contact.ok) return json({ ok: false, error: contact.error }, 400);
+
+  const desiredSlug = normalizeInvitationSlug(body?.slug || title);
+  let slug = isValidInvitationSlug(desiredSlug)
+    ? desiredSlug
+    : normalizeInvitationSlug(`${title}-${Math.random().toString(36).slice(2, 6)}`);
+  if (!isValidInvitationSlug(slug)) {
+    slug = `event-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  // Validate uploaded files (magic-byte check + 650 KB cap per file)
+  const validatedUploads = [];
+  for (const item of uploadedFiles) {
+    const ab = await item.file.arrayBuffer();
+    if (ab.byteLength === 0 || ab.byteLength > 650 * 1024) {
+      return json({ ok: false, error: 'Each image must be 650 KB or smaller.' }, 400);
+    }
+    const bytes = new Uint8Array(ab);
+    const fmt = detectHighlightImageFormat(bytes, item.file.type || '');
+    if (!fmt) {
+      return json({ ok: false, error: 'Only JPEG, PNG, and WebP images are supported.' }, 400);
+    }
+    validatedUploads.push({
+      kind: mode === 'poster' ? 'poster' : (validatedUploads.length === 0 ? 'hero' : 'gallery'),
+      bytes,
+      ext: fmt.ext,
+      contentType: fmt.contentType,
+    });
+  }
+
+  // Ensure slug uniqueness (append short random suffix on collision)
+  try {
+    const existing = await supabaseFetch(
+      env,
+      `/rest/v1/invitations?select=id&slug=eq.${encodeURIComponent(slug)}&limit=1`,
+    );
+    if (Array.isArray(existing) && existing.length > 0) {
+      slug = `${slug.slice(0, 42)}-${Math.random().toString(36).slice(2, 6)}`;
+    }
+  } catch (err) {
+    if (isSchemaError(err)) {
+      return json({ ok: false, error: 'Invitations database migration is not applied yet.' }, 503);
+    }
+    throw err;
+  }
+
+  const hostKey = generateInvitationHostKey();
+  const hostAccessHash = await hashInvitationHostKey(hostKey);
+  const expiresAt = eventDate
+    ? new Date(Date.parse(`${eventDate}T00:00:00Z`) + 90 * 24 * 60 * 60 * 1000).toISOString()
+    : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+
+  // Mirror lead into booking_inquiries (best-effort)
+  let inquiryId = null;
+  try {
+    const clientIp = String(request.headers.get('cf-connecting-ip') || '').trim().slice(0, 64);
+    const userAgent = String(request.headers.get('user-agent') || '').trim().slice(0, 240);
+    const inqRows = await supabaseFetch(env, '/rest/v1/booking_inquiries', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        name: hostName,
+        occasion: `Invitation (${eventType}) — ${title}`,
+        event_date: eventDate || '',
+        contact_channel: contact.channel,
+        contact_value: contact.value,
+        notes: `Requested /i/${slug} (${mode} · ${themeId})${venueName ? ` at ${venueName}` : ''}`,
+        status: 'new',
+        client_ip: clientIp,
+        user_agent: userAgent,
+      }),
+    });
+    inquiryId = Array.isArray(inqRows) ? inqRows[0]?.id || null : inqRows?.id || null;
+  } catch {
+    // Non-blocking lead mirror
+  }
+
+  const inserted = await supabaseFetch(env, '/rest/v1/invitations', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({
+      slug,
+      status: 'pending',
+      tier: isBookedClient ? 'client_complimentary' : 'launch_free',
+      mode,
+      event_type: eventType,
+      theme_id: themeId,
+      host_name: hostName,
+      host_contact: contact.value,
+      host_contact_channel: contact.channel,
+      host_access_hash: hostAccessHash,
+      inquiry_id: inquiryId,
+      title,
+      subtitle,
+      event_date: eventDate,
+      event_time: eventTime,
+      venue_name: venueName,
+      venue_address: venueAddress,
+      maps_url: mapsUrl,
+      content_json: content,
+      expires_at: expiresAt,
+    }),
+  });
+  const row = Array.isArray(inserted) ? inserted[0] : inserted;
+  if (!row?.id) return json({ ok: false, error: 'Could not save invitation.' }, 500);
+
+  // Upload validated images under isolated `invitations/<id>/` R2 prefix
+  const mediaJson = [];
+  if (validatedUploads.length > 0 && env?.PROOFING_BUCKET) {
+    for (let i = 0; i < validatedUploads.length; i += 1) {
+      const up = validatedUploads[i];
+      const key = `invitations/${row.id}/${i + 1}-${up.kind}.${up.ext}`;
+      await env.PROOFING_BUCKET.put(key, up.bytes, {
+        httpMetadata: { contentType: up.contentType },
+      });
+      mediaJson.push({ key, kind: up.kind, bytes: up.bytes.byteLength });
+    }
+    const coverKey = mediaJson[0]?.key || '';
+    await supabaseFetch(env, `/rest/v1/invitations?id=eq.${encodeURIComponent(row.id)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ cover_r2_key: coverKey, media_json: mediaJson }),
+    });
+  }
+
+  const origin = new URL(request.url).origin;
+  const tgMsg = formatInvitationSubmissionTelegramMessage({
+    title,
+    eventType,
+    eventDate: eventDate || '',
+    venueName,
+    slug,
+    mode,
+    themeId,
+    hostName,
+    contactDisplay: contact.display,
+    contactUrl: contact.url,
+    origin,
+  });
+  scheduleBackgroundTask(ctx, sendTelegramNotification(env, tgMsg));
+
+  return json({
+    ok: true,
+    id: row.id,
+    slug,
+    status: 'pending',
+    liveUrl: `${origin}/i/${slug}`,
+    hostPortalUrl: `${origin}/i/${slug}/host?k=${hostKey}`,
+  });
+}
+
+async function handlePublicInvitationGet(request, env) {
+  const limited = enforceRateLimit(request, 'public-invitation-get', {
+    limit: 120,
+    windowMs: 60 * 1000,
+    blockMs: 5 * 60 * 1000,
+  }, false);
+  if (limited) return limited;
+
+  const url = new URL(request.url);
+  const slug = normalizeInvitationSlug(url.searchParams.get('slug') || '');
+  const guestToken = String(url.searchParams.get('g') || '').trim().slice(0, 64);
+  if (!slug) return json({ error: 'Missing invitation slug.' }, 400);
+
+  try {
+    const rows = await supabaseFetch(
+      env,
+      `/rest/v1/invitations?select=*&slug=eq.${encodeURIComponent(slug)}&limit=1`,
+    );
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    if (!row?.id) return json({ error: 'Invitation not found.' }, 404);
+
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    if (row.status !== 'published' && !isAdmin) {
+      return json({ error: 'Invitation is not active yet.' }, 404);
+    }
+
+    const [wishesRows, guestRows] = await Promise.all([
+      supabaseFetch(
+        env,
+        `/rest/v1/invitation_rsvps?select=id,display_name,attendance,wish_message,created_at&invitation_id=eq.${encodeURIComponent(row.id)}&is_hidden=eq.false&order=created_at.desc&limit=80`,
+      ).catch(() => []),
+      guestToken
+        ? supabaseFetch(
+            env,
+            `/rest/v1/invitation_guests?select=id,honorific,guest_name,max_pax,table_label&invitation_id=eq.${encodeURIComponent(row.id)}&guest_token=eq.${encodeURIComponent(guestToken)}&limit=1`,
+          ).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const guestPass = Array.isArray(guestRows) && guestRows[0]?.id
+      ? {
+          honorific: guestRows[0].honorific || '',
+          guestName: guestRows[0].guest_name || '',
+          maxPax: Number(guestRows[0].max_pax || 2),
+          tableLabel: guestRows[0].table_label || '',
+        }
+      : null;
+
+    const wishes = (Array.isArray(wishesRows) ? wishesRows : [])
+      .filter((w) => String(w.wish_message || '').trim().length > 0)
+      .map((w) => ({
+        id: w.id,
+        displayName: w.display_name,
+        attendance: w.attendance,
+        message: w.wish_message,
+        createdAt: w.created_at,
+      }));
+
+    return json({
+      ok: true,
+      invitation: serializePublicInvitation(row),
+      wishes,
+      ...(guestPass ? { guestPass } : {}),
+    });
+  } catch (error) {
+    if (isSchemaError(error)) return json({ error: 'Invitation not found.' }, 404);
+    return json({ error: publicServerError('public-invitation-get', error, 'Could not load invitation.') }, 500);
+  }
+}
+
+async function handlePublicInvitationRsvpPost(request, env) {
+  const limited = enforceRateLimit(request, 'public-invitation-rsvp', {
+    limit: 10,
+    windowMs: 60 * 60 * 1000,
+    blockMs: 60 * 60 * 1000,
+  });
+  if (limited) return limited;
+
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Invalid RSVP payload.' }, 400);
+  }
+
+  // Silent honeypot
+  if (String(body?.website || '').trim()) {
+    return json({ ok: true });
+  }
+
+  const slug = normalizeInvitationSlug(body?.slug || '');
+  if (!slug) return json({ ok: false, error: 'Missing invitation slug.' }, 400);
+
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/invitations?select=*&slug=eq.${encodeURIComponent(slug)}&limit=1`,
+  );
+  const inv = Array.isArray(rows) ? rows[0] : rows;
+  if (!inv?.id || inv.status !== 'published') {
+    return json({ ok: false, error: 'Invitation is not accepting RSVPs.' }, 404);
+  }
+
+  const content = normalizeInvitationContent(inv.content_json);
+  if (!content.rsvpEnabled) {
+    return json({ ok: false, error: 'RSVP is closed for this event.' }, 400);
+  }
+
+  const attendance = String(body?.attendance || '').trim().toLowerCase();
+  if (!['yes', 'no', 'maybe'].includes(attendance)) {
+    return json({ ok: false, error: 'Please select your attendance.' }, 400);
+  }
+
+  const guestToken = String(body?.guestToken || '').trim().slice(0, 64);
+  let lockedGuest = null;
+  if (guestToken) {
+    const gRows = await supabaseFetch(
+      env,
+      `/rest/v1/invitation_guests?select=*&invitation_id=eq.${encodeURIComponent(inv.id)}&guest_token=eq.${encodeURIComponent(guestToken)}&limit=1`,
+    ).catch(() => []);
+    lockedGuest = Array.isArray(gRows) ? gRows[0] || null : null;
+  }
+
+  const honorific = normalizeHonorific(lockedGuest?.honorific || body?.honorific || '');
+  const rawBaseName = formatGuestBaseName(lockedGuest?.guest_name || body?.guestName || '');
+  if (rawBaseName.length < 2) {
+    return json({ ok: false, error: 'Please enter your name.' }, 400);
+  }
+
+  const maxAllowedPax = lockedGuest?.max_pax
+    ? Math.max(1, Math.min(20, Number(lockedGuest.max_pax)))
+    : Math.max(1, Math.min(10, Number(content.defaultMaxPax || 4)));
+
+  let adultsCount = attendance === 'no' ? 0 : Math.max(1, Math.round(Number(body?.adultsCount ?? 1) || 1));
+  let kidsCount = attendance === 'no' || !content.splitAdultsKids
+    ? 0
+    : Math.max(0, Math.round(Number(body?.kidsCount ?? 0) || 0));
+
+  if (attendance !== 'no' && adultsCount + kidsCount > maxAllowedPax) {
+    kidsCount = Math.max(0, Math.min(kidsCount, maxAllowedPax - 1));
+    adultsCount = Math.max(1, Math.min(adultsCount, maxAllowedPax - kidsCount));
+  }
+
+  const displayName = formatInvitationDisplayName({
+    honorific,
+    name: rawBaseName,
+    adultsCount: attendance === 'no' ? 1 : adultsCount,
+    kidsCount: attendance === 'no' ? 0 : kidsCount,
+    autoSuffix: attendance !== 'no',
+  });
+
+  const guestGroup = sanitizeGuestGroup(lockedGuest?.guest_group || body?.guestGroup || '');
+  const wishMessage = content.wishesEnabled
+    ? String(body?.wishMessage || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, ' ').trim().slice(0, 400)
+    : '';
+  const dietaryNote = String(body?.dietaryNote || '').trim().slice(0, 120);
+
+  const clientIp = String(request.headers.get('cf-connecting-ip') || '').trim();
+  const ipHash = clientIp ? bytesToHexString(await sha256Bytes(`rsvp|${inv.id}|${clientIp}`)).slice(0, 24) : '';
+
+  const inserted = await supabaseFetch(env, '/rest/v1/invitation_rsvps', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({
+      invitation_id: inv.id,
+      honorific,
+      guest_name: rawBaseName,
+      display_name: displayName,
+      guest_group: guestGroup,
+      attendance,
+      adults_count: adultsCount,
+      kids_count: kidsCount,
+      wish_message: wishMessage,
+      dietary_note: dietaryNote,
+      ip_hash: ipHash,
+    }),
+  });
+  const saved = Array.isArray(inserted) ? inserted[0] : inserted;
+
+  return json({
+    ok: true,
+    rsvp: {
+      id: saved?.id || null,
+      displayName,
+      attendance,
+      adultsCount,
+      kidsCount,
+      totalPax: adultsCount + kidsCount,
+      wishMessage,
+      createdAt: saved?.created_at || new Date().toISOString(),
+    },
+  });
+}
+
+async function handlePublicInvitationMediaGet(request, env) {
+  const url = new URL(request.url);
+  const id = String(url.searchParams.get('id') || '').trim();
+  const key = String(url.searchParams.get('key') || '').trim();
+  if (!id || !key || !key.startsWith(`invitations/${id}/`) || key.includes('..')) {
+    return new Response('Forbidden.', { status: 403 });
+  }
+  if (!env?.PROOFING_BUCKET) return new Response('Storage unavailable.', { status: 503 });
+
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/invitations?select=id,status&id=eq.${encodeURIComponent(id)}&limit=1`,
+  ).catch(() => []);
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.id) return new Response('Not found.', { status: 404 });
+
+  if (row.status !== 'published') {
+    const isAdmin = await verifyAdminSessionCookie(request, env);
+    if (!isAdmin) return new Response('Not found.', { status: 404 });
+  }
+
+  const obj = await env.PROOFING_BUCKET.get(key);
+  if (!obj) return new Response('Not found.', { status: 404 });
+  const contentType = normalizeProxyMime(obj.httpMetadata?.contentType || 'image/webp');
+  if (!isSafeProxyImageMime(contentType)) {
+    return new Response('Unsupported media type.', { status: 415 });
+  }
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': row.status === 'published' ? 'public, max-age=31536000, immutable' : 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    },
+  });
+}
+
+async function verifyHostInvitationAccess(env, slug, rawKey) {
+  const cleanSlug = normalizeInvitationSlug(slug);
+  const cleanKey = String(rawKey || '').trim();
+  if (!cleanSlug || !cleanKey) return null;
+  const rows = await supabaseFetch(
+    env,
+    `/rest/v1/invitations?select=*&slug=eq.${encodeURIComponent(cleanSlug)}&limit=1`,
+  );
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  if (!row?.id || !row.host_access_hash) return null;
+  const candidateHash = await hashInvitationHostKey(cleanKey);
+  if (!safeEqual(candidateHash, String(row.host_access_hash))) return null;
+  return row;
+}
+
+async function handleHostInvitationGet(request, env) {
+  const url = new URL(request.url);
+  const slug = url.searchParams.get('slug') || '';
+  const key = url.searchParams.get('k') || request.headers.get('x-host-key') || '';
+  try {
+    const row = await verifyHostInvitationAccess(env, slug, key);
+    if (!row) return json({ error: 'Unauthorized.' }, 401);
+
+    const [rsvps, guests] = await Promise.all([
+      supabaseFetch(
+        env,
+        `/rest/v1/invitation_rsvps?select=id,honorific,guest_name,display_name,guest_group,attendance,adults_count,kids_count,total_pax,wish_message,dietary_note,is_hidden,created_at&invitation_id=eq.${encodeURIComponent(row.id)}&order=created_at.desc&limit=500`,
+      ).catch(() => []),
+      supabaseFetch(
+        env,
+        `/rest/v1/invitation_guests?select=id,honorific,guest_name,guest_group,guest_token,max_pax,table_label,checked_in_at,checked_in_pax&invitation_id=eq.${encodeURIComponent(row.id)}&order=created_at.asc&limit=500`,
+      ).catch(() => []),
+    ]);
+
+    const rsvpList = Array.isArray(rsvps) ? rsvps : [];
+    return json({
+      ok: true,
+      invitation: serializePublicInvitation(row),
+      summary: aggregateInvitationRsvps(rsvpList),
+      rsvps: rsvpList,
+      guests: Array.isArray(guests) ? guests : [],
+    });
+  } catch (error) {
+    return json({ error: publicServerError('host-invitation-get', error, 'Could not load host dashboard.') }, 500);
+  }
+}
+
+async function handleHostInvitationWishToggle(request, env) {
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Invalid request.' }, 400);
+  }
+  const row = await verifyHostInvitationAccess(env, body?.slug, body?.k);
+  if (!row) return json({ error: 'Unauthorized.' }, 401);
+  const rsvpId = String(body?.rsvpId || '').trim();
+  if (!rsvpId) return json({ error: 'Missing rsvpId.' }, 400);
+
+  await supabaseFetch(
+    env,
+    `/rest/v1/invitation_rsvps?id=eq.${encodeURIComponent(rsvpId)}&invitation_id=eq.${encodeURIComponent(row.id)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ is_hidden: Boolean(body?.isHidden) }),
+    },
+  );
+  return json({ ok: true });
+}
+
+async function handleAdminInvitationsGet(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  try {
+    const rows = await supabaseFetch(
+      env,
+      '/rest/v1/invitations?select=*&order=created_at.desc&limit=200',
+    );
+    const list = Array.isArray(rows) ? rows : [];
+    return json({ ok: true, invitations: list });
+  } catch (error) {
+    if (isSchemaError(error)) return json({ ok: true, invitations: [], migrationMissing: true });
+    return json({ error: publicServerError('admin-invitations-get', error, 'Could not load invitations.') }, 500);
+  }
+}
+
+async function handleAdminInvitationStatusUpdate(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Invalid request.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ error: 'Missing invitation id.' }, 400);
+
+  const patch = { updated_at: new Date().toISOString() };
+  if (body.status !== undefined) {
+    const st = String(body.status).trim().toLowerCase();
+    if (!['pending', 'published', 'paused', 'archived'].includes(st)) {
+      return json({ error: 'Invalid invitation status.' }, 400);
+    }
+    patch.status = st;
+    if (st === 'published') patch.published_at = new Date().toISOString();
+  }
+  if (body.tier !== undefined) {
+    const t = String(body.tier).trim();
+    if (['launch_free', 'client_complimentary', 'poster_paid', 'editorial_paid', 'pro_paid'].includes(t)) {
+      patch.tier = t;
+    }
+  }
+  if (body.clientId !== undefined) patch.client_id = body.clientId || null;
+  if (body.deliveryId !== undefined) patch.delivery_id = body.deliveryId || null;
+
+  let regeneratedHostKey = '';
+  if (body.regenerateHostKey) {
+    regeneratedHostKey = generateInvitationHostKey();
+    patch.host_access_hash = await hashInvitationHostKey(regeneratedHostKey);
+  }
+
+  const updated = await supabaseFetch(env, `/rest/v1/invitations?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify(patch),
+  });
+  const row = Array.isArray(updated) ? updated[0] : updated;
+  return json({
+    ok: true,
+    invitation: row || null,
+    ...(regeneratedHostKey ? { hostKey: regeneratedHostKey } : {}),
+  });
+}
+
+async function handleAdminInvitationDelete(request, env) {
+  if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Invalid request.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ error: 'Missing invitation id.' }, 400);
+
+  await deleteInvitationR2Prefix(env, id).catch(() => {});
+  await supabaseFetch(env, `/rest/v1/invitations?id=eq.${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=minimal' },
+  });
+  return json({ ok: true });
+}
+
 const LEGACY_PAGES_HOST = 'sshots.pages.dev';
 const CANONICAL_PRIMARY_ORIGIN = 'https://starshots.id';
 
@@ -10669,6 +11352,15 @@ export default {
       if (request.method === 'GET' && url.pathname === '/api/booking-inquiries') return await handleAdminBookingInquiriesGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/booking-inquiries-status') return await handleAdminBookingInquiryStatusUpdate(request, env);
       if (request.method === 'POST' && url.pathname === '/api/booking-inquiries-delete') return await handleAdminBookingInquiryDelete(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-invitation-submit') return await handlePublicInvitationSubmit(request, env, ctx);
+      if (request.method === 'GET' && url.pathname === '/api/public-invitation') return await handlePublicInvitationGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/public-invitation-rsvp') return await handlePublicInvitationRsvpPost(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/public-invitation-media') return await handlePublicInvitationMediaGet(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/host-invitation') return await handleHostInvitationGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/host-invitation-wish-toggle') return await handleHostInvitationWishToggle(request, env);
+      if (request.method === 'GET' && url.pathname === '/api/admin-invitations') return await handleAdminInvitationsGet(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/admin-invitations-status') return await handleAdminInvitationStatusUpdate(request, env);
+      if (request.method === 'POST' && url.pathname === '/api/admin-invitations-delete') return await handleAdminInvitationDelete(request, env);
       if (request.method === 'GET' && url.pathname === '/api/public-invoice') return await handlePublicInvoiceGet(request, env);
       if (request.method === 'GET' && url.pathname === '/api/print-photos') return await handleAdminPrintPhotosGet(request, env);
       if (request.method === 'POST' && url.pathname === '/api/print-photo-upload') return await handleAdminPrintPhotoUpload(request, env);
