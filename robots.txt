@@ -10,6 +10,7 @@ Disallow: /cull
 Disallow: /g
 Disallow: /v/
 Disallow: /s/
+Disallow: /invs
 Disallow: /inv
 Disallow: /l
 Disallow: /t

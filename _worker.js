@@ -11305,10 +11305,18 @@ export default {
 	      // in the unified-frame migration. _redirects sends /admin → /db/
 	      // and /invcs → /inv/. We intentionally do NOT short-circuit here
 	      // so the static _redirects file owns the behaviour.
-	      if (request.method === 'GET' && ['/inv', '/inv/', '/invoice', '/invoice/', '/inv/index.html'].includes(url.pathname)) {
+	      if (request.method === 'GET' && ['/invs', '/invs/'].includes(url.pathname)) {
         const assetUrl = new URL(request.url);
         assetUrl.pathname = '/inv/';
         return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+      }
+      if (request.method === 'GET' && ['/inv', '/inv/', '/invoice', '/invoice/', '/inv/index.html'].includes(url.pathname)) {
+        return withFreshHtmlHeaders(
+          new Response(notFoundPage(url.pathname), {
+            status: 404,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }
+          })
+        );
       }
       if (request.method === 'GET' && ['/l', '/l/', '/l/index.html'].includes(url.pathname)) {
         const assetUrl = new URL(request.url);
