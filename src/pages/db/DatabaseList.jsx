@@ -54,6 +54,8 @@ export function DatabaseList({
   onQuickFilterChange,
   inquiryFilter = 'all',
   onInquiryFilterChange,
+  invitationFilter = 'all',
+  onInvitationFilterChange,
   quickFilterCounts = {},
   query,
   onQueryChange,
@@ -67,6 +69,7 @@ export function DatabaseList({
 }) {
   const isActivityTab = tab === 'activity';
   const isInquiriesTab = tab === 'inquiries';
+  const isInvitationsTab = tab === 'invitations';
   const [searchOpen, setSearchOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(LIST_PAGE_SIZE);
   const searchInputRef = useRef(null);
@@ -107,7 +110,7 @@ export function DatabaseList({
               onKeyDown={(event) => {
                 if (event.key === 'Escape') handleCloseSearch();
               }}
-              placeholder={isInquiriesTab ? 'Search name, occasion, contact…' : isActivityTab ? 'Search activity…' : 'Search name, folder, contact…'}
+              placeholder={isInvitationsTab ? 'Search event, slug, host, venue…' : isInquiriesTab ? 'Search name, occasion, contact…' : isActivityTab ? 'Search activity…' : 'Search name, folder, contact…'}
               type="search"
               aria-label={isActivityTab ? 'Search activity' : 'Search clients, folders, or contacts'}
             />
@@ -162,6 +165,24 @@ export function DatabaseList({
           </div>
         )}
       </div>
+      {isInvitationsTab && typeof onInvitationFilterChange === 'function' ? (
+        <div className="db-quick-filters" role="group" aria-label="Invitation status filters">
+          {['all', 'pending', 'published', 'paused'].map((opt) => {
+            const active = invitationFilter === opt;
+            return (
+              <button
+                key={opt}
+                type="button"
+                className={`db-quick-chip${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => onInvitationFilterChange(opt)}
+              >
+                <span>{opt === 'all' ? 'All' : opt[0].toUpperCase() + opt.slice(1)}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       {isInquiriesTab && typeof onInquiryFilterChange === 'function' ? (
         <div className="db-quick-filters" role="group" aria-label="Inquiry status filters">
           {INQUIRY_STATUS_OPTIONS.map((chip) => {
@@ -180,7 +201,7 @@ export function DatabaseList({
           })}
         </div>
       ) : null}
-      {!isActivityTab && !isInquiriesTab && typeof onQuickFilterChange === 'function' ? (
+      {!isActivityTab && !isInquiriesTab && !isInvitationsTab && typeof onQuickFilterChange === 'function' ? (
         <div className="db-quick-filters" role="group" aria-label="Quick client filters">
           {CLIENT_QUICK_FILTERS.map((chip) => {
             const active = quickFilter === chip.id;
@@ -208,6 +229,7 @@ export function DatabaseList({
           const isClient = tab === 'clients';
           const isActivity = tab === 'activity';
           const isInquiry = tab === 'inquiries';
+          const isInvitation = tab === 'invitations';
           const inqStatus = isInquiry ? String(row.status || 'new').toLowerCase() : '';
           const inqContact = isInquiry ? buildInquiryContactLink(row) : null;
           const title = isActivity
@@ -225,7 +247,9 @@ export function DatabaseList({
           const clientPillTone = clientTone || (clientPillDate ? '' : 'tba');
           const clientEventCount = Number(clientToneInfo?.eventCount || 0);
           let meta = '';
-          if (isClient) {
+          if (isInvitation) {
+            meta = [`/i/${row.slug}`, row.host_name, row.status].filter(Boolean).join(' · ');
+          } else if (isClient) {
             const contact = row.contact || row.client_contact || '';
             const formattedContact = isHumanReadableContact(contact) ? formatClientContact(contact) : '';
             meta = [formattedContact, clientEventCount > 1 ? String(clientEventCount) : '']

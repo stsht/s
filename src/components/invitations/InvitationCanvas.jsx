@@ -240,15 +240,15 @@ export function InvitationCanvas({
   };
 
   return (
-    <div className={`inv-root inv-theme--${themeId}${previewWatermark ? ' is-preview' : ''}`}>
+    <div
+      className={`inv-root inv-theme--${themeId}${previewWatermark ? ' is-preview' : ''}`}
+      onContextMenu={previewWatermark ? (e) => e.preventDefault() : undefined}
+      onDragStart={previewWatermark ? (e) => e.preventDefault() : undefined}
+    >
       {previewWatermark && (
-        <div className="inv-watermark" aria-hidden="true">
-          <div className="inv-watermark-grid">
-            {Array.from({ length: 12 }).map((_, idx) => (
-              <span key={idx}>STARSHOTS PREVIEW</span>
-            ))}
-          </div>
-          <div className="inv-watermark-pill">Preview Mode · Activate to remove watermark</div>
+        <div className="inv-preview-strip" aria-hidden="true">
+          <span>Live Preview</span>
+          <span>Activate to publish &amp; share</span>
         </div>
       )}
 

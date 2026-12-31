@@ -51,6 +51,13 @@ export function useDatabasePageState() {
     status: inquiriesStatus,
     refetch: refetchInquiries,
   } = useRemoteList('/api/booking-inquiries');
+  const {
+    data: invitationsData,
+    status: invitationsStatus,
+    refetch: refetchInvitations,
+  } = useRemoteList('/api/admin-invitations');
+  const [invitationFilter, setInvitationFilter] = useState('all');
+  const [invitationBusy, setInvitationBusy] = useState(false);
   useEffect(() => subscribeDbRefresh(() => refetch()), [refetch]);
   const rawClients = data?.clients || [];
   const invoices = data?.invoices || [];
@@ -102,11 +109,30 @@ export function useDatabasePageState() {
     [deliveriesAll, query],
   );
 
-  const activeRows = tab === 'inquiries'
-    ? filteredInquiries
-    : tab === 'activity'
-      ? activityRows
-      : filteredCrmClients.map((entry) => entry.client);
+  const invitations = invitationsData?.invitations || [];
+  const pendingInvitationCount = useMemo(
+    () => invitations.filter((inv) => String(inv.status || '').toLowerCase() === 'pending').length,
+    [invitations],
+  );
+  const filteredInvitations = useMemo(() => {
+    const q = String(query || '').trim().toLowerCase();
+    return invitations.filter((inv) => {
+      const s = String(inv.status || 'pending').toLowerCase();
+      if (invitationFilter !== 'all' && s !== invitationFilter) return false;
+      if (!q) return true;
+      const hay = [inv.title, inv.slug, inv.host_name, inv.host_contact, inv.venue_name, inv.event_type]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }, [invitations, invitationFilter, query]);
+
+  const activeRows = tab === 'invitations'
+    ? filteredInvitations
+    : tab === 'inquiries'
+      ? filteredInquiries
+      : tab === 'activity'
+        ? activityRows
+        : filteredCrmClients.map((entry) => entry.client);
   const selectedClient = getSelectedClient(selected, clients);
   const selectedDelivery = useMemo(
     () => getSelectedDelivery(selected, data),
@@ -240,6 +266,51 @@ export function useDatabasePageState() {
     }
   }, [refetchInquiries]);
 
+  const updateInvitationStatus = useCallback(async (invitationId, patch) => {
+    if (!invitationId || invitationBusy) return null;
+    setInvitationBusy(true);
+    try {
+      const resp = await fetch('/api/admin-invitations-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id: invitationId, ...patch }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok && json?.ok) {
+        if (json.invitation) {
+          setSelected((cur) => (cur?.type === 'invitation' && cur.id === invitationId
+            ? { ...cur, data: json.invitation }
+            : cur));
+        }
+        refetchInvitations();
+      }
+      return json;
+    } finally {
+      setInvitationBusy(false);
+    }
+  }, [invitationBusy, refetchInvitations]);
+
+  const deleteInvitation = useCallback(async (invitationId) => {
+    if (!invitationId || invitationBusy) return;
+    setInvitationBusy(true);
+    try {
+      const resp = await fetch('/api/admin-invitations-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id: invitationId }),
+      });
+      if (resp.ok) {
+        setSelected(null);
+        setMobileView('left');
+        refetchInvitations();
+      }
+    } finally {
+      setInvitationBusy(false);
+    }
+  }, [invitationBusy, refetchInvitations]);
+
   const deleteInquiry = useCallback(async (id) => {
     if (!id) return;
     if (typeof window !== 'undefined' && !window.confirm('Delete this booking inquiry?')) return;
@@ -288,6 +359,14 @@ export function useDatabasePageState() {
     setInquiryFilter,
     inquiryBusy,
     inquiriesStatus,
+    invitationsStatus,
+    invitationFilter,
+    setInvitationFilter,
+    invitationBusy,
+    pendingInvitationCount,
+    refetchInvitations,
+    updateInvitationStatus,
+    deleteInvitation,
     newInquiryCount,
     refetchInquiries,
     updateInquiryStatus,
