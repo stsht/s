@@ -326,7 +326,7 @@ export function HostInvitationPortal({ slug, hostKey }) {
 
           <div className="hp-card">
             <h2>Personal WhatsApp Guest Links</h2>
-            <p>Paste one guest per line. Optional format: <code>Name | Group | MaxPax</code> (e.g. <code>Andy Wisley | Teman SMA | 2</code>).</p>
+            <p>Paste one guest per line. Optional format: <code>Name | Group | MaxPax</code> (e.g. <code>Daniel Chen | High School | 2</code>).</p>
             <div className="hp-bulk-opts">
               <label>
                 Default Title
@@ -356,7 +356,7 @@ export function HostInvitationPortal({ slug, hostKey }) {
             <textarea
               className="hp-bulk-input"
               rows={4}
-              placeholder={'Andy Wisley | Teman SMA | 2\nClarissa Tan | Kantor | 4'}
+              placeholder={'Daniel Chen | High School | 2\nClaire Lin | Office | 4'}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
             />

@@ -68,13 +68,13 @@ function InvitationBuilderApp() {
 
   const [mobilePane, setMobilePane] = useState('edit'); // 'edit' | 'preview'
   const [previewEnvelope, setPreviewEnvelope] = useState(false);
-  const [previewGuestName, setPreviewGuestName] = useState('Mr. Billy Regal');
+  const [previewGuestName, setPreviewGuestName] = useState('Mr. Julian Hart');
 
   // Invitation fields
   const [mode, setMode] = useState('editorial'); // 'editorial' | 'poster'
   const [eventType, setEventType] = useState('birthday');
   const [themeId, setThemeId] = useState('korean-pastel');
-  const [title, setTitle] = useState("Timothy's First Birthday");
+  const [title, setTitle] = useState("Liem's First Birthday");
   const [subtitle, setSubtitle] = useState('First Birthday Celebration');
   const [eventDate, setEventDate] = useState('');
   const [eventTime, setEventTime] = useState('12:00 PM WIB');
@@ -429,7 +429,7 @@ function InvitationBuilderApp() {
               <input
                 type="text"
                 className="ib-input"
-                placeholder="Event title (e.g. Timothy's First Birthday)"
+                placeholder="Event title (e.g. Liem's First Birthday)"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={120}
