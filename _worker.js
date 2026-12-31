@@ -11452,6 +11452,16 @@ export default {
         return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
       }
 
+      const inviteHostMatch = url.pathname.match(/^\/i\/([a-z0-9][a-z0-9-]{2,48}[a-z0-9])\/host\/?$/i);
+      if (request.method === 'GET' && inviteHostMatch) {
+        const assetUrl = new URL(request.url);
+        assetUrl.pathname = '/i/';
+        const res = withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+        const headers = new Headers(res.headers);
+        headers.set('X-Robots-Tag', 'noindex, nofollow');
+        return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+      }
+
       const invitePageMatch = url.pathname.match(/^\/i\/([a-z0-9][a-z0-9-]{2,48}[a-z0-9])\/?$/i);
       if (request.method === 'GET' && invitePageMatch) {
         const limited = enforceRateLimit(request, 'invite-page', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
