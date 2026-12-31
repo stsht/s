@@ -241,3 +241,18 @@ test('parseXmpToEditSettings also accepts ColorGradeShadowHue/Sat, ColorGradeHig
     balance: -10,
   });
 });
+
+test('buildXmpFromEditSettings always emits all 11 official Color Grading tags even at default zero values', () => {
+  const xml = buildXmpFromEditSettings(createDefaultEditSettings(), { name: 'Default Template' });
+  assert.match(xml, /crs:SplitToningShadowHue="0"/);
+  assert.match(xml, /crs:SplitToningShadowSaturation="0"/);
+  assert.match(xml, /crs:ColorGradeShadowLum="0"/);
+  assert.match(xml, /crs:ColorGradeMidtoneHue="0"/);
+  assert.match(xml, /crs:ColorGradeMidtoneSat="0"/);
+  assert.match(xml, /crs:ColorGradeMidtoneLum="0"/);
+  assert.match(xml, /crs:SplitToningHighlightHue="0"/);
+  assert.match(xml, /crs:SplitToningHighlightSaturation="0"/);
+  assert.match(xml, /crs:ColorGradeHighlightLum="0"/);
+  assert.match(xml, /crs:ColorGradeBlending="50"/);
+  assert.match(xml, /crs:SplitToningBalance="0"/);
+});

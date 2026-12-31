@@ -1,4 +1,4 @@
-import { HSL_CHANNELS, clampSliderValue, createDefaultEditSettings, isColorGradingActive, isToneCurveActive, normalizeColorGrading, normalizeToneCurvePoints } from './webglPhotoEngine.js';
+import { HSL_CHANNELS, clampSliderValue, createDefaultEditSettings, isToneCurveActive, normalizeColorGrading, normalizeToneCurvePoints } from './webglPhotoEngine.js';
 
 const HSL_XMP_NAMES = {
   red: 'Red',
@@ -216,7 +216,7 @@ export function buildXmpFromEditSettings(settings, options = {}) {
       ? [`   crs:StraightenAngle="${Number(s.straighten).toFixed(1)}"`]
       : []),
     ...hslAttrs,
-    ...(isColorGradingActive(s.colorGrading) ? (() => {
+    ...(() => {
       const cg = normalizeColorGrading(s.colorGrading);
       return [
         `   crs:SplitToningShadowHue="${cg.shadows.h}"`,
@@ -231,7 +231,7 @@ export function buildXmpFromEditSettings(settings, options = {}) {
         `   crs:ColorGradeBlending="${cg.blending}"`,
         `   crs:SplitToningBalance="${fmtSignedInt(cg.balance)}"`,
       ];
-    })() : []),
+    })(),
     '   >',
     '   <crs:Name>',
     '    <rdf:Alt>',
