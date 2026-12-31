@@ -130,7 +130,7 @@ export function ClientDetail({ client, invoices, deliveries, cullSessions = [], 
     eventKey: pendingEventKey,
     clientId: parentClientId,
   });
-  const newEventInvoiceHref = createRecordUrl('/inv/', {
+  const newEventInvoiceHref = createRecordUrl('/invs/', {
     title,
     name,
     contact,
@@ -145,7 +145,7 @@ export function ClientDetail({ client, invoices, deliveries, cullSessions = [], 
     clientId: parentClientId,
     type: 'vendor',
   });
-  const newEventVendorInvoiceHref = createRecordUrl('/inv/', {
+  const newEventVendorInvoiceHref = createRecordUrl('/invs/', {
     title: '',
     name: vendorName,
     contact,

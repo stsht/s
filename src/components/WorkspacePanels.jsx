@@ -12,7 +12,7 @@ import './WorkspacePanels.css';
 const NAV_ITEMS = [
   { href: '/db/', label: 'Database' },
   { href: '/l/', label: 'Links', target: '_blank' },
-  { href: '/inv/', label: 'Invoice', target: '_blank' },
+  { href: '/invs/', label: 'Invoice', target: '_blank' },
   { href: '/edit/', label: 'Edit', target: '_blank' },
 ];
 

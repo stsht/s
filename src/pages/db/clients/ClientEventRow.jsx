@@ -65,8 +65,8 @@ export function ClientEventRow({
         folderName: row.delivery?.folder_name,
       });
   const eventInvoiceHref = row.invoice?.id
-    ? createRecordUrl('/inv/', { invoiceId: row.invoice.id })
-    : createRecordUrl('/inv/', {
+    ? createRecordUrl('/invs/', { invoiceId: row.invoice.id })
+    : createRecordUrl('/invs/', {
         title: row.title || title,
         name: row.name || name,
         contact,
@@ -76,8 +76,8 @@ export function ClientEventRow({
         folderName: row.delivery?.folder_name,
       });
   const eventVendorInvoiceHref = row.vendorInvoice?.id
-    ? createRecordUrl('/inv/', { invoiceId: row.vendorInvoice.id, type: 'vendor' })
-    : createRecordUrl('/inv/', {
+    ? createRecordUrl('/invs/', { invoiceId: row.vendorInvoice.id, type: 'vendor' })
+    : createRecordUrl('/invs/', {
         title: '',
         name: row.vendorName || stripVendorName(row.name || name),
         contact,
