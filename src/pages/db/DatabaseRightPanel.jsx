@@ -5,6 +5,7 @@ import { ClientDetail } from './clients/ClientDetail.jsx';
 import { DeliveryDetail } from './delivery/DeliveryDetail.jsx';
 import { ActivityDetail } from './activity/ActivityDetail.jsx';
 import { InquiryDetail } from './inquiries/InquiryDetail.jsx';
+import { InvitationAdminDetail } from './invitations/InvitationAdminDetail.jsx';
 
 const TITLE_OPTIONS = ['Mr.', 'Ms.', 'Mrs.', 'Family'];
 
@@ -72,11 +73,23 @@ export function DatabaseRightPanel({
   onSetInquiryStatus,
   onConvertInquiry,
   onDeleteInquiry,
+  invitationBusy,
+  onUpdateInvitationStatus,
+  onDeleteInvitation,
 }) {
   return (
     <>
       {status ? <EmptyState>{status}</EmptyState> : null}
       {!selected && !status ? <h2>{tabHeading}</h2> : null}
+      {selected?.type === 'invitation' ? (
+        <InvitationAdminDetail
+          invitation={selected.data}
+          busy={invitationBusy}
+          onClose={back}
+          onUpdateStatus={onUpdateInvitationStatus}
+          onDelete={onDeleteInvitation}
+        />
+      ) : null}
       {selected?.type === 'inquiry' ? (
         <InquiryDetail
           inquiry={selected.data}
@@ -224,7 +237,7 @@ export function DatabaseRightPanel({
           onClose={back}
         />
       ) : null}
-      {selected && !selectedClient && selected.type !== 'new' && selected.type !== 'client-edit' && selected.type !== 'delivery' && selected.type !== 'activity' && selected.type !== 'inquiry' ? (
+      {selected && !selectedClient && selected.type !== 'new' && selected.type !== 'client-edit' && selected.type !== 'delivery' && selected.type !== 'activity' && selected.type !== 'inquiry' && selected.type !== 'invitation' ? (
         <>
           <div className="list-stack">
             <ListRow

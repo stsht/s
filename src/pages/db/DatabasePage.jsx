@@ -12,6 +12,14 @@ export function DatabasePage() {
     setInquiryFilter,
     inquiryBusy,
     inquiriesStatus,
+    invitationsStatus,
+    invitationFilter,
+    setInvitationFilter,
+    invitationBusy,
+    pendingInvitationCount,
+    refetchInvitations,
+    updateInvitationStatus,
+    deleteInvitation,
     newInquiryCount,
     refetchInquiries,
     updateInquiryStatus,
@@ -52,9 +60,12 @@ export function DatabasePage() {
     { value: 'clients', label: 'Clients' },
     { value: 'activity', label: 'Activity' },
     { value: 'inquiries', label: newInquiryCount > 0 ? `Inquiries (${newInquiryCount})` : 'Inquiries' },
+    { value: 'invitations', label: pendingInvitationCount > 0 ? `Invites (${pendingInvitationCount})` : 'Invites' },
   ];
 
-  const tabHeading = tab === 'inquiries'
+  const tabHeading = tab === 'invitations'
+    ? 'Digital Invitations'
+    : tab === 'inquiries'
     ? 'Booking Inquiries'
     : tab === 'activity'
       ? 'Recent Activity'
@@ -70,11 +81,18 @@ export function DatabasePage() {
       onQueryChange={setQuery}
       inquiryFilter={inquiryFilter}
       onInquiryFilterChange={setInquiryFilter}
-      status={tab === 'inquiries' ? inquiriesStatus : status}
+      invitationFilter={invitationFilter}
+      onInvitationFilterChange={setInvitationFilter}
+      status={tab === 'invitations' ? invitationsStatus : (tab === 'inquiries' ? inquiriesStatus : status)}
       activeRows={activeRows}
       selected={selected}
       clientToneByRowId={clientToneByRowId}
       onSelectRow={(row) => {
+        if (tab === 'invitations') {
+          setSelected({ type: 'invitation', id: row.id, data: row });
+          setMobileView('right');
+          return;
+        }
         if (tab === 'inquiries') {
           setSelected({ type: 'inquiry', id: row.id, data: row });
           setMobileView('right');
@@ -89,7 +107,10 @@ export function DatabasePage() {
 
   const right = (
     <DatabaseRightPanel
-      status={tab === 'inquiries' ? inquiriesStatus : status}
+      status={tab === 'invitations' ? invitationsStatus : (tab === 'inquiries' ? inquiriesStatus : status)}
+      invitationBusy={invitationBusy}
+      onUpdateInvitationStatus={updateInvitationStatus}
+      onDeleteInvitation={deleteInvitation}
       tabHeading={tabHeading}
       inquiryBusy={inquiryBusy}
       onSetInquiryStatus={updateInquiryStatus}
@@ -125,6 +146,7 @@ export function DatabasePage() {
             onChange={(next) => {
               refetch();
               refetchInquiries();
+              refetchInvitations();
               if (next !== tab) {
                 setTab(next);
                 setSelected(null);
