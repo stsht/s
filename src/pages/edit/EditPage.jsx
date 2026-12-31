@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  COLOR_GRADING_ZONES,
   HSL_CHANNELS,
   WB_PRESETS,
+  createDefaultColorGrading,
+  isColorGradingActive,
+  normalizeColorGrading,
   WebGLPhotoRenderer,
   computeAutoStraightenFromImage,
   computeAutoWhiteBalanceFromImage,
@@ -53,6 +57,7 @@ import {
   saveOfflineSessionsList,
 } from '../../utils/editOfflineStore.js';
 import { LrSlider } from './LrSlider.jsx';
+import { ColorGradingWheel } from './ColorGradingWheel.jsx';
 import { FilmstripThumb } from './FilmstripThumb.jsx';
 import { ToneCurveEditor } from './ToneCurveEditor.jsx';
 import { EditDriveModal } from './EditDriveModal.jsx';
@@ -259,6 +264,7 @@ export function EditPage() {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [activeTab, setActiveTab] = useState('light'); // 'light' | 'color' | 'effects'
   const [activeHslChannel, setActiveHslChannel] = useState('orange');
+  const [activeCgZone, setActiveCgZone] = useState('shadows');
   const [pasteAllConfirm, setPasteAllConfirm] = useState(false);
   const pasteAllConfirmTimerRef = useRef(null);
   const [openSections, setOpenSections] = useState(() => {
@@ -1838,6 +1844,91 @@ export function EditPage() {
     pushUndoEntry({
       type: 'settings',
       label: `${channelKey} HSL`,
+      changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(nextSettings) }],
+    });
+    setPhotos((prev) => prev.map((p) => (
+      p.id === targetId ? { ...p, settings: nextSettings } : p
+    )));
+    scheduleCloudEditSave(targetId, nextSettings);
+  }, [activePhoto, pushUndoEntry, scheduleCloudEditSave]);
+
+  const previewColorGradingZone = useCallback((zoneKey, patch) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    const base = liveSettingsRef.current
+      || photosRef.current.find((p) => p.id === targetId)?.settings
+      || activePhoto.settings;
+    if (!base) return;
+    const cg = normalizeColorGrading(base.colorGrading);
+    requestPreview({
+      ...base,
+      colorGrading: {
+        ...cg,
+        [zoneKey]: { ...cg[zoneKey], ...patch },
+      },
+    });
+  }, [activePhoto, requestPreview]);
+
+  const updateColorGradingZone = useCallback((zoneKey, patch) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    liveSettingsRef.current = null;
+    const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    const cg = normalizeColorGrading(current.settings?.colorGrading);
+    const nextZone = { ...cg[zoneKey], ...patch };
+    if (
+      cg[zoneKey].h === nextZone.h
+      && cg[zoneKey].s === nextZone.s
+      && cg[zoneKey].l === nextZone.l
+    ) return;
+    const prevClone = cloneEditSettings(current.settings);
+    const nextSettings = {
+      ...current.settings,
+      colorGrading: {
+        ...cg,
+        [zoneKey]: nextZone,
+      },
+    };
+    pushUndoEntry({
+      type: 'settings',
+      label: `${zoneKey} grading`,
+      changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(nextSettings) }],
+    });
+    setPhotos((prev) => prev.map((p) => (
+      p.id === targetId ? { ...p, settings: nextSettings } : p
+    )));
+    scheduleCloudEditSave(targetId, nextSettings);
+  }, [activePhoto, pushUndoEntry, scheduleCloudEditSave]);
+
+  const previewColorGradingGlobal = useCallback((prop, value) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    const base = liveSettingsRef.current
+      || photosRef.current.find((p) => p.id === targetId)?.settings
+      || activePhoto.settings;
+    if (!base) return;
+    const cg = normalizeColorGrading(base.colorGrading);
+    requestPreview({
+      ...base,
+      colorGrading: { ...cg, [prop]: value },
+    });
+  }, [activePhoto, requestPreview]);
+
+  const updateColorGradingGlobal = useCallback((prop, value) => {
+    const targetId = activePhoto?.id;
+    if (!targetId) return;
+    liveSettingsRef.current = null;
+    const current = photosRef.current.find((p) => p.id === targetId) || activePhoto;
+    const cg = normalizeColorGrading(current.settings?.colorGrading);
+    if (cg[prop] === value) return;
+    const prevClone = cloneEditSettings(current.settings);
+    const nextSettings = {
+      ...current.settings,
+      colorGrading: { ...cg, [prop]: value },
+    };
+    pushUndoEntry({
+      type: 'settings',
+      label: `Color Grading ${prop}`,
       changes: [{ id: targetId, prev: prevClone, next: cloneEditSettings(nextSettings) }],
     });
     setPhotos((prev) => prev.map((p) => (
@@ -4456,12 +4547,17 @@ export function EditPage() {
                   },
                   {
                     id: 'color',
-                    label: 'Color & HSL',
+                    label: 'Color',
                     dirty: ['temp', 'tint', 'vibrance', 'saturation'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001)
                       || HSL_CHANNELS.some((ch) => {
                         const c = activeSettings.hsl?.[ch.key];
                         return c && (Math.abs(c.h || 0) > 0.0001 || Math.abs(c.s || 0) > 0.0001 || Math.abs(c.l || 0) > 0.0001);
                       }),
+                  },
+                  {
+                    id: 'grading',
+                    label: 'Grading',
+                    dirty: isColorGradingActive(activeSettings.colorGrading),
                   },
                   {
                     id: 'effects',
@@ -4728,6 +4824,145 @@ export function EditPage() {
                     </div>
                   </div>
                 ) : null}
+
+                {activeTab === 'grading' ? (() => {
+                  const cg = normalizeColorGrading(activeSettings.colorGrading);
+                  const zone = cg[activeCgZone] || { h: 0, s: 0, l: 0 };
+                  const zoneMeta = COLOR_GRADING_ZONES.find((z) => z.key === activeCgZone) || COLOR_GRADING_ZONES[0];
+                  const zoneDirty = zone.s > 0 || Math.abs(zone.l) > 0;
+                  const anyCgDirty = isColorGradingActive(cg);
+                  const hueGradient = 'linear-gradient(90deg, #ff3b30 0%, #ffcc00 17%, #34c759 33%, #00c7be 50%, #007aff 67%, #af52de 83%, #ff3b30 100%)';
+                  const satGradient = `linear-gradient(90deg, #3a3a3c 0%, hsl(${zone.h}deg, 92%, 56%) 100%)`;
+
+                  return (
+                    <div className="edit-slider-group">
+                      <div className="edit-sec-head">
+                        <span className="edit-sec-toggle" style={{ cursor: 'default' }}>
+                          <span>COLOR GRADING</span>
+                        </span>
+                        {anyCgDirty ? (
+                          <button
+                            type="button"
+                            className="edit-sec-reset"
+                            onClick={() => updateSettingsBatch({ colorGrading: createDefaultColorGrading() }, 'Color Grading reset')}
+                            title="Reset all Color Grading zones"
+                          >
+                            ⟲
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="edit-cg-zones" role="tablist" aria-label="Color grading tonal zone">
+                        {COLOR_GRADING_ZONES.map((z) => {
+                          const zv = cg[z.key];
+                          const isMod = zv.s > 0 || Math.abs(zv.l) > 0;
+                          return (
+                            <button
+                              key={z.key}
+                              type="button"
+                              role="tab"
+                              aria-selected={activeCgZone === z.key}
+                              className={`edit-cg-zone-btn${activeCgZone === z.key ? ' is-active' : ''}`}
+                              onClick={() => setActiveCgZone(z.key)}
+                            >
+                              <span>{z.label}</span>
+                              {isMod ? (
+                                <span
+                                  className="edit-cg-zone-dot"
+                                  style={{ backgroundColor: zv.s > 0 ? `hsl(${zv.h}deg, 85%, 60%)` : '#e5e5ea' }}
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <ColorGradingWheel
+                        label={zoneMeta.label}
+                        hue={zone.h}
+                        sat={zone.s}
+                        onInput={(next) => previewColorGradingZone(activeCgZone, next)}
+                        onCommit={(next) => updateColorGradingZone(activeCgZone, next)}
+                      />
+
+                      <div className="edit-cg-zone-sliders">
+                        <LrSlider
+                          label={`${zoneMeta.label} Hue`}
+                          value={zone.h}
+                          min={0}
+                          max={360}
+                          step={1}
+                          tapStep={10}
+                          defaultValue={0}
+                          formatValue={(v) => `${Math.round(v)}°`}
+                          trackGradient={hueGradient}
+                          onInput={(v) => previewColorGradingZone(activeCgZone, { h: v })}
+                          onCommit={(v) => updateColorGradingZone(activeCgZone, { h: v })}
+                        />
+                        <LrSlider
+                          label={`${zoneMeta.label} Sat`}
+                          value={zone.s}
+                          min={0}
+                          max={100}
+                          step={1}
+                          tapStep={5}
+                          defaultValue={0}
+                          formatValue={(v) => `${Math.round(v)}`}
+                          trackGradient={satGradient}
+                          onInput={(v) => previewColorGradingZone(activeCgZone, { s: v })}
+                          onCommit={(v) => updateColorGradingZone(activeCgZone, { s: v })}
+                        />
+                        <LrSlider
+                          label={`${zoneMeta.label} Lum`}
+                          value={zone.l}
+                          min={-100}
+                          max={100}
+                          step={1}
+                          tapStep={5}
+                          defaultValue={0}
+                          onInput={(v) => previewColorGradingZone(activeCgZone, { l: v })}
+                          onCommit={(v) => updateColorGradingZone(activeCgZone, { l: v })}
+                        />
+                        {zoneDirty ? (
+                          <button
+                            type="button"
+                            className="edit-wb-btn edit-cg-reset-zone"
+                            onClick={() => updateColorGradingZone(activeCgZone, { h: 0, s: 0, l: 0 })}
+                          >
+                            Reset {zoneMeta.label}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="edit-cg-globals">
+                        <LrSlider
+                          label="Blending"
+                          value={cg.blending}
+                          min={0}
+                          max={100}
+                          step={1}
+                          tapStep={5}
+                          defaultValue={50}
+                          formatValue={(v) => `${Math.round(v)}`}
+                          onInput={(v) => previewColorGradingGlobal('blending', v)}
+                          onCommit={(v) => updateColorGradingGlobal('blending', v)}
+                        />
+                        <LrSlider
+                          label="Balance"
+                          value={cg.balance}
+                          min={-100}
+                          max={100}
+                          step={1}
+                          tapStep={5}
+                          defaultValue={0}
+                          onInput={(v) => previewColorGradingGlobal('balance', v)}
+                          onCommit={(v) => updateColorGradingGlobal('balance', v)}
+                        />
+                      </div>
+                    </div>
+                  );
+                })() : null}
 
                 {activeTab === 'effects' ? (
                   <div className="edit-slider-group">

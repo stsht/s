@@ -683,6 +683,57 @@ export function computeAutoStraightenFromImage(imageSource) {
   }
 }
 
+export const COLOR_GRADING_ZONES = [
+  { key: 'shadows', label: 'Shadows' },
+  { key: 'midtones', label: 'Midtones' },
+  { key: 'highlights', label: 'Highlights' },
+];
+
+export function createDefaultColorGrading() {
+  return {
+    shadows: { h: 0, s: 0, l: 0 },
+    midtones: { h: 0, s: 0, l: 0 },
+    highlights: { h: 0, s: 0, l: 0 },
+    blending: 50,
+    balance: 0,
+  };
+}
+
+export function normalizeColorGrading(raw) {
+  const base = createDefaultColorGrading();
+  if (!raw || typeof raw !== 'object') return base;
+  for (const { key } of COLOR_GRADING_ZONES) {
+    const z = raw[key];
+    if (!z || typeof z !== 'object') continue;
+    const hRaw = Number(z.h);
+    const sRaw = Number(z.s);
+    const lRaw = Number(z.l);
+    base[key] = {
+      h: Number.isFinite(hRaw) ? Math.round(((hRaw % 360) + 360) % 360) : 0,
+      s: Number.isFinite(sRaw) ? Math.round(Math.min(100, Math.max(0, sRaw))) : 0,
+      l: Number.isFinite(lRaw) ? Math.round(Math.min(100, Math.max(-100, lRaw))) : 0,
+    };
+  }
+  if (raw.blending !== undefined && Number.isFinite(Number(raw.blending))) {
+    base.blending = Math.round(Math.min(100, Math.max(0, Number(raw.blending))));
+  }
+  if (raw.balance !== undefined && Number.isFinite(Number(raw.balance))) {
+    base.balance = Math.round(Math.min(100, Math.max(-100, Number(raw.balance))));
+  }
+  return base;
+}
+
+export function isColorGradingActive(cg) {
+  if (!cg || typeof cg !== 'object') return false;
+  for (const { key } of COLOR_GRADING_ZONES) {
+    const z = cg[key];
+    if (!z || typeof z !== 'object') continue;
+    if (Math.abs(Number(z.s || 0)) > 0.0001) return true;
+    if (Math.abs(Number(z.l || 0)) > 0.0001) return true;
+  }
+  return false;
+}
+
 export function createDefaultEditSettings() {
   const hsl = {};
   for (const ch of HSL_CHANNELS) {
@@ -705,6 +756,7 @@ export function createDefaultEditSettings() {
     straighten: 0,  // -15.0 .. +15.0 deg (auto-cropped)
     toneCurve: DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]),
     hsl,
+    colorGrading: createDefaultColorGrading(),
   };
 }
 
@@ -712,7 +764,7 @@ export function cloneEditSettings(settings) {
   const base = createDefaultEditSettings();
   if (!settings || typeof settings !== 'object') return base;
   for (const key of Object.keys(base)) {
-    if (key === 'hsl' || key === 'toneCurve') continue;
+    if (key === 'hsl' || key === 'toneCurve' || key === 'colorGrading') continue;
     const val = Number(settings[key]);
     if (Number.isFinite(val)) base[key] = val;
   }
@@ -729,6 +781,9 @@ export function cloneEditSettings(settings) {
   }
   if (Array.isArray(settings.toneCurve)) {
     base.toneCurve = normalizeToneCurvePoints(settings.toneCurve);
+  }
+  if (settings.colorGrading && typeof settings.colorGrading === 'object') {
+    base.colorGrading = normalizeColorGrading(settings.colorGrading);
   }
   return base;
 }
@@ -754,6 +809,7 @@ export function hasActiveEdits(settings) {
     }
   }
   if (isToneCurveActive(settings.toneCurve)) return true;
+  if (isColorGradingActive(settings.colorGrading)) return true;
   return false;
 }
 
@@ -820,6 +876,11 @@ uniform float u_dehaze;
 uniform vec3 u_hsl[8]; // x=hue(-1..1), y=sat(-1..1), z=lum(-1..1)
 uniform sampler2D u_curveLut;
 uniform float u_hasCurve;
+uniform float u_hasCg;
+uniform vec3 u_cgShadows;
+uniform vec3 u_cgMidtones;
+uniform vec3 u_cgHighlights;
+uniform vec2 u_cgBlendBal;
 uniform float u_straightenRad;
 uniform float u_straightenScale;
 uniform float u_aspect;
@@ -1023,6 +1084,27 @@ void main() {
     col = clamp(mix(vec3(gray), col, 1.0 + u_saturation * 0.85), 0.0, 1.0);
   }
 
+  // 8. 3-Way Color Grading (Shadows / Midtones / Highlights + Luminance, Blending, Balance)
+  if (u_hasCg > 0.5) {
+    float cgY = luma(col);
+    float balShift = u_cgBlendBal.y * 0.28;
+    float shiftedY = clamp(cgY - balShift, 0.0, 1.0);
+    float blendExp = mix(3.4, 1.35, clamp(u_cgBlendBal.x, 0.0, 1.0));
+    float wShad = pow(1.0 - shiftedY, blendExp);
+    float wHigh = pow(shiftedY, blendExp);
+    float wMid = pow(clamp(4.0 * shiftedY * (1.0 - shiftedY), 0.0, 1.0), mix(2.2, 0.9, clamp(u_cgBlendBal.x, 0.0, 1.0)));
+
+    vec3 tintShad = (hslToRgb(vec3(u_cgShadows.x, 1.0, 0.5)) - vec3(0.5)) * u_cgShadows.y;
+    vec3 tintMid  = (hslToRgb(vec3(u_cgMidtones.x, 1.0, 0.5)) - vec3(0.5)) * u_cgMidtones.y;
+    vec3 tintHigh = (hslToRgb(vec3(u_cgHighlights.x, 1.0, 0.5)) - vec3(0.5)) * u_cgHighlights.y;
+
+    // Gentle tonal rolloff so pure blacks and clipped whites stay clean
+    float chromaProtect = smoothstep(0.0, 0.08, cgY) * (1.0 - smoothstep(0.92, 1.0, cgY) * 0.55);
+    vec3 cgTint = (tintShad * wShad + tintMid * wMid + tintHigh * wHigh) * (0.42 * chromaProtect);
+    float cgLum = (u_cgShadows.z * wShad + u_cgMidtones.z * wMid + u_cgHighlights.z * wHigh) * 0.22;
+    col = clamp(col + cgTint + vec3(cgLum), 0.0, 1.0);
+  }
+
   if (u_hasCurve > 0.5) {
     vec3 c = clamp(col, 0.0, 1.0);
     col.r = texture2D(u_curveLut, vec2((c.r * 255.0 + 0.5) / 256.0, 0.5)).r;
@@ -1121,6 +1203,11 @@ export class WebGLPhotoRenderer {
       hsl: gl.getUniformLocation(this.program, 'u_hsl[0]'),
       curveLut: gl.getUniformLocation(this.program, 'u_curveLut'),
       hasCurve: gl.getUniformLocation(this.program, 'u_hasCurve'),
+      hasCg: gl.getUniformLocation(this.program, 'u_hasCg'),
+      cgShadows: gl.getUniformLocation(this.program, 'u_cgShadows'),
+      cgMidtones: gl.getUniformLocation(this.program, 'u_cgMidtones'),
+      cgHighlights: gl.getUniformLocation(this.program, 'u_cgHighlights'),
+      cgBlendBal: gl.getUniformLocation(this.program, 'u_cgBlendBal'),
       straightenRad: gl.getUniformLocation(this.program, 'u_straightenRad'),
       straightenScale: gl.getUniformLocation(this.program, 'u_straightenScale'),
       aspect: gl.getUniformLocation(this.program, 'u_aspect'),
@@ -1213,6 +1300,16 @@ export class WebGLPhotoRenderer {
       hslFlat[i * 3 + 2] = Number(ch?.l || 0) / 100;
     }
     gl.uniform3fv(u.hsl, hslFlat);
+
+    const cgActive = isColorGradingActive(s.colorGrading);
+    gl.uniform1f(u.hasCg, cgActive ? 1.0 : 0.0);
+    if (cgActive) {
+      const cg = normalizeColorGrading(s.colorGrading);
+      gl.uniform3f(u.cgShadows, cg.shadows.h / 360, cg.shadows.s / 100, cg.shadows.l / 100);
+      gl.uniform3f(u.cgMidtones, cg.midtones.h / 360, cg.midtones.s / 100, cg.midtones.l / 100);
+      gl.uniform3f(u.cgHighlights, cg.highlights.h / 360, cg.highlights.s / 100, cg.highlights.l / 100);
+      gl.uniform2f(u.cgBlendBal, cg.blending / 100, cg.balance / 100);
+    }
 
     const activeCurve = isToneCurveActive(s.toneCurve);
     gl.uniform1f(u.hasCurve, activeCurve ? 1.0 : 0.0);
