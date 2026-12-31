@@ -8915,6 +8915,36 @@ function sanitizeCullEditSettings(raw) {
     }
     if (Object.keys(hslOut).length) out.hsl = hslOut;
   }
+  if (raw.colorGrading && typeof raw.colorGrading === 'object' && !Array.isArray(raw.colorGrading)) {
+    const cg = raw.colorGrading;
+    const cgOut = {};
+    let hasActiveZone = false;
+    for (const zKey of ['shadows', 'midtones', 'highlights']) {
+      const z = cg[zKey];
+      if (!z || typeof z !== 'object' || Array.isArray(z)) continue;
+      const hRaw = Number(z.h);
+      const sRaw = Number(z.s);
+      const lRaw = Number(z.l);
+      const h = Number.isFinite(hRaw) ? Math.round(((hRaw % 360) + 360) % 360) : 0;
+      const s = Number.isFinite(sRaw) ? Math.round(Math.min(100, Math.max(0, sRaw))) : 0;
+      const l = Number.isFinite(lRaw) ? Math.round(Math.min(100, Math.max(-100, lRaw))) : 0;
+      if (s !== 0 || l !== 0) {
+        cgOut[zKey] = { h, s, l };
+        hasActiveZone = true;
+      }
+    }
+    if (hasActiveZone) {
+      if (cg.blending !== undefined && Number.isFinite(Number(cg.blending))) {
+        const b = Math.round(Math.min(100, Math.max(0, Number(cg.blending))));
+        if (b !== 50) cgOut.blending = b;
+      }
+      if (cg.balance !== undefined && Number.isFinite(Number(cg.balance))) {
+        const bal = Math.round(Math.min(100, Math.max(-100, Number(cg.balance))));
+        if (bal !== 0) cgOut.balance = bal;
+      }
+      out.colorGrading = cgOut;
+    }
+  }
   return Object.keys(out).length ? out : null;
 }
 

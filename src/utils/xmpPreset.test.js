@@ -191,3 +191,29 @@ test('matchXmpEntriesToPhotos consumes exact matches so @starshots.id-2.xmp neve
   assert.equal(byPhotoId.get('p-renamed-42')?.matchType, 'number');
   assert.equal(matches.length, 4);
 });
+
+test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip Lightroom 3-way Color Grading tags', () => {
+  const s = createDefaultEditSettings();
+  s.colorGrading = {
+    shadows: { h: 215, s: 18, l: -6 },
+    midtones: { h: 32, s: 12, l: 4 },
+    highlights: { h: 46, s: 15, l: 8 },
+    blending: 65,
+    balance: -15,
+  };
+  const xml = buildXmpFromEditSettings(s, { name: 'CG Test' });
+  assert.match(xml, /crs:SplitToningShadowHue="215"/);
+  assert.match(xml, /crs:SplitToningShadowSaturation="18"/);
+  assert.match(xml, /crs:ColorGradeShadowLum="-6"/);
+  assert.match(xml, /crs:ColorGradeMidtoneHue="32"/);
+  assert.match(xml, /crs:ColorGradeMidtoneSat="12"/);
+  assert.match(xml, /crs:ColorGradeMidtoneLum="\+4"/);
+  assert.match(xml, /crs:SplitToningHighlightHue="46"/);
+  assert.match(xml, /crs:SplitToningHighlightSaturation="15"/);
+  assert.match(xml, /crs:ColorGradeHighlightLum="\+8"/);
+  assert.match(xml, /crs:ColorGradeBlending="65"/);
+  assert.match(xml, /crs:SplitToningBalance="-15"/);
+
+  const parsed = parseXmpToEditSettings(xml);
+  assert.deepEqual(parsed.settings.colorGrading, s.colorGrading);
+});

@@ -1,4 +1,4 @@
-import { HSL_CHANNELS, clampSliderValue, createDefaultEditSettings, isToneCurveActive, normalizeToneCurvePoints } from './webglPhotoEngine.js';
+import { HSL_CHANNELS, clampSliderValue, createDefaultEditSettings, isColorGradingActive, isToneCurveActive, normalizeColorGrading, normalizeToneCurvePoints } from './webglPhotoEngine.js';
 
 const HSL_XMP_NAMES = {
   red: 'Red',
@@ -117,6 +117,30 @@ export function parseXmpToEditSettings(xmlText = '') {
     if (l !== null) settings.hsl[ch.key].l = clampSliderValue(l, -100, 100, 1);
   }
 
+  const cgShadowHue = readXmpNumber(xml, 'crs:SplitToningShadowHue');
+  const cgShadowSat = readXmpNumber(xml, 'crs:SplitToningShadowSaturation');
+  const cgShadowLum = readXmpNumber(xml, 'crs:ColorGradeShadowLum');
+  const cgMidHue = readXmpNumber(xml, 'crs:ColorGradeMidtoneHue');
+  const cgMidSat = readXmpNumber(xml, 'crs:ColorGradeMidtoneSat');
+  const cgMidLum = readXmpNumber(xml, 'crs:ColorGradeMidtoneLum');
+  const cgHighHue = readXmpNumber(xml, 'crs:SplitToningHighlightHue');
+  const cgHighSat = readXmpNumber(xml, 'crs:SplitToningHighlightSaturation');
+  const cgHighLum = readXmpNumber(xml, 'crs:ColorGradeHighlightLum');
+  const cgBlending = readXmpNumber(xml, 'crs:ColorGradeBlending');
+  const cgBalance = readXmpNumber(xml, 'crs:SplitToningBalance');
+
+  if (cgShadowHue !== null) settings.colorGrading.shadows.h = clampSliderValue(Math.round(((cgShadowHue % 360) + 360) % 360), 0, 360, 1);
+  if (cgShadowSat !== null) settings.colorGrading.shadows.s = clampSliderValue(cgShadowSat, 0, 100, 1);
+  if (cgShadowLum !== null) settings.colorGrading.shadows.l = clampSliderValue(cgShadowLum, -100, 100, 1);
+  if (cgMidHue !== null) settings.colorGrading.midtones.h = clampSliderValue(Math.round(((cgMidHue % 360) + 360) % 360), 0, 360, 1);
+  if (cgMidSat !== null) settings.colorGrading.midtones.s = clampSliderValue(cgMidSat, 0, 100, 1);
+  if (cgMidLum !== null) settings.colorGrading.midtones.l = clampSliderValue(cgMidLum, -100, 100, 1);
+  if (cgHighHue !== null) settings.colorGrading.highlights.h = clampSliderValue(Math.round(((cgHighHue % 360) + 360) % 360), 0, 360, 1);
+  if (cgHighSat !== null) settings.colorGrading.highlights.s = clampSliderValue(cgHighSat, 0, 100, 1);
+  if (cgHighLum !== null) settings.colorGrading.highlights.l = clampSliderValue(cgHighLum, -100, 100, 1);
+  if (cgBlending !== null) settings.colorGrading.blending = clampSliderValue(cgBlending, 0, 100, 1);
+  if (cgBalance !== null) settings.colorGrading.balance = clampSliderValue(cgBalance, -100, 100, 1);
+
   const rawRating = readXmpNumber(xml, 'xmp:Rating');
   const rating = rawRating !== null && rawRating >= 0 && rawRating <= 5 ? Math.round(rawRating) : null;
   const label = readXmpString(xml, 'xmp:Label') || null;
@@ -192,6 +216,22 @@ export function buildXmpFromEditSettings(settings, options = {}) {
       ? [`   crs:StraightenAngle="${Number(s.straighten).toFixed(1)}"`]
       : []),
     ...hslAttrs,
+    ...(isColorGradingActive(s.colorGrading) ? (() => {
+      const cg = normalizeColorGrading(s.colorGrading);
+      return [
+        `   crs:SplitToningShadowHue="${cg.shadows.h}"`,
+        `   crs:SplitToningShadowSaturation="${cg.shadows.s}"`,
+        `   crs:ColorGradeShadowLum="${fmtSignedInt(cg.shadows.l)}"`,
+        `   crs:ColorGradeMidtoneHue="${cg.midtones.h}"`,
+        `   crs:ColorGradeMidtoneSat="${cg.midtones.s}"`,
+        `   crs:ColorGradeMidtoneLum="${fmtSignedInt(cg.midtones.l)}"`,
+        `   crs:SplitToningHighlightHue="${cg.highlights.h}"`,
+        `   crs:SplitToningHighlightSaturation="${cg.highlights.s}"`,
+        `   crs:ColorGradeHighlightLum="${fmtSignedInt(cg.highlights.l)}"`,
+        `   crs:ColorGradeBlending="${cg.blending}"`,
+        `   crs:SplitToningBalance="${fmtSignedInt(cg.balance)}"`,
+      ];
+    })() : []),
     '   >',
     '   <crs:Name>',
     '    <rdf:Alt>',
