@@ -217,3 +217,27 @@ test('buildXmpFromEditSettings and parseXmpToEditSettings round-trip Lightroom 3
   const parsed = parseXmpToEditSettings(xml);
   assert.deepEqual(parsed.settings.colorGrading, s.colorGrading);
 });
+
+test('parseXmpToEditSettings also accepts ColorGradeShadowHue/Sat, ColorGradeHighlightHue/Sat, and ColorGradeBalance aliases', () => {
+  const aliasXml = `<rdf:Description
+    crs:ColorGradeShadowHue="210"
+    crs:ColorGradeShadowSat="14"
+    crs:ColorGradeShadowLum="-4"
+    crs:ColorGradeMidtoneHue="35"
+    crs:ColorGradeMidtoneSat="10"
+    crs:ColorGradeMidtoneLum="+2"
+    crs:ColorGradeHighlightHue="48"
+    crs:ColorGradeHighlightSat="16"
+    crs:ColorGradeHighlightLum="+5"
+    crs:ColorGradeBlending="70"
+    crs:ColorGradeBalance="-10"
+  />`;
+  const parsed = parseXmpToEditSettings(aliasXml);
+  assert.deepEqual(parsed.settings.colorGrading, {
+    shadows: { h: 210, s: 14, l: -4 },
+    midtones: { h: 35, s: 10, l: 2 },
+    highlights: { h: 48, s: 16, l: 5 },
+    blending: 70,
+    balance: -10,
+  });
+});
