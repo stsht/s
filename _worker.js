@@ -11446,6 +11446,12 @@ export default {
 	      if (request.method === 'POST' && url.pathname === '/api/db-repair-delivery') return await handleDbRepairDelivery(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-update-delivery') return await handleDbUpdateDelivery(request, env);
 
+      if (request.method === 'GET' && ['/invitations', '/invitations/', '/invitations/index.html'].includes(url.pathname)) {
+        const assetUrl = new URL(request.url);
+        assetUrl.pathname = '/invitations/';
+        return withFreshHtmlHeaders(await env.ASSETS.fetch(new Request(assetUrl.toString(), request)));
+      }
+
       const invitePageMatch = url.pathname.match(/^\/i\/([a-z0-9][a-z0-9-]{2,48}[a-z0-9])\/?$/i);
       if (request.method === 'GET' && invitePageMatch) {
         const limited = enforceRateLimit(request, 'invite-page', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
