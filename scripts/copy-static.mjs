@@ -44,6 +44,7 @@ const files = [
   'src/features/deliveries/deliveryMessages.js',
   'src/utils/dbSearch.js',
   'src/utils/googleDrive.js',
+  'src/utils/invitationHelpers.js',
 ];
 
 for (const file of files) {
