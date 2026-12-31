@@ -41,6 +41,7 @@ const files = [
   'sw.js',
   'pwa-register.js',
   'payment-qr.png',
+  'invitations-assets/botanical-corner.webp',
   'src/features/deliveries/deliveryMessages.js',
   'src/utils/dbSearch.js',
   'src/utils/googleDrive.js',

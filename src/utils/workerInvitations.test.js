@@ -224,3 +224,42 @@ test('full invitation lifecycle: submit -> pending quarantine -> admin publish -
     assert.equal(hostData.summary.byGroup['Teman SMA'].totalPax, 3);
   });
 });
+
+test('GET /i/<slug> injects dynamic OG meta tags + noindex for published invitations and 404s unknown slugs', async () => {
+  const env = mockEnv();
+  env.ASSETS = {
+    fetch: async () => new Response(
+      '<!doctype html><html><head><title>StarShots Invitation</title><meta property="og:title" content="StarShots Invitation" /><meta property="og:description" content="Default" /><meta property="og:image" content="https://starshots.id/og-cover.jpg" /><meta name="twitter:image" content="https://starshots.id/og-cover.jpg" /></head><body></body></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+    ),
+  };
+
+  await withMockFetch(async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname === '/rest/v1/invitations' && u.searchParams.get('slug') === 'eq.timothy-1st') {
+      return new Response(JSON.stringify([{
+        id: 'inv-og-1',
+        slug: 'timothy-1st',
+        status: 'published',
+        title: "Timothy's First Birthday",
+        subtitle: 'First Birthday Celebration',
+        event_date: '2026-10-24',
+        venue_name: 'JW Marriott Medan',
+        cover_r2_key: 'invitations/inv-og-1/1-hero.webp',
+      }]), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const okRes = await worker.fetch(new Request('https://starshots.id/i/timothy-1st'), env, {});
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    const html = await okRes.text();
+    assert.match(html, /Timothy's First Birthday · StarShots/);
+    assert.match(html, /2026-10-24 · JW Marriott Medan/);
+    assert.match(html, /\/api\/public-invitation-media\?id=inv-og-1/);
+
+    const missingRes = await worker.fetch(new Request('https://starshots.id/i/nonexistent-event'), env, {});
+    assert.equal(missingRes.status, 404);
+    assert.equal(missingRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+  });
+});

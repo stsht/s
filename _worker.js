@@ -11345,6 +11345,14 @@ export default {
           new Response(notFoundPage(url.pathname), { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
         );
       }
+      if (request.method === 'GET' && ['/i', '/i/', '/i/index.html'].includes(url.pathname)) {
+        return withFreshHtmlHeaders(
+          new Response(notFoundPage(url.pathname), {
+            status: 404,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }
+          })
+        );
+      }
       if (request.method === 'POST' && url.pathname === '/api/admin-check') return await handleAdminCheck(request, env);
       if (request.method === 'POST' && url.pathname === '/api/invoices-save') return await handleInvoiceSave(request, env);
       if (request.method === 'GET' && url.pathname === '/api/invoices-get') return await handleInvoiceGet(request, env);
@@ -11437,6 +11445,53 @@ export default {
 	      if (request.method === 'POST' && url.pathname === '/api/db-clear-logs') return await handleDbClearLogs(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-repair-delivery') return await handleDbRepairDelivery(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-update-delivery') return await handleDbUpdateDelivery(request, env);
+
+      const invitePageMatch = url.pathname.match(/^\/i\/([a-z0-9][a-z0-9-]{2,48}[a-z0-9])\/?$/i);
+      if (request.method === 'GET' && invitePageMatch) {
+        const limited = enforceRateLimit(request, 'invite-page', { limit: 60, windowMs: 60 * 1000, blockMs: 5 * 60 * 1000 }, false);
+        if (limited) return limited;
+        const slug = normalizeInvitationSlug(invitePageMatch[1]);
+        const rows = slug
+          ? await supabaseFetch(
+              env,
+              `/rest/v1/invitations?select=id,slug,status,title,subtitle,event_date,venue_name,cover_r2_key&slug=eq.${encodeURIComponent(slug)}&limit=1`,
+            ).catch(() => [])
+          : [];
+        const invRow = Array.isArray(rows) ? rows[0] : rows;
+        const isAdmin = invRow?.id && invRow.status !== 'published' ? await verifyAdminSessionCookie(request, env) : false;
+        if (invRow?.id && (invRow.status === 'published' || isAdmin)) {
+          const assetUrl = new URL(request.url);
+          assetUrl.pathname = '/i/';
+          const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString(), request));
+          let html = await assetRes.text();
+          const escAttr = (v) => String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const ogTitle = escAttr(`${invRow.title || 'StarShots Invitation'} · StarShots`);
+          const descParts = [invRow.event_date, invRow.venue_name, invRow.subtitle].filter(Boolean);
+          const ogDesc = escAttr(descParts.join(' · ') || 'You are warmly invited — view event details and RSVP');
+          const ogImg = invRow.cover_r2_key && String(invRow.cover_r2_key).startsWith(`invitations/${invRow.id}/`)
+            ? `${url.origin}/api/public-invitation-media?id=${encodeURIComponent(invRow.id)}&key=${encodeURIComponent(invRow.cover_r2_key)}`
+            : `${url.origin}/og-cover.jpg`;
+          html = html
+            .replace(/<title>[^<]*<\/title>/i, `<title>${ogTitle}</title>`)
+            .replace(/(<meta\s+property="og:title"\s+content=")[^"]*(")/i, `$1${ogTitle}$2`)
+            .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${ogDesc}$2`)
+            .replace(/(<meta\s+property="og:image"\s+content=")[^"]*(")/i, `$1${escAttr(ogImg)}$2`)
+            .replace(/(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i, `$1${escAttr(ogImg)}$2`);
+          const res = withFreshHtmlHeaders(new Response(html, {
+            status: assetRes.status,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          }));
+          const headers = new Headers(res.headers);
+          headers.set('X-Robots-Tag', 'noindex, nofollow');
+          return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+        }
+        return withFreshHtmlHeaders(
+          new Response(notFoundPage(url.pathname), {
+            status: 404,
+            headers: { 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' },
+          })
+        );
+      }
 
       const vaultShareMatch = url.pathname.match(/^\/v\/([a-z0-9]{8,24})\/?$/i);
       if (request.method === 'GET' && vaultShareMatch) {

@@ -16,6 +16,7 @@ export default defineConfig({
         inv: page('inv/index.html'),
         t: page('t/index.html'),
         edit: page('edit/index.html'),
+        i: page('i/index.html'),
       },
     },
   },
