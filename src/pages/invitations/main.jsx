@@ -10,11 +10,9 @@ import './invitations.css';
 const STUDIO_WA = '6282260882006';
 
 const EVENT_TYPE_OPTIONS = [
-  { id: 'birthday', label: '1st / Kids Birthday', defaultSubtitle: 'First Birthday Celebration', splitKids: true },
-  { id: 'fullmoon', label: 'Baby Fullmoon', defaultSubtitle: 'Baby Fullmoon · Manyue', splitKids: true },
-  { id: 'four_months', label: '4 Months', defaultSubtitle: 'Four Months Celebration', splitKids: true },
-  { id: 'intimate', label: 'Intimate Party', defaultSubtitle: 'Intimate Gathering', splitKids: false },
-  { id: 'celebration', label: 'Celebration', defaultSubtitle: 'You Are Invited', splitKids: false },
+  { id: 'fullmoon', label: 'Full Month', defaultSubtitle: 'Full Month Celebration', splitKids: true },
+  { id: 'four_months', label: '4th Month', defaultSubtitle: '4th Month Celebration', splitKids: true },
+  { id: 'birthday', label: 'Birthday', defaultSubtitle: 'First Birthday Celebration', splitKids: true },
 ];
 
 const THEME_OPTIONS = [
@@ -74,10 +72,10 @@ function InvitationBuilderApp() {
   const [mode, setMode] = useState('editorial'); // 'editorial' | 'poster'
   const [eventType, setEventType] = useState('birthday');
   const [themeId, setThemeId] = useState('korean-pastel');
-  const [title, setTitle] = useState("Liem's First Birthday");
-  const [subtitle, setSubtitle] = useState('First Birthday Celebration');
+  const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
   const [eventDate, setEventDate] = useState('');
-  const [eventTime, setEventTime] = useState('12:00 PM WIB');
+  const [eventTime, setEventTime] = useState('');
   const [venueName, setVenueName] = useState('');
   const [venueAddress, setVenueAddress] = useState('');
   const [mapsUrl, setMapsUrl] = useState('');
@@ -112,17 +110,19 @@ function InvitationBuilderApp() {
     [customSlug, title],
   );
 
+  const selectedEventOption = EVENT_TYPE_OPTIONS.find((o) => o.id === eventType) || EVENT_TYPE_OPTIONS[2];
+
   const previewInvitation = useMemo(() => ({
     id: 'preview',
     slug: effectiveSlug,
     mode,
     eventType,
     themeId,
-    title: title || 'Your Celebration Title',
-    subtitle,
+    title: title || "Liem's First Birthday",
+    subtitle: subtitle || selectedEventOption.defaultSubtitle,
     eventDate,
-    eventTime,
-    venueName: venueName || 'Venue Name · Medan',
+    eventTime: eventTime || '12:00 PM',
+    venueName: venueName || 'JW Marriott',
     venueAddress,
     mapsUrl,
     content,
@@ -133,7 +133,7 @@ function InvitationBuilderApp() {
       width: img.width,
       height: img.height,
     })),
-  }), [effectiveSlug, mode, eventType, themeId, title, subtitle, eventDate, eventTime, venueName, venueAddress, mapsUrl, content, localImages]);
+  }), [effectiveSlug, mode, eventType, themeId, title, subtitle, selectedEventOption, eventDate, eventTime, venueName, venueAddress, mapsUrl, content, localImages]);
 
   const handleFilesSelected = async (e) => {
     const files = Array.from(e.target.files || []);
@@ -348,7 +348,6 @@ function InvitationBuilderApp() {
                   className={`ib-chip${eventType === opt.id ? ' is-active' : ''}`}
                   onClick={() => {
                     setEventType(opt.id);
-                    setSubtitle(opt.defaultSubtitle);
                     updateContent({ splitAdultsKids: opt.splitKids });
                   }}
                 >
@@ -383,7 +382,7 @@ function InvitationBuilderApp() {
           <div className="ib-block">
             <div className="ib-label-row">
               <label className="ib-label">
-                {mode === 'poster' ? 'Poster Design (JPG / PNG · up to 4 pages)' : 'Photos (Cover + Optional Gallery · up to 4)'}
+                {mode === 'poster' ? 'Poster Design (JPG / PNG · up to 4 Pages)' : 'Photos (Cover + Optional Gallery · up to 4)'}
               </label>
               <span className="ib-subtle">{localImages.length} / 4</span>
             </div>
@@ -429,7 +428,7 @@ function InvitationBuilderApp() {
               <input
                 type="text"
                 className="ib-input"
-                placeholder="Event title (e.g. Liem's First Birthday)"
+                placeholder="Event Title (e.g. Liem's First Birthday)"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={120}
@@ -452,7 +451,7 @@ function InvitationBuilderApp() {
                 <input
                   type="text"
                   className="ib-input"
-                  placeholder="Time (e.g. 12:00 PM WIB)"
+                  placeholder="Event Time (e.g. 12:00 PM)"
                   value={eventTime}
                   onChange={(e) => setEventTime(e.target.value)}
                   maxLength={60}
@@ -461,7 +460,7 @@ function InvitationBuilderApp() {
               <input
                 type="text"
                 className="ib-input"
-                placeholder="Venue name (e.g. JW Marriott Medan)"
+                placeholder="Venue Name (e.g. JW Marriott)"
                 value={venueName}
                 onChange={(e) => setVenueName(e.target.value)}
                 maxLength={140}
@@ -469,7 +468,7 @@ function InvitationBuilderApp() {
               <input
                 type="text"
                 className="ib-input"
-                placeholder="Venue address (optional)"
+                placeholder="Venue Address (Optional)"
                 value={venueAddress}
                 onChange={(e) => setVenueAddress(e.target.value)}
                 maxLength={260}
@@ -477,7 +476,7 @@ function InvitationBuilderApp() {
               <input
                 type="url"
                 className="ib-input"
-                placeholder="Google Maps link (https://maps.app.goo.gl/...)"
+                placeholder="Google Maps Link (https://maps.app.goo.gl/...)"
                 value={mapsUrl}
                 onChange={(e) => setMapsUrl(e.target.value)}
                 maxLength={500}
@@ -486,7 +485,7 @@ function InvitationBuilderApp() {
                 <textarea
                   className="ib-textarea"
                   rows={2}
-                  placeholder="Short welcome note (optional)"
+                  placeholder="Welcome Note (Optional · Shown Below Cover Photo)"
                   value={content.customGreeting}
                   onChange={(e) => updateContent({ customGreeting: e.target.value })}
                   maxLength={320}
@@ -521,7 +520,7 @@ function InvitationBuilderApp() {
                   checked={content.splitAdultsKids}
                   onChange={(e) => updateContent({ splitAdultsKids: e.target.checked })}
                 />
-                <span>Count Adults &amp; Kids separately (for goodie bags)</span>
+                <span>Count Adults &amp; Kids Separately (for Goodie Bags)</span>
               </label>
               <label className="ib-toggle">
                 <input
@@ -529,13 +528,13 @@ function InvitationBuilderApp() {
                   checked={content.relationPillEnabled}
                   onChange={(e) => updateContent({ relationPillEnabled: e.target.checked })}
                 />
-                <span>Show Relation selector (Family / Friends / School / Colleagues)</span>
+                <span>Show Relation Selector (Family / Friends / School / Colleagues)</span>
               </label>
             </div>
 
             {content.rsvpEnabled ? (
               <div className="ib-pax-row">
-                <span className="ib-subtle">Max guests per RSVP</span>
+                <span className="ib-subtle">Max Guests per RSVP</span>
                 <div className="ib-pax-btns">
                   {[1, 2, 4, 6, 10].map((n) => (
                     <button
@@ -569,7 +568,7 @@ function InvitationBuilderApp() {
                 <input
                   type="text"
                   className="ib-input"
-                  placeholder="e.g. Soft Pastel, Cream, or Sage"
+                  placeholder="Dress Code Note (e.g. Soft Pastel, Cream, or Sage)"
                   value={content.dressCode.label}
                   onChange={(e) => updateContent({
                     dressCode: { ...content.dressCode, label: e.target.value },
@@ -611,7 +610,7 @@ function InvitationBuilderApp() {
                 <input
                   type="text"
                   className="ib-input"
-                  placeholder="Bank name (e.g. BCA)"
+                  placeholder="Bank Name (e.g. BCA)"
                   value={content.giftInfo.bank}
                   onChange={(e) => updateContent({ giftInfo: { ...content.giftInfo, bank: e.target.value } })}
                   maxLength={60}
@@ -619,7 +618,7 @@ function InvitationBuilderApp() {
                 <input
                   type="text"
                   className="ib-input"
-                  placeholder="Account number"
+                  placeholder="Account Number"
                   value={content.giftInfo.account}
                   onChange={(e) => updateContent({ giftInfo: { ...content.giftInfo, account: e.target.value } })}
                   maxLength={60}
@@ -627,7 +626,7 @@ function InvitationBuilderApp() {
                 <input
                   type="text"
                   className="ib-input"
-                  placeholder="Account holder name"
+                  placeholder="Account Holder Name"
                   value={content.giftInfo.holder}
                   onChange={(e) => updateContent({ giftInfo: { ...content.giftInfo, holder: e.target.value } })}
                   maxLength={100}
@@ -674,7 +673,7 @@ function InvitationBuilderApp() {
               className="ib-preview-guest"
               value={previewGuestName}
               onChange={(e) => setPreviewGuestName(e.target.value)}
-              placeholder="Preview guest name"
+              placeholder="Preview Guest Name"
               aria-label="Preview guest name"
             />
           </div>
@@ -790,7 +789,7 @@ function InvitationBuilderApp() {
                   <input
                     type="text"
                     className="ib-input"
-                    placeholder="Your name"
+                    placeholder="Your Name"
                     value={hostName}
                     onChange={(e) => setHostName(e.target.value)}
                     maxLength={100}
@@ -817,7 +816,7 @@ function InvitationBuilderApp() {
                   <input
                     type="text"
                     className="ib-input"
-                    placeholder={contactChannel === 'whatsapp' ? 'WhatsApp number (e.g. 0812...)' : 'Instagram handle (e.g. @yourname)'}
+                    placeholder={contactChannel === 'whatsapp' ? 'WhatsApp Number (e.g. 0812...)' : 'Instagram Handle (e.g. @yourname)'}
                     value={contactValue}
                     onChange={(e) => setContactValue(e.target.value)}
                     maxLength={80}
