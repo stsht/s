@@ -10,7 +10,7 @@ import {
 import './invitations.css';
 
 const DRAFT_STORAGE_KEY = 'starshots_invitations_draft_v1';
-const SAMPLE_COVER_URL = '/portfolio/ADN-108.jpg';
+const SAMPLE_COVER_URL = '/invitations-assets/sample-cover.webp';
 
 const EVENT_TYPE_OPTIONS = [
   {
