@@ -11454,6 +11454,12 @@ export default {
 	      if (request.method === 'POST' && url.pathname === '/api/db-repair-delivery') return await handleDbRepairDelivery(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-update-delivery') return await handleDbUpdateDelivery(request, env);
 
+      if (request.method === 'GET' && ['/invites', '/invites/'].includes(url.pathname)) {
+        const dest = new URL('/invitations', url.origin);
+        dest.search = url.search;
+        return Response.redirect(dest.toString(), 301);
+      }
+
       if (request.method === 'GET' && ['/invitations', '/invitations/', '/invitations/index.html'].includes(url.pathname)) {
         const assetUrl = new URL(request.url);
         assetUrl.pathname = '/invitations/';

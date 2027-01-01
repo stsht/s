@@ -8,3 +8,5 @@
 /invs/*  /inv/index.html  200
 /t  /t/index.html  200
 /t/*  /t/index.html  200
+/invites  /invitations  301
+/invites/  /invitations  301
