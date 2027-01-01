@@ -105,8 +105,39 @@ function GuestInvitationApp() {
 
   if (loading) {
     return (
-      <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', fontFamily: 'Plus Jakarta Sans, sans-serif', color: '#6E6A63' }}>
-        <span>Loading invitation…</span>
+      <main style={{
+        minHeight: '100dvh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: 24,
+        background: '#F6F2E9',
+        fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
+        color: '#6E6A63',
+      }}>
+        <div style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 12,
+        }}>
+          <div style={{
+            width: 44,
+            height: 44,
+            borderRadius: '50%',
+            border: '1px solid rgba(44, 42, 39, 0.16)',
+            display: 'grid',
+            placeItems: 'center',
+            fontFamily: "'Cormorant Garamond', Georgia, serif",
+            fontSize: 20,
+            color: '#2C2A27',
+            background: '#FAF8F2',
+          }}>
+            S
+          </div>
+          <span style={{ fontSize: 12, letterSpacing: '0.14em', textTransform: 'uppercase' }}>
+            Preparing Invitation
+          </span>
+        </div>
       </main>
     );
   }

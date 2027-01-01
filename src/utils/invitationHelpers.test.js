@@ -5,6 +5,7 @@ import {
   buildGroupInvitationUrl,
   buildGuestWhatsAppShareUrl,
   buildInvitationCalendarIcs,
+  buildInvitationGoogleCalendarUrl,
   formatGuestBaseName,
   formatInvitationDisplayName,
   isValidInvitationSlug,
@@ -129,4 +130,32 @@ test('buildGroupInvitationUrl, buildGuestWhatsAppShareUrl, and buildInvitationCa
   assert.match(ics, /DTSTART;VALUE=DATE:20261024/);
   assert.match(ics, /DTEND;VALUE=DATE:20261025/);
   assert.match(ics, /SUMMARY:Timothy's First Birthday/);
+});
+
+test('buildGuestWhatsAppShareUrl supports custom messageTemplate and buildInvitationGoogleCalendarUrl returns valid URL', () => {
+  const waCustom = buildGuestWhatsAppShareUrl({
+    slug: 'timothy-1st',
+    honorific: 'Mrs.',
+    guestName: 'claire lin',
+    guestGroup: 'Family',
+    maxPax: 4,
+    eventTitle: "Timothy's First Birthday",
+    messageTemplate: 'Halo {name}, hadir yuk di {event}: {link}',
+  });
+  const decoded = decodeURIComponent(waCustom.split('text=')[1]);
+  assert.match(decoded, /^Halo Mrs\. Claire Lin, hadir yuk di Timothy's First Birthday: https:\/\/starshots\.id\/i\/timothy-1st\?/);
+
+  const gcal = buildInvitationGoogleCalendarUrl({
+    title: "Timothy's First Birthday",
+    eventDate: '2026-10-24',
+    eventTime: '12:00 PM WIB',
+    venueName: 'JW Marriott Medan',
+    venueAddress: 'Jl. Putri Hijau',
+    slug: 'timothy-1st',
+  });
+  assert.match(gcal, /^https:\/\/calendar\.google\.com\/calendar\/render\?/);
+  assert.match(gcal, /action=TEMPLATE/);
+  assert.match(gcal, /dates=20261024%2F20261025/);
+  assert.match(gcal, /JW\+Marriott\+Medan/);
+  assert.equal(buildInvitationGoogleCalendarUrl({ eventDate: 'invalid' }), '');
 });

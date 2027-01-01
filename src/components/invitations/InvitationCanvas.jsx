@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildInvitationCalendarIcs,
+  buildInvitationGoogleCalendarUrl,
   formatGuestBaseName,
   formatInvitationDisplayName,
   normalizeHonorific,
@@ -28,6 +29,30 @@ function formatDisplayDate(isoDate = '') {
     year: 'numeric',
     timeZone: 'UTC',
   }).format(dt);
+}
+
+function formatWishDate(iso = '') {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '';
+  const diffMin = Math.floor((Date.now() - ms) / 60_000);
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(ms));
+}
+
+function deriveMonogram(title = '') {
+  const clean = String(title || '').replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  if (!clean) return 'S';
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2 && words[0].toLowerCase() === 'the') {
+    return words[1][0].toUpperCase();
+  }
+  return words[0][0].toUpperCase();
 }
 
 function computeCountdown(isoDate = '') {
@@ -82,6 +107,16 @@ function OrientalCornerSvg({ className = '' }) {
   );
 }
 
+function ChampagneCornerSvg({ className = '' }) {
+  return (
+    <svg className={className} viewBox="0 0 72 72" fill="none" aria-hidden="true">
+      <path d="M8 38V14C8 10.686 10.686 8 14 8H38" stroke="currentColor" strokeWidth="0.9" opacity="0.6" />
+      <path d="M14 28V16C14 14.895 14.895 14 16 14H28" stroke="currentColor" strokeWidth="0.7" opacity="0.42" />
+      <circle cx="8" cy="8" r="1.8" fill="currentColor" opacity="0.55" />
+    </svg>
+  );
+}
+
 export function InvitationCanvas({
   invitation,
   wishes = [],
@@ -98,6 +133,7 @@ export function InvitationCanvas({
   const themeId = inv.themeId || inv.theme_id || 'korean-pastel';
   const mode = inv.mode === 'poster' ? 'poster' : 'editorial';
   const eventType = inv.eventType || inv.event_type || 'birthday';
+  const monogram = useMemo(() => deriveMonogram(inv.title), [inv.title]);
 
   const resolvedGuestName = useMemo(() => {
     if (guestPass?.guestName) {
@@ -118,15 +154,18 @@ export function InvitationCanvas({
     return Math.max(1, Math.min(10, Number(content.defaultMaxPax || 4)));
   }, [guestPass, guestPax, content.defaultMaxPax]);
 
-  const [envelopeOpen, setEnvelopeOpen] = useState(Boolean(skipEnvelope));
+  const [envelopePhase, setEnvelopePhase] = useState(skipEnvelope ? 'open' : 'closed'); // 'closed' | 'opening' | 'open'
+  const openTimerRef = useRef(null);
   const [countdown, setCountdown] = useState(() => computeCountdown(inv.eventDate || inv.event_date));
   const [copiedBank, setCopiedBank] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState('');
+  const [showAllWishes, setShowAllWishes] = useState(false);
 
-  // RSVP state
+  // RSVP state — honorific defaults to '' (None) so guests are never accidentally saved as Mr.
   const initialHonorific = useMemo(() => {
     if (guestPass?.honorific) return normalizeHonorific(guestPass.honorific);
     const m = String(resolvedGuestName || '').match(/^(Mr\.|Ms\.|Mrs\.)\s+/);
-    return m ? m[1] : 'Mr.';
+    return m ? m[1] : '';
   }, [guestPass, resolvedGuestName]);
 
   const initialCleanName = useMemo(() => {
@@ -141,14 +180,20 @@ export function InvitationCanvas({
   const [kidsCount, setKidsCount] = useState(0);
   const [relationGroup, setRelationGroup] = useState('');
   const [wishText, setWishText] = useState('');
+  const [dietaryNote, setDietaryNote] = useState('');
   const [honeypot, setHoneypot] = useState('');
   const [rsvpBusy, setRsvpBusy] = useState(false);
   const [rsvpError, setRsvpError] = useState('');
   const [rsvpSubmitted, setRsvpSubmitted] = useState(null);
 
   useEffect(() => {
-    setEnvelopeOpen(Boolean(skipEnvelope));
+    if (openTimerRef.current) clearTimeout(openTimerRef.current);
+    setEnvelopePhase(skipEnvelope ? 'open' : 'closed');
   }, [skipEnvelope]);
+
+  useEffect(() => () => {
+    if (openTimerRef.current) clearTimeout(openTimerRef.current);
+  }, []);
 
   useEffect(() => {
     setCountdown(computeCountdown(inv.eventDate || inv.event_date));
@@ -157,6 +202,29 @@ export function InvitationCanvas({
     }, 60_000);
     return () => clearInterval(timer);
   }, [inv.eventDate, inv.event_date]);
+
+  useEffect(() => {
+    if (!lightboxUrl) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setLightboxUrl('');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxUrl]);
+
+  const handleOpenEnvelope = () => {
+    if (envelopePhase !== 'closed') return;
+    const reducedMotion = typeof window !== 'undefined'
+      && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (reducedMotion) {
+      setEnvelopePhase('open');
+      return;
+    }
+    setEnvelopePhase('opening');
+    openTimerRef.current = setTimeout(() => {
+      setEnvelopePhase('open');
+    }, 420);
+  };
 
   const liveDisplayNamePreview = useMemo(() => (
     formatInvitationDisplayName({
@@ -173,6 +241,18 @@ export function InvitationCanvas({
   const galleryMedia = useMemo(() => mediaList.filter((m) => m?.url && m.url !== coverUrl), [mediaList, coverUrl]);
   const formattedDate = formatDisplayDate(inv.eventDate || inv.event_date);
   const eyebrow = inv.subtitle || EVENT_TYPE_EYEBROWS[eventType] || EVENT_TYPE_EYEBROWS.celebration;
+
+  const googleCalendarUrl = useMemo(() => buildInvitationGoogleCalendarUrl({
+    title: inv.title,
+    eventDate: inv.eventDate || inv.event_date,
+    eventTime: inv.eventTime || inv.event_time,
+    venueName: inv.venueName || inv.venue_name,
+    venueAddress: inv.venueAddress || inv.venue_address,
+    mapsUrl: inv.mapsUrl || inv.maps_url,
+    slug: inv.slug,
+  }), [inv.title, inv.eventDate, inv.event_date, inv.eventTime, inv.event_time, inv.venueName, inv.venue_name, inv.venueAddress, inv.venue_address, inv.mapsUrl, inv.maps_url, inv.slug]);
+
+  const visibleWishes = showAllWishes ? wishes : wishes.slice(0, 6);
 
   const handleRsvpSubmit = async (e) => {
     e.preventDefault();
@@ -192,11 +272,19 @@ export function InvitationCanvas({
         adultsCount: attendance === 'no' ? 0 : adultsCount,
         kidsCount: attendance === 'no' || !content.splitAdultsKids ? 0 : kidsCount,
         wishMessage: wishText,
+        dietaryNote: dietaryNote.trim(),
         website: honeypot,
       });
       if (res?.ok) {
-        setRsvpSubmitted(res.rsvp || { displayName: liveDisplayNamePreview, attendance });
+        setRsvpSubmitted(res.rsvp || {
+          displayName: liveDisplayNamePreview,
+          attendance,
+          adultsCount: attendance === 'no' ? 0 : adultsCount,
+          kidsCount: attendance === 'no' || !content.splitAdultsKids ? 0 : kidsCount,
+          totalPax: attendance === 'no' ? 0 : adultsCount + (content.splitAdultsKids ? kidsCount : 0),
+        });
         setWishText('');
+        setDietaryNote('');
       } else {
         setRsvpError(res?.error || 'Could not submit RSVP. Please try again.');
       }
@@ -226,7 +314,7 @@ export function InvitationCanvas({
         </>
       );
     }
-    if (themeId === 'modern-oriental' || themeId === 'classic-champagne') {
+    if (themeId === 'modern-oriental') {
       return (
         <>
           <OrientalCornerSvg className="inv-orn-geo inv-orn-geo--tl" />
@@ -236,7 +324,64 @@ export function InvitationCanvas({
         </>
       );
     }
+    if (themeId === 'classic-champagne') {
+      return (
+        <>
+          <ChampagneCornerSvg className="inv-orn-champ inv-orn-champ--tl" />
+          <ChampagneCornerSvg className="inv-orn-champ inv-orn-champ--tr" />
+          <ChampagneCornerSvg className="inv-orn-champ inv-orn-champ--bl" />
+          <ChampagneCornerSvg className="inv-orn-champ inv-orn-champ--br" />
+        </>
+      );
+    }
     return null;
+  };
+
+  const renderHeroMedia = (isEnvelope = false) => {
+    if (mode === 'poster' && mediaList.length === 0 && previewWatermark) {
+      return (
+        <div className="inv-poster-empty">
+          <strong>Poster Mode Ready</strong>
+          <span>Upload your poster design (JPG, PNG, or WebP) in Step 3 to preview it here.</span>
+        </div>
+      );
+    }
+    if (mode === 'poster' && mediaList.length > 0) {
+      if (isEnvelope) {
+        return (
+          <div className="inv-hero-frame">
+            <img src={coverUrl} alt={inv.title || 'Poster cover'} />
+          </div>
+        );
+      }
+      return (
+        <div className="inv-poster-stack">
+          {mediaList.map((m, idx) => (
+            <img
+              key={m.url || idx}
+              src={m.url}
+              alt={`${inv.title || 'Invitation'} page ${idx + 1}`}
+              className="inv-poster-img"
+              onClick={() => !previewWatermark && setLightboxUrl(m.url)}
+              style={{ cursor: previewWatermark ? 'default' : 'zoom-in' }}
+            />
+          ))}
+        </div>
+      );
+    }
+    if (!coverUrl) return null;
+    if (themeId === 'pure-editorial' && !isEnvelope) {
+      return (
+        <div className="inv-hero-bleed">
+          <img src={coverUrl} alt={inv.title || 'Event hero'} />
+        </div>
+      );
+    }
+    return (
+      <div className={`inv-hero-frame${themeId === 'korean-pastel' ? ' is-arch' : ''}${themeId === 'botanical-watercolor' ? ' is-matted' : ''}`}>
+        <img src={coverUrl} alt={inv.title || 'Event hero'} />
+      </div>
+    );
   };
 
   return (
@@ -245,28 +390,27 @@ export function InvitationCanvas({
       onContextMenu={previewWatermark ? (e) => e.preventDefault() : undefined}
       onDragStart={previewWatermark ? (e) => e.preventDefault() : undefined}
     >
-      {previewWatermark && (
+      {previewWatermark ? (
         <div className="inv-preview-strip" aria-hidden="true">
           <span>Live Preview</span>
           <span>Activate to publish &amp; share</span>
         </div>
-      )}
+      ) : null}
 
-      {!envelopeOpen ? (
-        <section className="inv-envelope">
+      {envelopePhase !== 'open' ? (
+        <section className={`inv-envelope${envelopePhase === 'opening' ? ' is-opening' : ''}`}>
           <div className="inv-envelope-card">
             {renderCornerOrnaments()}
             <div className="inv-envelope-inner">
+              <div className={`inv-seal${themeId === 'modern-oriental' ? ' is-stamp' : ''}`} aria-hidden="true">
+                {monogram}
+              </div>
               <span className="inv-eyebrow">{eyebrow}</span>
               <h1 className="inv-title">{inv.title || 'Untitled Celebration'}</h1>
-              {coverUrl ? (
-                <div className={`inv-hero-frame${themeId === 'korean-pastel' ? ' is-arch' : ''}`}>
-                  <img src={coverUrl} alt={inv.title || 'Event cover'} />
-                </div>
-              ) : null}
+              {renderHeroMedia(true)}
               {resolvedGuestName ? (
                 <div className="inv-dear-box">
-                  <span className="inv-dear-label">Dear</span>
+                  <span className="inv-dear-label">Specially Prepared For</span>
                   <strong className="inv-dear-name">{resolvedGuestName}</strong>
                   {guestPass?.tableLabel ? (
                     <span className="inv-dear-meta">Table {guestPass.tableLabel}</span>
@@ -281,7 +425,7 @@ export function InvitationCanvas({
               <button
                 type="button"
                 className="inv-btn inv-btn--primary inv-open-btn"
-                onClick={() => setEnvelopeOpen(true)}
+                onClick={handleOpenEnvelope}
               >
                 Open Invitation
               </button>
@@ -289,35 +433,40 @@ export function InvitationCanvas({
           </div>
         </section>
       ) : (
-        <article className="inv-page">
-          {/* 1. Hero / Poster Card */}
-          <section className="inv-card inv-hero-card">
-            {renderCornerOrnaments()}
+        <article className="inv-folio">
+          {renderCornerOrnaments()}
+
+          {/* Post-Event StarShots Gallery Bridge */}
+          {inv.galleryUrl && content.galleryBridge?.enabled !== false ? (
+            <div className="inv-gallery-bridge">
+              <div>
+                <span className="inv-eyebrow">Event Gallery Ready</span>
+                <p>Relive every moment captured by StarShots.</p>
+              </div>
+              <a href={inv.galleryUrl} className="inv-btn inv-btn--primary inv-btn--sm">
+                {content.galleryBridge?.label || 'View Event Gallery'}
+              </a>
+            </div>
+          ) : null}
+
+          {/* 1. Hero / Poster Section */}
+          <section className={`inv-folio-section inv-hero-section${themeId === 'pure-editorial' && mode === 'editorial' && coverUrl ? ' has-bleed' : ''}`}>
+            {themeId === 'pure-editorial' && mode === 'editorial' && coverUrl ? renderHeroMedia(false) : null}
+
             <div className="inv-hero-content">
               {resolvedGuestName ? (
                 <p className="inv-top-greeting">Dear <strong>{resolvedGuestName}</strong></p>
               ) : null}
 
-              {mode === 'poster' && mediaList.length > 0 ? (
-                <div className="inv-poster-stack">
-                  {mediaList.map((m, idx) => (
-                    <img
-                      key={m.url || idx}
-                      src={m.url}
-                      alt={`${inv.title || 'Invitation'} page ${idx + 1}`}
-                      className="inv-poster-img"
-                    />
-                  ))}
-                </div>
+              {mode === 'poster' ? (
+                <>
+                  {renderHeroMedia(false)}
+                </>
               ) : (
                 <>
                   <span className="inv-eyebrow">{eyebrow}</span>
                   <h1 className="inv-title">{inv.title || 'Untitled Celebration'}</h1>
-                  {coverUrl ? (
-                    <div className={`inv-hero-frame${themeId === 'korean-pastel' ? ' is-arch' : ''}`}>
-                      <img src={coverUrl} alt={inv.title || 'Event hero'} />
-                    </div>
-                  ) : null}
+                  {themeId !== 'pure-editorial' ? renderHeroMedia(false) : null}
                   {content.customGreeting ? (
                     <p className="inv-greeting-copy">{content.customGreeting}</p>
                   ) : null}
@@ -356,6 +505,11 @@ export function InvitationCanvas({
                     Google Maps
                   </a>
                 ) : null}
+                {googleCalendarUrl ? (
+                  <a href={googleCalendarUrl} target="_blank" rel="noopener noreferrer" className="inv-btn inv-btn--outline">
+                    Google Calendar
+                  </a>
+                ) : null}
                 {inv.eventDate ? (
                   <button
                     type="button"
@@ -373,7 +527,7 @@ export function InvitationCanvas({
                       inv.slug,
                     )}
                   >
-                    Save Date
+                    Apple / .ics
                   </button>
                 ) : null}
               </div>
@@ -382,27 +536,39 @@ export function InvitationCanvas({
 
           {/* 2. Optional Multi-Session Schedule */}
           {content.sessions.length > 0 ? (
-            <section className="inv-card inv-section-card">
+            <section className="inv-folio-section">
+              <span className="inv-section-eyebrow">Order of Events</span>
               <h2 className="inv-section-title">Schedule</h2>
               <div className="inv-sessions">
                 {content.sessions.map((s, idx) => (
                   <div key={idx} className="inv-session-row">
-                    <strong>{s.title}</strong>
-                    {s.time ? <span>{s.time}</span> : null}
-                    {s.venue ? <small>{s.venue}</small> : null}
+                    {s.time ? <span className="inv-session-time">{s.time}</span> : null}
+                    <div className="inv-session-info">
+                      <strong>{s.title}</strong>
+                      {s.venue ? <small>{s.venue}</small> : null}
+                    </div>
                   </div>
                 ))}
               </div>
             </section>
           ) : null}
 
-          {/* 3. Optional Additional Editorial Gallery Photos */}
+          {/* 3. Optional Additional Editorial Gallery Photos (Adaptive Grid + Lightbox) */}
           {mode === 'editorial' && galleryMedia.length > 0 ? (
-            <section className="inv-card inv-section-card">
+            <section className="inv-folio-section">
+              <span className="inv-section-eyebrow">Gallery</span>
               <h2 className="inv-section-title">Moments</h2>
-              <div className="inv-photo-grid">
+              <div className={`inv-photo-grid is-count-${Math.min(3, galleryMedia.length)}`}>
                 {galleryMedia.map((m, idx) => (
-                  <img key={m.url || idx} src={m.url} alt="" loading="lazy" className="inv-photo-item" />
+                  <img
+                    key={m.url || idx}
+                    src={m.url}
+                    alt=""
+                    loading="lazy"
+                    className="inv-photo-item"
+                    onClick={() => !previewWatermark && setLightboxUrl(m.url)}
+                    style={{ cursor: previewWatermark ? 'default' : 'zoom-in' }}
+                  />
                 ))}
               </div>
             </section>
@@ -410,7 +576,8 @@ export function InvitationCanvas({
 
           {/* 4. Optional Dress Code */}
           {content.dressCode.enabled && (content.dressCode.label || content.dressCode.colors.length > 0) ? (
-            <section className="inv-card inv-section-card">
+            <section className="inv-folio-section">
+              <span className="inv-section-eyebrow">Attire</span>
               <h2 className="inv-section-title">Dress Code</h2>
               {content.dressCode.label ? <p className="inv-body-copy">{content.dressCode.label}</p> : null}
               {content.dressCode.colors.length > 0 ? (
@@ -425,17 +592,41 @@ export function InvitationCanvas({
 
           {/* 5. Smart RSVP & Wishes Form */}
           {content.rsvpEnabled ? (
-            <section id="inv-rsvp" className="inv-card inv-section-card">
+            <section id="inv-rsvp" className="inv-folio-section">
+              <span className="inv-section-eyebrow">Kindly Respond</span>
               <h2 className="inv-section-title">RSVP{content.wishesEnabled ? ' & Wishes' : ''}</h2>
 
               {rsvpSubmitted ? (
-                <div className="inv-rsvp-done">
-                  <strong>Thank you, {rsvpSubmitted.displayName}</strong>
+                <div className="inv-rsvp-pass">
+                  <span className="inv-pass-badge">
+                    {rsvpSubmitted.attendance === 'no' ? 'Response Recorded' : 'Attendance Confirmed'}
+                  </span>
+                  <strong>{rsvpSubmitted.displayName}</strong>
                   <p>
                     {rsvpSubmitted.attendance === 'no'
-                      ? 'We appreciate you letting us know and will miss you there.'
-                      : 'Your attendance has been confirmed. We look forward to celebrating together.'}
+                      ? 'Thank you for letting us know. We will miss having you there.'
+                      : `Reserved for ${rsvpSubmitted.totalPax || 1} ${(rsvpSubmitted.totalPax || 1) === 1 ? 'guest' : 'guests'}${content.splitAdultsKids && rsvpSubmitted.kidsCount > 0 ? ` (${rsvpSubmitted.adultsCount} Adults, ${rsvpSubmitted.kidsCount} Kids)` : ''}. We look forward to celebrating together.`}
                   </p>
+                  {rsvpSubmitted.attendance !== 'no' && (formattedDate || inv.venueName) ? (
+                    <div className="inv-pass-meta">
+                      {formattedDate ? <span>{formattedDate}</span> : null}
+                      {inv.venueName ? <span>{inv.venueName}</span> : null}
+                    </div>
+                  ) : null}
+                  {rsvpSubmitted.attendance !== 'no' && (googleCalendarUrl || inv.mapsUrl) ? (
+                    <div className="inv-action-row">
+                      {googleCalendarUrl ? (
+                        <a href={googleCalendarUrl} target="_blank" rel="noopener noreferrer" className="inv-btn inv-btn--outline inv-btn--sm">
+                          Add to Calendar
+                        </a>
+                      ) : null}
+                      {inv.mapsUrl ? (
+                        <a href={inv.mapsUrl} target="_blank" rel="noopener noreferrer" className="inv-btn inv-btn--outline inv-btn--sm">
+                          Open Maps
+                        </a>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <form className="inv-rsvp-form" onSubmit={handleRsvpSubmit}>
@@ -452,15 +643,20 @@ export function InvitationCanvas({
 
                   <div className="inv-field-row">
                     <div className="inv-honorific-group" role="group" aria-label="Honorific">
-                      {['Mr.', 'Ms.', 'Mrs.'].map((h) => (
+                      {[
+                        { val: '', label: 'None' },
+                        { val: 'Mr.', label: 'Mr.' },
+                        { val: 'Ms.', label: 'Ms.' },
+                        { val: 'Mrs.', label: 'Mrs.' },
+                      ].map((h) => (
                         <button
-                          key={h}
+                          key={h.label}
                           type="button"
                           disabled={Boolean(guestPass?.honorific)}
-                          className={`inv-seg-btn${honorific === h ? ' is-active' : ''}`}
-                          onClick={() => setHonorific(h)}
+                          className={`inv-seg-btn${honorific === h.val ? ' is-active' : ''}`}
+                          onClick={() => setHonorific(h.val)}
                         >
-                          {h}
+                          {h.label}
                         </button>
                       ))}
                     </div>
@@ -556,6 +752,17 @@ export function InvitationCanvas({
                     </div>
                   ) : null}
 
+                  {attendance === 'yes' ? (
+                    <input
+                      type="text"
+                      className="inv-input"
+                      placeholder="Dietary or special note (optional)"
+                      value={dietaryNote}
+                      onChange={(e) => setDietaryNote(e.target.value)}
+                      maxLength={120}
+                    />
+                  ) : null}
+
                   {content.wishesEnabled ? (
                     <textarea
                       className="inv-textarea"
@@ -583,29 +790,45 @@ export function InvitationCanvas({
             </section>
           ) : null}
 
-          {/* 6. Wishes Wall */}
+          {/* 6. Wishes Wall with Pagination & Timestamps */}
           {content.wishesEnabled && wishes.length > 0 ? (
-            <section className="inv-card inv-section-card">
-              <h2 className="inv-section-title">Warm Wishes</h2>
+            <section className="inv-folio-section">
+              <span className="inv-section-eyebrow">Guestbook</span>
+              <h2 className="inv-section-title">Warm Wishes · {wishes.length}</h2>
               <div className="inv-wishes-list">
-                {wishes.map((w) => (
-                  <div key={w.id} className="inv-wish-item">
-                    <div className="inv-wish-head">
-                      <strong>{w.displayName}</strong>
-                      <span className="inv-wish-badge">
-                        {w.attendance === 'yes' ? 'Attending' : (w.attendance === 'no' ? 'Sending Wishes' : 'Maybe')}
-                      </span>
+                {visibleWishes.map((w) => {
+                  const when = formatWishDate(w.createdAt);
+                  return (
+                    <div key={w.id} className="inv-wish-item">
+                      <div className="inv-wish-head">
+                        <strong>{w.displayName}</strong>
+                        <span className="inv-wish-badge">
+                          {w.attendance === 'yes' ? 'Attending' : (w.attendance === 'no' ? 'Sending Wishes' : 'Maybe')}
+                          {when ? ` · ${when}` : ''}
+                        </span>
+                      </div>
+                      <p>{w.message}</p>
                     </div>
-                    <p>{w.message}</p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
+              {wishes.length > 6 ? (
+                <button
+                  type="button"
+                  className="inv-btn inv-btn--outline inv-btn--sm"
+                  style={{ alignSelf: 'center' }}
+                  onClick={() => setShowAllWishes((v) => !v)}
+                >
+                  {showAllWishes ? 'Show fewer wishes' : `Show all ${wishes.length} wishes`}
+                </button>
+              ) : null}
             </section>
           ) : null}
 
           {/* 7. Optional Gift / Angpao Card */}
           {content.giftInfo.enabled && content.giftInfo.account ? (
-            <section className="inv-card inv-section-card">
+            <section className="inv-folio-section">
+              <span className="inv-section-eyebrow">With Gratitude</span>
               <h2 className="inv-section-title">Gift &amp; Blessing</h2>
               <p className="inv-body-copy">Your presence is the greatest gift. For those who wish to send a blessing:</p>
               <div className="inv-gift-box">
@@ -616,7 +839,7 @@ export function InvitationCanvas({
                 </div>
                 <button
                   type="button"
-                  className="inv-btn inv-btn--outline"
+                  className="inv-btn inv-btn--outline inv-btn--sm"
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(content.giftInfo.account);
@@ -640,6 +863,25 @@ export function InvitationCanvas({
           </footer>
         </article>
       )}
+
+      {/* Lightbox Modal for Moments & Live Posters */}
+      {lightboxUrl ? (
+        <div
+          className="inv-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Photo preview"
+          onClick={() => setLightboxUrl('')}
+        >
+          <button
+            type="button"
+            className="inv-lightbox-close"
+            onClick={() => setLightboxUrl('')}
+            aria-label="Close preview"
+          >×</button>
+          <img src={lightboxUrl} alt="" onClick={(e) => e.stopPropagation()} />
+        </div>
+      ) : null}
     </div>
   );
 }

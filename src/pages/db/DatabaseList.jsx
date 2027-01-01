@@ -248,7 +248,10 @@ export function DatabaseList({
           const clientEventCount = Number(clientToneInfo?.eventCount || 0);
           let meta = '';
           if (isInvitation) {
-            meta = [`/i/${row.slug}`, row.host_name, row.status].filter(Boolean).join(' · ');
+            const rsvpCount = Number(row.rsvp_count || 0);
+            const totalPax = Number(row.total_pax || 0);
+            const rsvpSummary = rsvpCount > 0 ? `${rsvpCount} RSVPs · ${totalPax} pax` : '';
+            meta = [`/i/${row.slug}`, row.host_name, row.status, rsvpSummary].filter(Boolean).join(' · ');
           } else if (isClient) {
             const contact = row.contact || row.client_contact || '';
             const formattedContact = isHumanReadableContact(contact) ? formatClientContact(contact) : '';

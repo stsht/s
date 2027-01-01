@@ -42,6 +42,86 @@
   gap: 9px;
 }
 
+.inv-admin-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.inv-admin-edit-form {
+  gap: 10px;
+}
+
+.inv-admin-edit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.inv-admin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inv-admin-field span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #6e6e73;
+}
+
+.inv-admin-field input,
+.inv-admin-field select,
+.inv-admin-bridge-row select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(29, 29, 31, 0.14);
+  background: #ffffff;
+  color: #1d1d1f;
+  font: 500 13px/1.3 inherit;
+  outline: none;
+}
+
+.inv-admin-bridge-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inv-admin-bridge-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.inv-admin-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.inv-admin-err {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(220, 38, 38, 0.08);
+  color: #b91c1c;
+  font-size: 12.5px;
+}
+
+.inv-admin-warn-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(217, 119, 6, 0.09);
+  border: 1px solid rgba(217, 119, 6, 0.22);
+  font-size: 12px;
+  color: #92400e;
+}
+
 .inv-admin-row {
   display: flex;
   justify-content: space-between;

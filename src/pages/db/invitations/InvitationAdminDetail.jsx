@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { buildInquiryContactLink } from '../inquiries/inquiryHelpers.js';
+import { INVITATION_EVENT_TYPES, INVITATION_THEMES, normalizeInvitationContent } from '../../../utils/invitationHelpers.js';
 import './InvitationsAdmin.css';
 
 const STATUS_LABELS = {
@@ -17,17 +18,53 @@ const TIER_LABELS = {
   pro_paid: 'Pro Event Suite',
 };
 
+const THEME_LABELS = {
+  'korean-pastel': 'Korean Pastel',
+  'pure-editorial': 'Pure Editorial',
+  'botanical-watercolor': 'Botanical Watercolor',
+  'modern-oriental': 'Modern Oriental',
+  'classic-champagne': 'Classic Champagne',
+};
+
 export function InvitationAdminDetail({
   invitation,
+  deliveries = [],
   busy = false,
   onClose,
   onUpdateStatus,
   onDelete,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRegen, setConfirmRegen] = useState(false);
   const [freshHostUrl, setFreshHostUrl] = useState('');
   const [copiedLive, setCopiedLive] = useState(false);
   const [copiedHost, setCopiedHost] = useState(false);
+
+  // Inline Edit Mode
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [form, setForm] = useState({
+    title: invitation?.title || '',
+    subtitle: invitation?.subtitle || '',
+    eventDate: invitation?.event_date || '',
+    eventTime: invitation?.event_time || '',
+    venueName: invitation?.venue_name || '',
+    venueAddress: invitation?.venue_address || '',
+    mapsUrl: invitation?.maps_url || '',
+    themeId: invitation?.theme_id || 'korean-pastel',
+    eventType: invitation?.event_type || 'birthday',
+  });
+
+  // Gallery Bridge Selection
+  const [selectedDeliveryId, setSelectedDeliveryId] = useState(invitation?.delivery_id || '');
+  const [bridgeSaved, setBridgeSaved] = useState(false);
+
+  const sortedDeliveries = useMemo(() => (
+    [...(Array.isArray(deliveries) ? deliveries : [])]
+      .filter((d) => d?.id && d?.short_code)
+      .sort((a, b) => String(b.event_date || b.created_at || '').localeCompare(String(a.event_date || a.created_at || '')))
+      .slice(0, 80)
+  ), [deliveries]);
 
   if (!invitation?.id) return null;
 
@@ -52,12 +89,74 @@ export function InvitationAdminDetail({
     ? `${contact.url.split('?')[0]}?text=${encodeURIComponent(waLiveMessage)}`
     : '';
 
+  function openEditor() {
+    setEditError('');
+    setForm({
+      title: invitation.title || '',
+      subtitle: invitation.subtitle || '',
+      eventDate: invitation.event_date || '',
+      eventTime: invitation.event_time || '',
+      venueName: invitation.venue_name || '',
+      venueAddress: invitation.venue_address || '',
+      mapsUrl: invitation.maps_url || '',
+      themeId: invitation.theme_id || 'korean-pastel',
+      eventType: invitation.event_type || 'birthday',
+    });
+    setEditing(true);
+  }
+
+  async function handleSaveEdit(e) {
+    e.preventDefault();
+    setEditError('');
+    if (form.title.trim().length < 2) {
+      setEditError('Event title must be at least 2 characters.');
+      return;
+    }
+    const res = await onUpdateStatus?.(invitation.id, {
+      title: form.title.trim(),
+      subtitle: form.subtitle.trim(),
+      eventDate: form.eventDate.trim(),
+      eventTime: form.eventTime.trim(),
+      venueName: form.venueName.trim(),
+      venueAddress: form.venueAddress.trim(),
+      mapsUrl: form.mapsUrl.trim(),
+      themeId: form.themeId,
+      eventType: form.eventType,
+    });
+    if (res?.ok) {
+      setEditing(false);
+    } else {
+      setEditError(res?.error || 'Could not save changes.');
+    }
+  }
+
+  async function handleSaveGalleryBridge() {
+    const nextContent = normalizeInvitationContent(invitation.content_json);
+    nextContent.galleryBridge = {
+      ...nextContent.galleryBridge,
+      enabled: Boolean(selectedDeliveryId),
+      label: nextContent.galleryBridge?.label || 'View Event Gallery',
+    };
+    const res = await onUpdateStatus?.(invitation.id, {
+      deliveryId: selectedDeliveryId || null,
+      content: nextContent,
+    });
+    if (res?.ok) {
+      setBridgeSaved(true);
+      setTimeout(() => setBridgeSaved(false), 2000);
+    }
+  }
+
   async function handleRegenerateHostKey() {
+    setConfirmRegen(false);
     const res = await onUpdateStatus?.(invitation.id, { regenerateHostKey: true });
     if (res?.hostKey) {
       setFreshHostUrl(`${origin}/i/${invitation.slug}/host?k=${res.hostKey}`);
     }
   }
+
+  const rsvpCount = Number(invitation.rsvp_count || 0);
+  const totalPax = Number(invitation.total_pax || 0);
 
   return (
     <div className="inv-admin-detail">
@@ -83,7 +182,7 @@ export function InvitationAdminDetail({
 
       <div className="inv-admin-badges">
         <span className={`inv-admin-badge is-${status}`}>{STATUS_LABELS[status] || status}</span>
-        <span className="inv-admin-badge is-neutral">{invitation.mode === 'poster' ? 'Poster Mode' : invitation.theme_id}</span>
+        <span className="inv-admin-badge is-neutral">{invitation.mode === 'poster' ? 'Poster Mode' : (THEME_LABELS[invitation.theme_id] || invitation.theme_id)}</span>
         <span className="inv-admin-badge is-neutral">{TIER_LABELS[invitation.tier] || invitation.tier}</span>
       </div>
 
@@ -131,6 +230,15 @@ export function InvitationAdminDetail({
           {copiedLive ? 'Copied Link' : 'Copy Link'}
         </button>
 
+        <button
+          type="button"
+          className="ghost-button"
+          disabled={busy}
+          onClick={() => (editing ? setEditing(false) : openEditor())}
+        >
+          {editing ? 'Cancel Edit' : 'Edit Details'}
+        </button>
+
         {waSendUrl ? (
           <a
             className="ghost-button"
@@ -152,10 +260,116 @@ export function InvitationAdminDetail({
         ) : null}
       </div>
 
+      {editing ? (
+        <form className="inv-admin-card inv-admin-edit-form" onSubmit={handleSaveEdit}>
+          <strong className="inv-admin-card-title">Edit Invitation Details</strong>
+          <label className="inv-admin-field">
+            <span>Event Title</span>
+            <input
+              type="text"
+              value={form.title}
+              onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+              maxLength={120}
+              required
+            />
+          </label>
+          <label className="inv-admin-field">
+            <span>Subtitle</span>
+            <input
+              type="text"
+              value={form.subtitle}
+              onChange={(e) => setForm((f) => ({ ...f, subtitle: e.target.value }))}
+              maxLength={160}
+            />
+          </label>
+          <div className="inv-admin-edit-grid">
+            <label className="inv-admin-field">
+              <span>Date</span>
+              <input
+                type="date"
+                value={form.eventDate}
+                onChange={(e) => setForm((f) => ({ ...f, eventDate: e.target.value }))}
+              />
+            </label>
+            <label className="inv-admin-field">
+              <span>Time</span>
+              <input
+                type="text"
+                value={form.eventTime}
+                onChange={(e) => setForm((f) => ({ ...f, eventTime: e.target.value }))}
+                maxLength={60}
+              />
+            </label>
+          </div>
+          <label className="inv-admin-field">
+            <span>Venue Name</span>
+            <input
+              type="text"
+              value={form.venueName}
+              onChange={(e) => setForm((f) => ({ ...f, venueName: e.target.value }))}
+              maxLength={140}
+            />
+          </label>
+          <label className="inv-admin-field">
+            <span>Venue Address</span>
+            <input
+              type="text"
+              value={form.venueAddress}
+              onChange={(e) => setForm((f) => ({ ...f, venueAddress: e.target.value }))}
+              maxLength={260}
+            />
+          </label>
+          <label className="inv-admin-field">
+            <span>Google Maps URL</span>
+            <input
+              type="url"
+              value={form.mapsUrl}
+              onChange={(e) => setForm((f) => ({ ...f, mapsUrl: e.target.value }))}
+              maxLength={500}
+            />
+          </label>
+          <div className="inv-admin-edit-grid">
+            <label className="inv-admin-field">
+              <span>Theme</span>
+              <select
+                value={form.themeId}
+                onChange={(e) => setForm((f) => ({ ...f, themeId: e.target.value }))}
+              >
+                {INVITATION_THEMES.map((th) => (
+                  <option key={th} value={th}>{THEME_LABELS[th] || th}</option>
+                ))}
+              </select>
+            </label>
+            <label className="inv-admin-field">
+              <span>Occasion</span>
+              <select
+                value={form.eventType}
+                onChange={(e) => setForm((f) => ({ ...f, eventType: e.target.value }))}
+              >
+                {INVITATION_EVENT_TYPES.map((et) => (
+                  <option key={et} value={et}>{et}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {editError ? <div className="inv-admin-err">{editError}</div> : null}
+          <div className="inv-admin-edit-actions">
+            <button type="button" className="ghost-button compact" onClick={() => setEditing(false)}>Cancel</button>
+            <button type="submit" className="primary-button compact" disabled={busy}>
+              {busy ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
       <div className="inv-admin-card">
         <div className="inv-admin-row">
           <span>Slug</span>
           <strong>/i/{invitation.slug}</strong>
+        </div>
+        <div className="inv-admin-row">
+          <span>RSVPs</span>
+          <strong>{rsvpCount} responses · {totalPax} pax</strong>
         </div>
         <div className="inv-admin-row">
           <span>Host</span>
@@ -179,21 +393,79 @@ export function InvitationAdminDetail({
         </div>
       </div>
 
+      {/* Post-Event Delivery Gallery Bridge */}
       <div className="inv-admin-card">
         <div className="inv-admin-host-head">
           <div>
-            <strong>Host RSVP &amp; Bulk WA Portal</strong>
-            <span>Generate a fresh private portal link to share with the host.</span>
+            <strong>Post-Event Gallery Bridge</strong>
+            <span>Link a StarShots delivery so guests can jump to event photos directly from this invite.</span>
           </div>
+        </div>
+        <div className="inv-admin-bridge-row">
+          <select
+            value={selectedDeliveryId}
+            onChange={(e) => setSelectedDeliveryId(e.target.value)}
+            aria-label="Select StarShots delivery"
+          >
+            <option value="">No gallery linked</option>
+            {sortedDeliveries.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.client_name || d.title || d.short_code} ({d.event_date || d.short_code})
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className="ghost-button compact"
             disabled={busy}
-            onClick={handleRegenerateHostKey}
+            onClick={handleSaveGalleryBridge}
           >
-            Generate Portal Link
+            {bridgeSaved ? 'Saved' : 'Save Bridge'}
           </button>
         </div>
+      </div>
+
+      {/* Safe Host Key Regeneration with Explicit Warning */}
+      <div className="inv-admin-card">
+        <div className="inv-admin-host-head">
+          <div>
+            <strong>Host RSVP &amp; Bulk WA Portal</strong>
+            <span>Regenerating issues a new private key and replaces the host&apos;s previous link.</span>
+          </div>
+          {!confirmRegen ? (
+            <button
+              type="button"
+              className="ghost-button compact"
+              disabled={busy}
+              onClick={() => setConfirmRegen(true)}
+            >
+              Regenerate Link
+            </button>
+          ) : null}
+        </div>
+        {confirmRegen ? (
+          <div className="inv-admin-warn-box">
+            <span>Regenerating invalidates the host&apos;s previous portal link. Continue?</span>
+            <div className="inv-admin-danger-btns">
+              <button
+                type="button"
+                className="ghost-button compact"
+                disabled={busy}
+                onClick={() => setConfirmRegen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary-button compact"
+                disabled={busy}
+                onClick={handleRegenerateHostKey}
+              >
+                Yes, Regenerate
+              </button>
+            </div>
+          </div>
+        ) : null}
         {freshHostUrl ? (
           <div className="inv-admin-host-url">
             <code>{freshHostUrl}</code>
