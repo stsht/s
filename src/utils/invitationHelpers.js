@@ -351,6 +351,7 @@ export function buildGuestWhatsAppShareUrl({
   maxPax = 0,
   guestToken = '',
   eventTitle = 'our celebration',
+  messageTemplate = '',
   origin = 'https://starshots.id',
 } = {}) {
   const cleanSlug = normalizeInvitationSlug(slug);
@@ -371,8 +372,18 @@ export function buildGuestWhatsAppShareUrl({
 
   const query = params.toString();
   const inviteUrl = query ? `${base}?${query}` : base;
-  const greeting = display ? `Dear ${display},` : 'Hello,';
-  const text = `${greeting}\n\nYou are warmly invited to ${String(eventTitle || 'our celebration').trim()}.\n\nView your invitation & RSVP here:\n${inviteUrl}`;
+  const cleanEventTitle = String(eventTitle || 'our celebration').trim();
+  let text = '';
+  const rawTemplate = String(messageTemplate || '').trim();
+  if (rawTemplate) {
+    text = rawTemplate
+      .replace(/\{name\}/g, display || 'Guest')
+      .replace(/\{event\}/g, cleanEventTitle)
+      .replace(/\{link\}/g, inviteUrl);
+  } else {
+    const greeting = display ? `Dear ${display},` : 'Hello,';
+    text = `${greeting}\n\nYou are warmly invited to ${cleanEventTitle}.\n\nView your invitation & RSVP here:\n${inviteUrl}`;
+  }
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
@@ -424,6 +435,41 @@ export function buildInvitationCalendarIcs({
     'END:VEVENT',
     'END:VCALENDAR',
   ].join('\r\n');
+}
+
+export function buildInvitationGoogleCalendarUrl({
+  title = 'StarShots Event',
+  eventDate = '',
+  eventTime = '',
+  venueName = '',
+  venueAddress = '',
+  mapsUrl = '',
+  slug = 'event',
+} = {}) {
+  const dateMatch = String(eventDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!dateMatch) return '';
+  const y = Number(dateMatch[1]);
+  const m = Number(dateMatch[2]);
+  const d = Number(dateMatch[3]);
+  const dtStart = `${dateMatch[1]}${dateMatch[2]}${dateMatch[3]}`;
+  const nextDay = new Date(Date.UTC(y, m - 1, d + 1));
+  const dtEnd = `${nextDay.getUTCFullYear()}${String(nextDay.getUTCMonth() + 1).padStart(2, '0')}${String(nextDay.getUTCDate()).padStart(2, '0')}`;
+
+  const location = [venueName, venueAddress].map((s) => String(s || '').trim()).filter(Boolean).join(', ');
+  const descParts = [
+    eventTime ? `Time: ${String(eventTime).trim()}` : '',
+    mapsUrl ? `Map: ${mapsUrl}` : '',
+    slug ? `Invitation: https://starshots.id/i/${normalizeInvitationSlug(slug)}` : '',
+  ].filter(Boolean);
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: String(title || 'StarShots Event').trim(),
+    dates: `${dtStart}/${dtEnd}`,
+  });
+  if (location) params.set('location', location);
+  if (descParts.length) params.set('details', descParts.join('\n'));
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 function escapeTelegramHtml(raw = '') {

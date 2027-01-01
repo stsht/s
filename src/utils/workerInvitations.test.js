@@ -263,3 +263,107 @@ test('GET /i/<slug> injects dynamic OG meta tags + noindex for published invitat
     assert.equal(missingRes.headers.get('x-robots-tag'), 'noindex, nofollow');
   });
 });
+
+test('/invite and /invite/ 301 redirect to /invitations preserving query params', async () => {
+  const env = mockEnv();
+  for (const path of ['/invite', '/invite/', '/invites', '/invites/']) {
+    const res = await worker.fetch(new Request(`https://starshots.id${path}?utm=ig`), env, {});
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get('location'), 'https://starshots.id/invitations?utm=ig');
+  }
+});
+
+test('admin inline edits, delivery gallery bridge resolution, and RSVP count aggregation work cleanly', async () => {
+  const env = mockEnv();
+  const invRow = {
+    id: 'inv-edit-1',
+    slug: 'chloe-fullmonth',
+    status: 'published',
+    tier: 'launch_free',
+    mode: 'editorial',
+    event_type: 'fullmoon',
+    theme_id: 'korean-pastel',
+    host_name: 'Maya Tan',
+    title: "Chloe's Fullmoon",
+    subtitle: '',
+    event_date: '2026-11-12',
+    event_time: '12:00 PM',
+    venue_name: 'Grand Ballroom',
+    venue_address: '',
+    maps_url: '',
+    content_json: {},
+    delivery_id: null,
+  };
+  const rsvpRows = [
+    { invitation_id: 'inv-edit-1', attendance: 'yes', adults_count: 2, kids_count: 1, wish_message: '' },
+    { invitation_id: 'inv-edit-1', attendance: 'no', adults_count: 0, kids_count: 0, wish_message: '' },
+  ];
+
+  await withMockFetch(async (url, init = {}) => {
+    const u = new URL(String(url));
+    const method = String(init.method || 'GET').toUpperCase();
+    if (u.pathname === '/rest/v1/invitations') {
+      if (method === 'GET') return new Response(JSON.stringify([invRow]), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (method === 'PATCH') {
+        Object.assign(invRow, JSON.parse(String(init.body || '{}')));
+        return new Response(JSON.stringify([invRow]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+    }
+    if (u.pathname === '/rest/v1/invitation_rsvps') {
+      return new Response(JSON.stringify(rsvpRows), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.pathname === '/rest/v1/deliveries' && u.searchParams.get('id') === 'eq.del-123') {
+      return new Response(JSON.stringify([{ id: 'del-123', short_code: 'chloe12', title: "Chloe's Fullmoon" }]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async () => {
+    const adminCookie = await getAdminCookie(env);
+
+    // Inline edit title, theme, venue, and link deliveryId
+    const editRes = await worker.fetch(
+      new Request('https://starshots.id/api/admin-invitations-status', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://starshots.id', cookie: adminCookie },
+        body: JSON.stringify({
+          id: 'inv-edit-1',
+          title: "Chloe's Full Month",
+          themeId: 'classic-champagne',
+          deliveryId: 'del-123',
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(editRes.status, 200);
+    const editJson = await editRes.json();
+    assert.equal(editJson.invitation.title, "Chloe's Full Month");
+    assert.equal(editJson.invitation.theme_id, 'classic-champagne');
+    assert.equal(editJson.invitation.delivery_id, 'del-123');
+
+    // Public GET resolves galleryUrl from linked delivery
+    const pubRes = await worker.fetch(
+      new Request('https://starshots.id/api/public-invitation?slug=chloe-fullmonth'),
+      env,
+      {},
+    );
+    assert.equal(pubRes.status, 200);
+    const pubJson = await pubRes.json();
+    assert.equal(pubJson.invitation.galleryUrl, '/chloe12');
+
+    // Admin list returns rsvp_count and total_pax
+    const listRes = await worker.fetch(
+      new Request('https://starshots.id/api/admin-invitations', {
+        headers: { cookie: adminCookie },
+      }),
+      env,
+      {},
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.invitations[0].rsvp_count, 2);
+    assert.equal(listJson.invitations[0].total_pax, 3);
+  });
+});

@@ -83,7 +83,9 @@ export function DatabaseRightPanel({
       {!selected && !status ? <h2>{tabHeading}</h2> : null}
       {selected?.type === 'invitation' ? (
         <InvitationAdminDetail
+          key={selected.data?.id || selected.id}
           invitation={selected.data}
+          deliveries={data?.items || []}
           busy={invitationBusy}
           onClose={back}
           onUpdateStatus={onUpdateInvitationStatus}

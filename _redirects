@@ -10,3 +10,5 @@
 /t/*  /t/index.html  200
 /invites  /invitations  301
 /invites/  /invitations  301
+/invite  /invitations  301
+/invite/  /invitations  301

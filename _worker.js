@@ -10480,7 +10480,7 @@ async function deleteInvitationR2Prefix(env, invitationId) {
   }
 }
 
-function serializePublicInvitation(row) {
+function serializePublicInvitation(row, extras = {}) {
   const mediaList = Array.isArray(row?.media_json) ? row.media_json : [];
   const media = mediaList
     .filter((m) => m && typeof m === 'object' && typeof m.key === 'string' && m.key.startsWith(`invitations/${row.id}/`))
@@ -10514,6 +10514,7 @@ function serializePublicInvitation(row) {
     coverUrl,
     media,
     deliveryId: row.delivery_id || null,
+    galleryUrl: String(extras?.galleryUrl || ''),
     publishedAt: row.published_at || null,
     expiresAt: row.expires_at || null,
   };
@@ -10757,7 +10758,7 @@ async function handlePublicInvitationGet(request, env) {
       return json({ error: 'Invitation is not active yet.' }, 404);
     }
 
-    const [wishesRows, guestRows] = await Promise.all([
+    const [wishesRows, guestRows, deliveryRows] = await Promise.all([
       supabaseFetch(
         env,
         `/rest/v1/invitation_rsvps?select=id,display_name,attendance,wish_message,created_at&invitation_id=eq.${encodeURIComponent(row.id)}&is_hidden=eq.false&order=created_at.desc&limit=80`,
@@ -10768,7 +10769,17 @@ async function handlePublicInvitationGet(request, env) {
             `/rest/v1/invitation_guests?select=id,honorific,guest_name,max_pax,table_label&invitation_id=eq.${encodeURIComponent(row.id)}&guest_token=eq.${encodeURIComponent(guestToken)}&limit=1`,
           ).catch(() => [])
         : Promise.resolve([]),
+      row.delivery_id
+        ? supabaseFetch(
+            env,
+            `/rest/v1/deliveries?select=id,short_code,title&id=eq.${encodeURIComponent(row.delivery_id)}&limit=1`,
+          ).catch(() => [])
+        : Promise.resolve([]),
     ]);
+
+    const linkedDelivery = Array.isArray(deliveryRows) ? deliveryRows[0] : null;
+    const deliveryShortCode = linkedDelivery?.short_code ? cleanShortCode(linkedDelivery.short_code) : '';
+    const galleryUrl = deliveryShortCode ? `/${deliveryShortCode}` : '';
 
     const guestPass = Array.isArray(guestRows) && guestRows[0]?.id
       ? {
@@ -10791,7 +10802,7 @@ async function handlePublicInvitationGet(request, env) {
 
     return json({
       ok: true,
-      invitation: serializePublicInvitation(row),
+      invitation: serializePublicInvitation(row, { galleryUrl }),
       wishes,
       ...(guestPass ? { guestPass } : {}),
     });
@@ -11036,11 +11047,31 @@ async function handleHostInvitationWishToggle(request, env) {
 async function handleAdminInvitationsGet(request, env) {
   if (!(await verifyAdminSessionCookie(request, env))) return json({ error: 'Unauthorized.' }, 401);
   try {
-    const rows = await supabaseFetch(
-      env,
-      '/rest/v1/invitations?select=*&order=created_at.desc&limit=200',
-    );
-    const list = Array.isArray(rows) ? rows : [];
+    const [rows, rsvpRows] = await Promise.all([
+      supabaseFetch(
+        env,
+        '/rest/v1/invitations?select=*&order=created_at.desc&limit=200',
+      ),
+      supabaseFetch(
+        env,
+        '/rest/v1/invitation_rsvps?select=invitation_id,attendance,adults_count,kids_count&limit=2000',
+      ).catch(() => []),
+    ]);
+    const statsByInv = new Map();
+    for (const r of (Array.isArray(rsvpRows) ? rsvpRows : [])) {
+      const invId = String(r?.invitation_id || '');
+      if (!invId) continue;
+      const cur = statsByInv.get(invId) || { rsvp_count: 0, total_pax: 0 };
+      cur.rsvp_count += 1;
+      if (String(r?.attendance || '').toLowerCase() === 'yes') {
+        cur.total_pax += Math.max(0, Math.round(Number(r?.adults_count || 0))) + Math.max(0, Math.round(Number(r?.kids_count || 0)));
+      }
+      statsByInv.set(invId, cur);
+    }
+    const list = (Array.isArray(rows) ? rows : []).map((row) => {
+      const st = statsByInv.get(String(row?.id || '')) || { rsvp_count: 0, total_pax: 0 };
+      return { ...row, rsvp_count: st.rsvp_count, total_pax: st.total_pax };
+    });
     return json({ ok: true, invitations: list });
   } catch (error) {
     if (isSchemaError(error)) return json({ ok: true, invitations: [], migrationMissing: true });
@@ -11073,6 +11104,44 @@ async function handleAdminInvitationStatusUpdate(request, env) {
     if (['launch_free', 'client_complimentary', 'poster_paid', 'editorial_paid', 'pro_paid'].includes(t)) {
       patch.tier = t;
     }
+  }
+  if (body.title !== undefined) {
+    const cleanTitle = String(body.title || '').trim().slice(0, 120);
+    if (cleanTitle.length < 2) return json({ error: 'Event title must be at least 2 characters.' }, 400);
+    patch.title = cleanTitle;
+  }
+  if (body.subtitle !== undefined) {
+    patch.subtitle = String(body.subtitle || '').trim().slice(0, 160);
+  }
+  if (body.eventDate !== undefined) {
+    const rawDate = String(body.eventDate || '').trim();
+    patch.event_date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null;
+  }
+  if (body.eventTime !== undefined) {
+    patch.event_time = String(body.eventTime || '').trim().slice(0, 60);
+  }
+  if (body.venueName !== undefined) {
+    patch.venue_name = String(body.venueName || '').trim().slice(0, 140);
+  }
+  if (body.venueAddress !== undefined) {
+    patch.venue_address = String(body.venueAddress || '').trim().slice(0, 260);
+  }
+  if (body.mapsUrl !== undefined) {
+    patch.maps_url = sanitizeInvitationMapsUrl(body.mapsUrl || '');
+  }
+  if (body.themeId !== undefined) {
+    const th = String(body.themeId || '').trim();
+    if (INVITATION_THEMES.includes(th)) patch.theme_id = th;
+  }
+  if (body.mode !== undefined) {
+    patch.mode = body.mode === 'poster' ? 'poster' : 'editorial';
+  }
+  if (body.eventType !== undefined) {
+    const et = String(body.eventType || '').trim();
+    if (INVITATION_EVENT_TYPES.includes(et)) patch.event_type = et;
+  }
+  if (body.content !== undefined && body.content && typeof body.content === 'object') {
+    patch.content_json = normalizeInvitationContent(body.content);
   }
   if (body.clientId !== undefined) patch.client_id = body.clientId || null;
   if (body.deliveryId !== undefined) patch.delivery_id = body.deliveryId || null;
@@ -11454,7 +11523,7 @@ export default {
 	      if (request.method === 'POST' && url.pathname === '/api/db-repair-delivery') return await handleDbRepairDelivery(request, env);
 	      if (request.method === 'POST' && url.pathname === '/api/db-update-delivery') return await handleDbUpdateDelivery(request, env);
 
-      if (request.method === 'GET' && ['/invites', '/invites/'].includes(url.pathname)) {
+      if (request.method === 'GET' && ['/invites', '/invites/', '/invite', '/invite/'].includes(url.pathname)) {
         const dest = new URL('/invitations', url.origin);
         dest.search = url.search;
         return Response.redirect(dest.toString(), 301);
