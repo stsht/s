@@ -104,6 +104,15 @@ export function parseXmpToEditSettings(xmlText = '') {
   const dehaze = readXmpNumber(xml, 'crs:Dehaze');
   if (dehaze !== null) settings.dehaze = clampSliderValue(dehaze, -100, 100, 1);
 
+  const grainAmount = readXmpNumber(xml, 'crs:GrainAmount');
+  if (grainAmount !== null) settings.grain = clampSliderValue(grainAmount, 0, 100, 1);
+
+  const grainSize = readXmpNumber(xml, 'crs:GrainSize');
+  if (grainSize !== null) settings.grainSize = clampSliderValue(grainSize, 0, 100, 1);
+
+  const grainFrequency = readXmpNumber(xml, 'crs:GrainFrequency');
+  if (grainFrequency !== null) settings.grainRoughness = clampSliderValue(grainFrequency, 0, 100, 1);
+
   const straighten = readXmpNumber(xml, 'crs:StraightenAngle');
   if (straighten !== null) settings.straighten = clampSliderValue(straighten, -15, 15, 0.1);
 
@@ -212,6 +221,9 @@ export function buildXmpFromEditSettings(settings, options = {}) {
     `   crs:Texture="${fmtSignedInt(s.texture)}"`,
     `   crs:Clarity2012="${fmtSignedInt(s.clarity)}"`,
     `   crs:Dehaze="${fmtSignedInt(s.dehaze)}"`,
+    `   crs:GrainAmount="${Math.round(Math.max(0, Math.min(100, Number(s.grain || 0))))}"`,
+    `   crs:GrainSize="${Math.round(Math.max(0, Math.min(100, Number(s.grainSize ?? 25))))}"`,
+    `   crs:GrainFrequency="${Math.round(Math.max(0, Math.min(100, Number(s.grainRoughness ?? 50))))}"`,
     ...(Math.abs(Number(s.straighten || 0)) > 0.0001
       ? [`   crs:StraightenAngle="${Number(s.straighten).toFixed(1)}"`]
       : []),

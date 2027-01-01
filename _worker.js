@@ -8917,6 +8917,27 @@ function sanitizeCullEditSettings(raw) {
     const clamped = Math.round(Math.min(100, Math.max(-100, val)));
     if (clamped !== 0) out[key] = clamped;
   }
+  if (raw.grain !== undefined) {
+    const val = Number(raw.grain);
+    if (Number.isFinite(val)) {
+      const clamped = Math.round(Math.min(100, Math.max(0, val)));
+      if (clamped !== 0) out.grain = clamped;
+    }
+  }
+  if (raw.grainSize !== undefined) {
+    const val = Number(raw.grainSize);
+    if (Number.isFinite(val)) {
+      const clamped = Math.round(Math.min(100, Math.max(0, val)));
+      if (clamped !== 25) out.grainSize = clamped;
+    }
+  }
+  if (raw.grainRoughness !== undefined) {
+    const val = Number(raw.grainRoughness);
+    if (Number.isFinite(val)) {
+      const clamped = Math.round(Math.min(100, Math.max(0, val)));
+      if (clamped !== 50) out.grainRoughness = clamped;
+    }
+  }
   if (raw.hsl && typeof raw.hsl === 'object' && !Array.isArray(raw.hsl)) {
     const hslOut = {};
     for (const ch of CULL_EDIT_HSL_KEYS) {

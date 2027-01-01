@@ -268,7 +268,7 @@ export function EditPage() {
   const [pasteAllConfirm, setPasteAllConfirm] = useState(false);
   const pasteAllConfirmTimerRef = useRef(null);
   const [openSections, setOpenSections] = useState(() => {
-    const defaults = { basic: true, wb: true, skin: false, hsl: true, presence: true, geometry: true };
+    const defaults = { basic: true, wb: true, skin: false, hsl: true, presence: true, grain: true, geometry: true };
     try {
       const raw = localStorage.getItem('ss_edit_sections_v1');
       if (raw) return { ...defaults, ...JSON.parse(raw) };
@@ -4562,7 +4562,7 @@ export function EditPage() {
                   {
                     id: 'effects',
                     label: 'Effects',
-                    dirty: ['texture', 'clarity', 'dehaze', 'straighten'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001),
+                    dirty: ['texture', 'clarity', 'dehaze', 'grain', 'straighten'].some((k) => Math.abs(Number(activeSettings[k] || 0)) > 0.0001),
                   },
                 ].map((t) => (
                   <button
@@ -5000,6 +5000,55 @@ export function EditPage() {
                           value={activeSettings.dehaze}
                           onInput={(v) => previewSetting('dehaze', v)}
                           onCommit={(v) => updateSetting('dehaze', v)}
+                        />
+                      </>
+                    ) : null}
+                    <div className="edit-sec-head">
+                      <button type="button" className="edit-sec-toggle" onClick={() => toggleSection('grain')} aria-expanded={openSections.grain}>
+                        <span>{openSections.grain ? '▾' : '▸'} GRAIN</span>
+                      </button>
+                      {(Number(activeSettings.grain || 0) > 0 || Number(activeSettings.grainSize ?? 25) !== 25 || Number(activeSettings.grainRoughness ?? 50) !== 50) ? (
+                        <button
+                          type="button"
+                          className="edit-sec-reset"
+                          onClick={() => updateSettingsBatch({ grain: 0, grainSize: 25, grainRoughness: 50 }, 'Grain reset')}
+                          title="Reset Grain sliders"
+                        >
+                          ⟲
+                        </button>
+                      ) : null}
+                    </div>
+                    {openSections.grain ? (
+                      <>
+                        <LrSlider
+                          label="Amount"
+                          value={activeSettings.grain ?? 0}
+                          min={0}
+                          max={100}
+                          defaultValue={0}
+                          formatValue={(v) => `${Math.round(v)}`}
+                          onInput={(v) => previewSetting('grain', v)}
+                          onCommit={(v) => updateSetting('grain', v)}
+                        />
+                        <LrSlider
+                          label="Size"
+                          value={activeSettings.grainSize ?? 25}
+                          min={0}
+                          max={100}
+                          defaultValue={25}
+                          formatValue={(v) => `${Math.round(v)}`}
+                          onInput={(v) => previewSetting('grainSize', v)}
+                          onCommit={(v) => updateSetting('grainSize', v)}
+                        />
+                        <LrSlider
+                          label="Roughness"
+                          value={activeSettings.grainRoughness ?? 50}
+                          min={0}
+                          max={100}
+                          defaultValue={50}
+                          formatValue={(v) => `${Math.round(v)}`}
+                          onInput={(v) => previewSetting('grainRoughness', v)}
+                          onCommit={(v) => updateSetting('grainRoughness', v)}
                         />
                       </>
                     ) : null}

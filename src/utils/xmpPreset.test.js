@@ -256,3 +256,20 @@ test('buildXmpFromEditSettings always emits all 11 official Color Grading tags e
   assert.match(xml, /crs:ColorGradeBlending="50"/);
   assert.match(xml, /crs:SplitToningBalance="0"/);
 });
+
+test('XMP round-trip preserves Effects Grain (Amount, Size, Roughness)', () => {
+  const s = createDefaultEditSettings();
+  s.grain = 28;
+  s.grainSize = 35;
+  s.grainRoughness = 62;
+
+  const xml = buildXmpFromEditSettings(s, { presetName: 'Grain Test' });
+  assert.match(xml, /crs:GrainAmount="28"/);
+  assert.match(xml, /crs:GrainSize="35"/);
+  assert.match(xml, /crs:GrainFrequency="62"/);
+
+  const parsed = parseXmpToEditSettings(xml);
+  assert.equal(parsed.settings.grain, 28);
+  assert.equal(parsed.settings.grainSize, 35);
+  assert.equal(parsed.settings.grainRoughness, 62);
+});

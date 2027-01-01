@@ -26,7 +26,7 @@ export function LrSlider({
   const rafRef = useRef(0);
   const pendingValRef = useRef(null);
   const lastTapResetRef = useRef(0);
-  const lastTrackTapRef = useRef({ at: 0, x: 0, y: 0 });
+  const lastTrackTapRef = useRef({ at: 0, x: 0, y: 0, onThumb: false });
   const [dragging, setDragging] = useState(false);
   const [fineMode, setFineMode] = useState(false);
   const [draftValue, setDraftValue] = useState(null);
@@ -176,18 +176,27 @@ export function LrSlider({
       }
     } else {
       const now = Date.now();
+      const rect = g.rect;
+      const span = max - min || 1;
+      const thumbX = rect.left + (((g.startValue - min) / span) * rect.width);
+      const tappedThumb = Math.abs(e.clientX - thumbX) <= 18;
       const prevTap = lastTrackTapRef.current;
-      const isDoubleTap = (
-        prevTap.at > 0
+      const isThumbDoubleTap = (
+        tappedThumb
+        && prevTap.onThumb
+        && prevTap.at > 0
         && (now - prevTap.at) < 320
         && Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= 24
       );
-      if (isDoubleTap) {
-        lastTrackTapRef.current = { at: 0, x: 0, y: 0 };
+      if (isThumbDoubleTap) {
+        lastTrackTapRef.current = { at: 0, x: 0, y: 0, onThumb: false };
         if (emitCommit) emitCommit(defaultValue);
+      } else if (tappedThumb) {
+        // First tap directly on the thumb dot: arm double-tap reset without nudging
+        lastTrackTapRef.current = { at: now, x: e.clientX, y: e.clientY, onThumb: true };
       } else {
-        lastTrackTapRef.current = { at: now, x: e.clientX, y: e.clientY };
-        const rect = g.rect;
+        // Rapid taps to the left or right of the thumb always step +/- tapStep and never reset
+        lastTrackTapRef.current = { at: 0, x: 0, y: 0, onThumb: false };
         const tapRatio = rect.width > 0
           ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
           : 0.5;

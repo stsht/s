@@ -753,6 +753,9 @@ export function createDefaultEditSettings() {
     texture: 0,     // -100 .. +100
     clarity: 0,     // -100 .. +100
     dehaze: 0,      // -100 .. +100
+    grain: 0,       // 0 .. 100 (Amount)
+    grainSize: 25,  // 0 .. 100 (Size, Lightroom default 25)
+    grainRoughness: 50, // 0 .. 100 (Roughness, Lightroom default 50)
     straighten: 0,  // -15.0 .. +15.0 deg (auto-cropped)
     toneCurve: DEFAULT_TONE_CURVE.map(([x, y]) => [x, y]),
     hsl,
@@ -790,7 +793,7 @@ export function cloneEditSettings(settings) {
 
 const EDIT_SCALAR_KEYS = [
   'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
-  'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'straighten',
+  'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'grain', 'straighten',
 ];
 
 export function hasActiveEdits(settings) {
@@ -873,6 +876,7 @@ uniform float u_saturation;
 uniform float u_texture;
 uniform float u_clarity;
 uniform float u_dehaze;
+uniform vec3 u_grain;
 uniform vec3 u_hsl[8]; // x=hue(-1..1), y=sat(-1..1), z=lum(-1..1)
 uniform sampler2D u_curveLut;
 uniform float u_hasCurve;
@@ -1112,6 +1116,26 @@ void main() {
     col.b = texture2D(u_curveLut, vec2((c.b * 255.0 + 0.5) / 256.0, 0.5)).r;
   }
 
+  // 9. Organic Film Grain (Amount, Size, Roughness — luminance-weighted)
+  if (u_grain.x > 0.001) {
+    float gAmt = u_grain.x;
+    float gSize = mix(0.65, 3.2, u_grain.y);
+    float gRough = u_grain.z;
+    vec2 px = v_uv / max(u_texelSize, vec2(0.00001));
+    vec2 cell = floor(px / gSize);
+    vec2 cellFine = floor(px / max(0.6, gSize * 0.55));
+    float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453123);
+    float h2 = fract(sin(dot(cell + vec2(19.19, 73.73), vec2(269.5, 183.3))) * 43758.5453123);
+    float hFine = fract(sin(dot(cellFine, vec2(419.2, 371.9))) * 43758.5453123);
+    float smoothNoise = (h1 + h2) - 1.0;
+    float coarseClump = (hFine * 2.0 - 1.0) * (0.45 + 0.75 * abs(smoothNoise));
+    float n = mix(smoothNoise * 0.75, coarseClump, gRough);
+    float gy = luma(col);
+    float lumaMask = smoothstep(0.0, 0.14, gy) * (1.0 - smoothstep(0.78, 1.0, gy) * 0.72);
+    float strength = gAmt * (0.14 + 0.06 * gRough) * (0.35 + 0.65 * lumaMask);
+    col = clamp(col + vec3(n * strength), 0.0, 1.0);
+  }
+
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;
@@ -1200,6 +1224,7 @@ export class WebGLPhotoRenderer {
       texture: gl.getUniformLocation(this.program, 'u_texture'),
       clarity: gl.getUniformLocation(this.program, 'u_clarity'),
       dehaze: gl.getUniformLocation(this.program, 'u_dehaze'),
+      grain: gl.getUniformLocation(this.program, 'u_grain'),
       hsl: gl.getUniformLocation(this.program, 'u_hsl[0]'),
       curveLut: gl.getUniformLocation(this.program, 'u_curveLut'),
       hasCurve: gl.getUniformLocation(this.program, 'u_hasCurve'),
@@ -1287,6 +1312,12 @@ export class WebGLPhotoRenderer {
     gl.uniform1f(u.texture, Number(s.texture || 0) / 100);
     gl.uniform1f(u.clarity, Number(s.clarity || 0) / 100);
     gl.uniform1f(u.dehaze, Number(s.dehaze || 0) / 100);
+    gl.uniform3f(
+      u.grain,
+      Math.max(0, Math.min(100, Number(s.grain || 0))) / 100,
+      Math.max(0, Math.min(100, Number(s.grainSize ?? 25))) / 100,
+      Math.max(0, Math.min(100, Number(s.grainRoughness ?? 50))) / 100,
+    );
     const straightenDeg = Math.max(-15, Math.min(15, Number(s.straighten || 0)));
     gl.uniform1f(u.straightenRad, straightenDeg * (Math.PI / 180));
     gl.uniform1f(u.straightenScale, computeStraightenCropScale(straightenDeg, this.imageWidth, this.imageHeight));
