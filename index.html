@@ -716,6 +716,172 @@
       }
     }
 
+    /* ================= HERO FEATURE CHIP & INVITATIONS BAND ================= */
+    .hero-feature-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 12px 6px 7px;
+      margin-bottom: 22px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid rgba(0, 0, 0, 0.06);
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--ink);
+      transition: background-color 0.2s ease, transform 0.18s ease;
+    }
+
+    .hero-feature-bar:hover {
+      background: var(--surface-hover);
+      transform: translateY(-1px);
+    }
+
+    .hero-feature-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--ink);
+      color: #FFFFFF;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    .invites-band {
+      background: var(--bg);
+      padding: 104px 0;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .invites-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 64px;
+      align-items: center;
+    }
+
+    .invites-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+
+    .invites-step {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+
+    .invites-step-num {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--ink-3);
+      letter-spacing: 0.04em;
+      padding-top: 3px;
+      flex-shrink: 0;
+      min-width: 22px;
+    }
+
+    .invites-step-title {
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 2px;
+    }
+
+    .invites-step-desc {
+      font-size: 0.875rem;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+
+    .invites-card-link {
+      display: block;
+      position: relative;
+      max-width: 360px;
+      margin: 0 auto;
+      border-radius: 20px;
+      background: var(--surface);
+      padding: 18px;
+      border: 1px solid rgba(0, 0, 0, 0.06);
+      box-shadow: var(--shadow-float);
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .invites-card-link:hover {
+      transform: translateY(-4px);
+    }
+
+    .invites-card-sheet {
+      background: #FFFFFF;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(0, 0, 0, 0.05);
+      text-align: center;
+    }
+
+    .invites-card-photo {
+      aspect-ratio: 4 / 3;
+      width: 100%;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .invites-card-photo img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 45%;
+    }
+
+    .invites-card-body {
+      padding: 20px 18px 22px;
+    }
+
+    .invites-card-eyebrow {
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      margin-bottom: 6px;
+    }
+
+    .invites-card-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      margin-bottom: 4px;
+    }
+
+    .invites-card-meta {
+      font-size: 0.8rem;
+      color: var(--ink-2);
+      margin-bottom: 14px;
+    }
+
+    .invites-card-price {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      background: var(--surface);
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .invites-card-price s {
+      color: var(--ink-3);
+      font-weight: 500;
+    }
+
     /* ================= INQUIRE SECTION ================= */
     .inquire-section {
       padding: 120px 0;
@@ -1094,7 +1260,8 @@
       .fluid-gallery {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
-      .vault-grid {
+      .vault-grid,
+      .invites-grid {
         grid-template-columns: 1fr;
         gap: 48px;
       }
@@ -1116,7 +1283,7 @@
       .fluid-gallery {
         grid-template-columns: 1fr;
       }
-      .vault-band { padding: 72px 0; }
+      .vault-band, .invites-band { padding: 72px 0; }
       .float-cluster { height: 280px; }
       .inquire-section { padding: 80px 0; }
     }
@@ -1131,6 +1298,7 @@
 
       <nav class="nav" aria-label="Primary Navigation">
         <a href="#vault">Private Vault</a>
+        <a href="/invitations">Invitations</a>
         <a href="#inquire">Booking</a>
       </nav>
 
@@ -1144,6 +1312,7 @@
 
     <div class="mobile-menu" id="mobileMenu">
       <a href="#vault">Private Vault</a>
+      <a href="/invitations">Digital Invitations</a>
       <a href="#inquire">Booking</a>
     </div>
   </header>
@@ -1151,6 +1320,10 @@
   <main id="top">
     <section class="hero">
       <div class="hero-heading-wrap">
+        <a href="/invitations" class="hero-feature-bar">
+          <span class="hero-feature-tag">New &middot; Free</span>
+          <span>Digital Invitations for your celebration &rarr;</span>
+        </a>
         <h1 class="hero-title">Moments worth keeping</h1>
         <p class="hero-sub">
           Family, birthday &amp; studio photography in Medan
@@ -1224,6 +1397,63 @@
       </div>
     </section>
 
+    <section class="invites-band" id="invitations">
+      <div class="container">
+        <div class="invites-grid">
+          <div>
+            <div class="vault-eyebrow">New &middot; Free Launch Offer</div>
+            <h2 class="vault-title">Digital invitations</h2>
+            <p class="vault-desc">
+              Design a clean, private celebration page for birthdays and family milestones — complete with RSVP tracking and personalized guest links
+            </p>
+            <div class="invites-steps">
+              <div class="invites-step">
+                <span class="invites-step-num">01</span>
+                <div>
+                  <div class="invites-step-title">Preview your theme live</div>
+                  <div class="invites-step-desc">Pick a curated layout, add your photos, and customize event details right in your browser</div>
+                </div>
+              </div>
+              <div class="invites-step">
+                <span class="invites-step-num">02</span>
+                <div>
+                  <div class="invites-step-title">Request activation</div>
+                  <div class="invites-step-desc">Submit your draft and our team will reach out to activate your watermark-free link</div>
+                </div>
+              </div>
+              <div class="invites-step">
+                <span class="invites-step-num">03</span>
+                <div>
+                  <div class="invites-step-title">Share &amp; track RSVPs</div>
+                  <div class="invites-step-desc">Send personalized WhatsApp links and view guest counts from your private Host Portal</div>
+                </div>
+              </div>
+            </div>
+            <a href="/invitations" class="btn-primary">Create Free Invitation &rarr;</a>
+          </div>
+
+          <div>
+            <a href="/invitations" class="invites-card-link" aria-label="Open Digital Invitations Studio">
+              <div class="invites-card-sheet">
+                <div class="invites-card-photo">
+                  <img src="/portfolio/ADN-108.jpg" alt="Digital invitation preview" loading="lazy" />
+                </div>
+                <div class="invites-card-body">
+                  <div class="invites-card-eyebrow">Interactive Preview</div>
+                  <div class="invites-card-title">Liem&apos;s First Birthday</div>
+                  <div class="invites-card-meta">Curated themes &middot; RSVP &middot; Host Portal</div>
+                  <div class="invites-card-price">
+                    <s>Rp 199.000</s>
+                    <span>Free &middot; Launch Offer</span>
+                  </div>
+                </div>
+              </div>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="inquire-section" id="inquire">
       <div class="container inquire-wrap">
         <h2 class="inquire-title">Save your date</h2>
@@ -1247,9 +1477,10 @@
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span>&copy; 2026 StarShots &middot; Medan, Indonesia</span>
+      <span>&copy; 2027 StarShots &middot; Medan, Indonesia</span>
       <div class="footer-links">
         <a href="#vault">Private Vault</a>
+        <a href="/invitations">Invitations</a>
         <button type="button" id="btnOpenPortalFooter">Client Portal</button>
         <a href="https://instagram.com/starshots.id" target="_blank" rel="noopener noreferrer">Instagram</a>
       </div>

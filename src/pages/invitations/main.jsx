@@ -7,7 +7,6 @@ import {
 } from '../../utils/invitationHelpers.js';
 import './invitations.css';
 
-const STUDIO_WA = '6282260882006';
 
 const EVENT_TYPE_OPTIONS = [
   { id: 'fullmoon', label: 'Full Month', defaultSubtitle: 'Full Month Celebration', splitKids: true },
@@ -246,17 +245,6 @@ function InvitationBuilderApp() {
       setSubmitBusy(false);
     }
   };
-
-  const priorityWaUrl = useMemo(() => {
-    if (!submittedResult?.slug) return '';
-    const msg = [
-      `Hi StarShots, I just created a digital invitation for "${title || submittedResult.slug}"`,
-      eventDate ? `on ${eventDate}` : '',
-      `(link: starshots.id/i/${submittedResult.slug}).`,
-      'Could you help activate it please? Thank you!',
-    ].filter(Boolean).join(' ');
-    return `https://wa.me/${STUDIO_WA}?text=${encodeURIComponent(msg)}`;
-  }, [submittedResult, title, eventDate]);
 
   return (
     <div className="ib-shell">
@@ -713,7 +701,7 @@ function InvitationBuilderApp() {
                 <span className="ib-success-badge">Saved &amp; Ready to Activate</span>
                 <h2>Your invitation is reserved</h2>
                 <p>
-                  We&apos;ll send your active link to your WhatsApp shortly — or tap below for priority activation.
+                  Our team has received your request and will reach out via your {contactChannel === 'whatsapp' ? 'WhatsApp' : 'Instagram'} shortly once your live link is activated.
                 </p>
 
                 <div className="ib-link-box">
@@ -744,19 +732,9 @@ function InvitationBuilderApp() {
                 ) : null}
 
                 <div className="ib-success-actions">
-                  {priorityWaUrl ? (
-                    <a
-                      href={priorityWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ib-btn ib-btn--primary ib-btn--lg"
-                    >
-                      Confirm via WhatsApp (Priority)
-                    </a>
-                  ) : null}
                   <button
                     type="button"
-                    className="ib-btn ib-btn--outline"
+                    className="ib-btn ib-btn--primary ib-btn--lg"
                     onClick={() => setClaimOpen(false)}
                   >
                     Back to Editor
