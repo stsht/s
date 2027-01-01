@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GlobalBackground } from '../../components/GlobalBackground.jsx';
+import { SeasonalCelebration } from '../../components/SeasonalCelebration.jsx';
 import { PublicPrintModal } from '../../components/PublicPrintModal.jsx';
 import { HighlightLightbox } from '../../components/HighlightLightbox.jsx';
 import { DriveGalleryModal } from './DriveGalleryModal.jsx';
@@ -3636,9 +3637,18 @@ function VaultGalleryView({ vaultCode }) {
 function GalleryEntry() {
   const vaultCode = useMemo(() => vaultCodeFromPath(), []);
   const guestCode = useMemo(() => guestShareCodeFromPath(), []);
-  if (vaultCode) return <VaultGalleryView vaultCode={vaultCode} />;
-  if (guestCode) return <GuestGalleryView guestCode={guestCode} />;
-  return <GalleryGate />;
+  return (
+    <>
+      <SeasonalCelebration />
+      {vaultCode ? (
+        <VaultGalleryView vaultCode={vaultCode} />
+      ) : guestCode ? (
+        <GuestGalleryView guestCode={guestCode} />
+      ) : (
+        <GalleryGate />
+      )}
+    </>
+  );
 }
 
 createRoot(document.getElementById('root')).render(
